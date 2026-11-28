@@ -14,10 +14,10 @@
       {
         "label": "main",
         "title": "梦幻记账",
-        "width": 1200,
-        "height": 800,
-        "minWidth": 980,
-        "minHeight": 640
+        "width": 820,
+        "height": 580,
+        "minWidth": 680,
+        "minHeight": 480
       }
     ],
     "security": {

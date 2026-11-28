@@ -181,11 +181,8 @@ pub fn run() {
             feeds::feeds_save_settings,
             feeds::feeds_open,
             desktop::tray_update,
-            desktop::mini_show,
-            desktop::mini_hide,
-            desktop::mini_toggle,
-            desktop::mini_is_transient,
-            desktop::main_show
+            desktop::main_show,
+            desktop::main_toggle
         ]);
 
     #[cfg(not(desktop))]

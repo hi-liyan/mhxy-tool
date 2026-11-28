@@ -1,12 +1,13 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import logo from "./assets/mhxy-logo.png";
-import { TitleBar } from "./components/TitleBar";
-import { customTitlebar } from "./platform";
+import { TitleBar, WindowControls } from "./components/TitleBar";
+import { customTitlebar, platform } from "./platform";
 import { useNow, useStore } from "./store";
-import { fmtClock, fmtCoin, sessionStats, sessionDuration, startOfToday, sumStats } from "./utils";
-import { profitTone } from "./components/ui";
+import { fmtClock, fmtCoin, parseDateKey, sessionStats, sessionDuration, startOfToday, sumStats } from "./utils";
+import { profitTone, useUi } from "./components/ui";
 import SessionPage from "./pages/SessionPage";
 import HistoryPage from "./pages/HistoryPage";
+import CalendarPage from "./pages/CalendarPage";
 import AnalysisPage from "./pages/AnalysisPage";
 import ItemsPage from "./pages/ItemsPage";
 import ToolsPage from "./pages/ToolsPage";
@@ -18,6 +19,7 @@ import { desktop } from "./storage";
 const PAGES = [
   { key: "session", label: "开刷" },
   { key: "history", label: "历史记录" },
+  { key: "calendar", label: "日历" },
   { key: "analysis", label: "统计分析" },
   { key: "items", label: "物品库" },
   { key: "tools", label: "工具箱" },
@@ -28,8 +30,34 @@ type PageKey = (typeof PAGES)[number]["key"];
 export default function App() {
   const [page, setPage] = useState<PageKey>("session");
   const { db, saveError } = useStore();
+  const { toast } = useUi();
   const now = useNow(1000);
   const active = db.sessions.find((s) => s.endAt === null);
+  const [focusSessionId, setFocusSessionId] = useState<string | null>(null);
+  // 进入程序时提醒今日及 2 天内临近的未完成待办
+  const remindedRef = useRef(false);
+  useEffect(() => {
+    if (remindedRef.current) return;
+    remindedRef.current = true;
+    const t0 = startOfToday();
+    const todayList: string[] = [];
+    const soonList: string[] = [];
+    for (const t of db.todos) {
+      if (t.done) continue;
+      const diff = Math.round((parseDateKey(t.date).getTime() - t0) / 86_400_000);
+      if (diff === 0) todayList.push(t.text);
+      else if (diff === 1) soonList.push(`明天 ${t.text}`);
+      else if (diff === 2) soonList.push(`后天 ${t.text}`);
+    }
+    if (todayList.length > 0) {
+      const summary = todayList.slice(0, 3).join("、") + (todayList.length > 3 ? "…" : "");
+      toast(`今日待办（${todayList.length}项）：${summary}`);
+    }
+    if (soonList.length > 0) {
+      const summary = soonList.slice(0, 2).join("；") + (soonList.length > 2 ? "…" : "");
+      toast(`临近待办：${summary}`);
+    }
+  }, [db.todos, toast]);
   // 托盘或小窗请求下线结算：显示主窗口，切到开刷页并打开结算弹窗
   const [offlineRequested, setOfflineRequested] = useState(false);
   const requestOffline = useCallback(() => {
@@ -77,12 +105,25 @@ export default function App() {
           </div>
           {saveError && <div className="save-err">保存失败：{saveError}</div>}
         </div>
+        {customTitlebar && platform === "win" && (
+          <div className="top-win-controls">
+            <WindowControls />
+          </div>
+        )}
       </aside>
       <div className="main-col">
         {customTitlebar && <TitleBar />}
         <main className="main">
           {page === "session" && <SessionPage offlineRequested={offlineRequested} onOfflineHandled={() => setOfflineRequested(false)} />}
-          {page === "history" && <HistoryPage />}
+          {page === "history" && <HistoryPage focusSessionId={focusSessionId} onFocusHandled={() => setFocusSessionId(null)} />}
+          {page === "calendar" && (
+            <CalendarPage
+              onOpenSession={(id) => {
+                setFocusSessionId(id);
+                setPage("history");
+              }}
+            />
+          )}
           {page === "analysis" && <AnalysisPage />}
           {page === "items" && <ItemsPage />}
           {page === "tools" && <ToolsPage />}

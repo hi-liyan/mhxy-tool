@@ -46,7 +46,7 @@ export default function ItemsPage() {
           <div className="item-grid">
             {list.map((it) => (
               <button key={it.id} className="item-card" onClick={() => setEditing(it)}>
-                <ItemIcon item={it} size={40} />
+                <ItemIcon item={it} size={36} />
                 <div className="name" title={it.name}>{it.name}</div>
                 <div className="gold">{fmtCoin(it.value)}</div>
                 <div className="muted count">获得 {counts.get(it.id) ?? 0}</div>

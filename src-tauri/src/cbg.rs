@@ -69,7 +69,9 @@ fn parse_server_list(js: &str) -> Res<Vec<Area>> {
 
     let mut areas = Vec::new();
     for (area_id, v) in raw {
-        let Some(id) = area_id.parse::<u32>().ok() else { continue };
+        let Some(id) = area_id.parse::<u32>().ok() else {
+            continue;
+        };
         let name = v[0][0].as_str().unwrap_or_default().to_string();
         let servers = v[1]
             .as_array()
@@ -178,7 +180,13 @@ async fn check(s: &CbgSession) -> CbgStatus {
     match body["status_code"].as_str().unwrap_or_default() {
         "OK" => base(true, "已登录".into()),
         "SESSION_TIMEOUT" => base(false, "登录已过期，请重新登录".into()),
-        other => base(false, format!("藏宝阁返回异常：{other} {}", body["msg"].as_str().unwrap_or_default())),
+        other => base(
+            false,
+            format!(
+                "藏宝阁返回异常：{other} {}",
+                body["msg"].as_str().unwrap_or_default()
+            ),
+        ),
     }
 }
 
@@ -232,7 +240,10 @@ pub async fn cbg_capture(app: AppHandle, server_id: u32, user_agent: String) -> 
         .get_webview_window(LOGIN_LABEL)
         .ok_or("登录窗口未打开")?;
     let main_url = Url::parse(CBG_ORIGIN).map_err(|e| e.to_string())?;
-    let cookie = cookie_header(w.cookies_for_url(main_url).map_err(err("读取 Cookie 失败"))?);
+    let cookie = cookie_header(
+        w.cookies_for_url(main_url)
+            .map_err(err("读取 Cookie 失败"))?,
+    );
     if cookie.is_empty() {
         return Err("还没有获取到登录信息，请先在登录窗口完成登录".into());
     }
@@ -302,7 +313,9 @@ fn as_u64(v: &serde_json::Value) -> Option<u64> {
 }
 
 fn parse_gold(body: &serde_json::Value, server_id: u32) -> Res<GoldQuote> {
-    let list = body["equip_list"].as_array().ok_or("返回数据中没有寄售列表")?;
+    let list = body["equip_list"]
+        .as_array()
+        .ok_or("返回数据中没有寄售列表")?;
     let mut server_name = String::new();
     let mut listings: Vec<GoldListing> = list
         .iter()
@@ -354,7 +367,9 @@ pub async fn cbg_gold_price(app: AppHandle, server_id: u32) -> Res<GoldQuote> {
          &kindid={MONEY_KINDID}&order_by=unit_price%20ASC&page=1&count=15&view_loc=equip_list&_={}",
         now_ms()
     );
-    let referer = format!("{CBG_ORIGIN}cgi-bin/query.py?act=query&server_id={server_id}&kindid={MONEY_KINDID}");
+    let referer = format!(
+        "{CBG_ORIGIN}cgi-bin/query.py?act=query&server_id={server_id}&kindid={MONEY_KINDID}"
+    );
     let body: serde_json::Value = http(&s.user_agent)?
         .get(url)
         .header("Cookie", &s.cookie)
@@ -368,7 +383,10 @@ pub async fn cbg_gold_price(app: AppHandle, server_id: u32) -> Res<GoldQuote> {
     match body["status_code"].as_str().unwrap_or_default() {
         "OK" => parse_gold(&body, server_id),
         "SESSION_TIMEOUT" => Err("藏宝阁登录已过期，请到设置中重新登录".into()),
-        other => Err(format!("藏宝阁返回异常：{other} {}", body["msg"].as_str().unwrap_or_default())),
+        other => Err(format!(
+            "藏宝阁返回异常：{other} {}",
+            body["msg"].as_str().unwrap_or_default()
+        )),
     }
 }
 

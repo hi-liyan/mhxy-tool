@@ -68,7 +68,8 @@ export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErr
     <div className="page">
       <h1>设置</h1>
 
-      <section className="card">
+      <div className="settings-grid">
+        <section className="card span-2">
         <h2>金价与点卡</h2>
         <div className="grid-3">
           <div className="field">
@@ -224,6 +225,7 @@ export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErr
           </button>
         </div>
       </section>
+      </div>
     </div>
   );
 }

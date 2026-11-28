@@ -97,6 +97,40 @@ export function startOfToday(): number {
   return d.getTime();
 }
 
+export function startOfDay(ms: number): number {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/** 本地日期键 YYYY-MM-DD */
+export function toDateKey(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export function parseDateKey(key: string): Date {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+/** 智能日期标签：今天 / 昨天 / 前天 / 11/25 周三 */
+export function fmtDayLabel(ms: number, now = Date.now()): { title: string; sub: string } {
+  const day = new Date(ms);
+  const today = new Date(now);
+  const d0 = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+  const t0 = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  const diff = Math.round((t0 - d0) / 86_400_000);
+  const dateStr = day.getFullYear() === today.getFullYear() ? fmtDate(ms) : `${day.getFullYear()}/${fmtDate(ms)}`;
+  const week = WEEKDAYS[day.getDay()];
+  if (diff === 0) return { title: "今天", sub: `${dateStr} ${week}` };
+  if (diff === 1) return { title: "昨天", sub: `${dateStr} ${week}` };
+  if (diff === 2) return { title: "前天", sub: `${dateStr} ${week}` };
+  return { title: dateStr, sub: week };
+}
+
 // ---------- 场次计算 ----------
 
 export { sessionDuration } from "./sessionTime";
