@@ -112,7 +112,7 @@ export default function AnalysisPage() {
           ))}
         </div>
         <div className="seg">
-          {GRANS.map((g) => (
+          {(range === "7d" ? GRANS.filter((g) => g.key !== "month") : GRANS).map((g) => (
             <button key={g.key} className={gran === g.key ? "active" : ""} onClick={() => setGran(g.key)}>
               {g.label}
             </button>

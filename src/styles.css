@@ -2509,6 +2509,10 @@ nav button.active {
   background: rgba(184, 50, 42, 0.12);
   color: var(--red-dark);
   border-left: 2px solid var(--red);
+  transition: background var(--t-fast) var(--ease-out);
+}
+.cal-pill.todo:hover {
+  background: rgba(184, 50, 42, 0.22);
 }
 .cal-pill.todo.done {
   background: rgba(140, 106, 71, 0.1);
@@ -2604,6 +2608,11 @@ nav button.active {
   border: 1px solid rgba(184, 50, 42, 0.16);
   border-left: 3px solid var(--red);
   border-radius: var(--radius-sm);
+  transition: box-shadow var(--t-norm) var(--ease-out), background var(--t-norm) var(--ease-out);
+}
+.cal-todo.highlight {
+  background: var(--gold-pale);
+  box-shadow: 0 0 0 2px rgba(184, 50, 42, 0.35);
 }
 .cal-todo.done {
   background: var(--panel-2);
@@ -2678,4 +2687,42 @@ nav button.active {
   .cal-page-layout {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---------- 可清空输入框 ---------- */
+.clear-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.clear-wrap input {
+  padding-right: 28px;
+}
+.clear-btn {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(140, 106, 71, 0.16);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
+}
+.clear-btn:hover {
+  background: rgba(184, 50, 42, 0.18);
+  color: var(--red-dark);
+}
+.input-unit.has-clear input {
+  padding-right: 52px;
+}
+.clear-btn.unit-clear {
+  right: 29px;
 }

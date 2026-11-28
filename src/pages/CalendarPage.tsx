@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Session, TodoItem } from "../types";
 import { useStore } from "../store";
 import { profitTone, useUi } from "../components/ui";
@@ -25,6 +25,20 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
   });
   const [selectedKey, setSelectedKey] = useState(todayKey);
   const [todoText, setTodoText] = useState("");
+  const [focusTodoId, setFocusTodoId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!focusTodoId) return;
+    const id = focusTodoId;
+    const raf = requestAnimationFrame(() => {
+      document.getElementById(`todo-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    const timer = setTimeout(() => setFocusTodoId(null), 1400);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+    };
+  }, [focusTodoId, selectedKey]);
 
   const ended = useMemo(() => db.sessions.filter((s) => s.endAt !== null), [db.sessions]);
 
@@ -202,9 +216,18 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
                   <div className="cal-events">
                     {visible.map((it) =>
                       it.kind === "todo" ? (
-                        <div key={it.id} className={`cal-pill todo ${it.done ? "done" : ""}`} title={`待办：${it.text}`}>
+                        <button
+                          key={it.id}
+                          className={`cal-pill todo ${it.done ? "done" : ""}`}
+                          title={`点击定位待办：${it.text}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedKey(c.key);
+                            setFocusTodoId(it.id);
+                          }}
+                        >
                           {it.text}
-                        </div>
+                        </button>
                       ) : (
                         <button
                           key={it.id}
@@ -263,7 +286,7 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
               <div className="muted small cal-empty">这一天还没有待办事项</div>
             ) : (
               selectedTodos.map((t) => (
-                <div key={t.id} className={`cal-todo ${t.done ? "done" : ""}`}>
+                <div key={t.id} id={`todo-${t.id}`} className={`cal-todo ${t.done ? "done" : ""} ${focusTodoId === t.id ? "highlight" : ""}`}>
                   <label>
                     <input type="checkbox" checked={t.done} onChange={() => toggleTodo(t.id)} />
                     <span>{t.text}</span>
