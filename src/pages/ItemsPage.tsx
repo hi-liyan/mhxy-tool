@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Item } from "../types";
 import { useStore } from "../store";
 import { ItemCreation, ItemEditor, ItemIcon } from "../components/items";
+import { ClearableInput } from "../components/ui";
 import { fmtCoin, itemCounts } from "../utils";
 
 type SortKey = "name" | "value" | "count";
@@ -27,7 +28,7 @@ export default function ItemsPage() {
       <div className="page-head">
         <h1>物品库 <span className="count-badge">{list.length} / {userItems.length}</span></h1>
         <div className="actions">
-          <input className="search" placeholder="搜索物品…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <ClearableInput className="search" placeholder="搜索物品…" value={q} onChange={setQ} />
           <div className="seg" aria-label="排序">
             <button className={sort === "name" ? "active" : ""} onClick={() => setSort("name")}>名称</button>
             <button className={sort === "count" ? "active" : ""} onClick={() => setSort("count")}>常用</button>
@@ -46,7 +47,7 @@ export default function ItemsPage() {
           <div className="item-grid">
             {list.map((it) => (
               <button key={it.id} className="item-card" onClick={() => setEditing(it)}>
-                <ItemIcon item={it} size={40} />
+                <ItemIcon item={it} size={36} />
                 <div className="name" title={it.name}>{it.name}</div>
                 <div className="gold">{fmtCoin(it.value)}</div>
                 <div className="muted count">获得 {counts.get(it.id) ?? 0}</div>

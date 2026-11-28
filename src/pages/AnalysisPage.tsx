@@ -112,7 +112,7 @@ export default function AnalysisPage() {
           ))}
         </div>
         <div className="seg">
-          {GRANS.map((g) => (
+          {(range === "7d" ? GRANS.filter((g) => g.key !== "month") : GRANS).map((g) => (
             <button key={g.key} className={gran === g.key ? "active" : ""} onClick={() => setGran(g.key)}>
               {g.label}
             </button>
@@ -133,31 +133,29 @@ export default function AnalysisPage() {
         <>
           <Insight t={t} hourly={hourly} stableHourly={stableHourly} windfallCount={a.windfalls.length} threshold={threshold} isAuto={db.settings.windfallThreshold === null} />
 
-          <section className="card">
-            <div className="stats">
-              <Kpi
-                label="净收益"
-                value={fmtCoin(t.profit)}
-                tone={profitTone(t.profit)}
-                sub={`${t.count} 场 · ${fmtDuration(t.duration)}`}
-                d={delta(t.profit, p?.profit ?? null)}
-              />
-              <Kpi label="实际时薪" value={hourly === null ? "—" : `${fmtCoin(hourly)}/时`} d={delta(hourly, p ? perHour(p.profit, p.duration) : null)} />
-              <Kpi
-                label="稳定时薪（剔除偶然）"
-                value={stableHourly === null ? "—" : `${fmtCoin(stableHourly)}/时`}
-                tone={stableHourly !== null && stableHourly < 0 ? "loss" : undefined}
-                d={delta(stableHourly, p ? perHour(p.stable, p.duration) : null)}
-              />
-              <Kpi label="偶然收益占比" value={t.income > 0 ? pct(t.windfall / t.income) : "—"} sub={`${a.windfalls.length} 次 · ${fmtCoin(t.windfall)}`} />
-            </div>
-            <div className="stats" style={{ marginTop: 12 }}>
-              <Kpi label="梦幻币收入" value={fmtCoin(t.coin)} sub={t.income > 0 ? `占收入 ${pct(t.coin / t.income)}` : undefined} />
-              <Kpi label="常规物品" value={fmtCoin(t.regular)} sub={t.income > 0 ? `占收入 ${pct(t.regular / t.income)}` : undefined} />
-              <Kpi label="偶然高价值物品" value={fmtCoin(t.windfall)} sub={t.income > 0 ? `占收入 ${pct(t.windfall / t.income)}` : undefined} />
-              <Kpi label="点卡成本" value={fmtCoin(t.cost)} sub={`${Math.round(t.points)} 点`} tone="loss" />
-            </div>
-          </section>
+          <div className="stats" style={{ marginBottom: 8 }}>
+            <Kpi
+              label="净收益"
+              value={fmtCoin(t.profit)}
+              tone={profitTone(t.profit)}
+              sub={`${t.count} 场 · ${fmtDuration(t.duration)}`}
+              d={delta(t.profit, p?.profit ?? null)}
+            />
+            <Kpi label="实际时薪" value={hourly === null ? "—" : `${fmtCoin(hourly)}/时`} d={delta(hourly, p ? perHour(p.profit, p.duration) : null)} />
+            <Kpi
+              label="稳定时薪（剔除偶然）"
+              value={stableHourly === null ? "—" : `${fmtCoin(stableHourly)}/时`}
+              tone={stableHourly !== null && stableHourly < 0 ? "loss" : undefined}
+              d={delta(stableHourly, p ? perHour(p.stable, p.duration) : null)}
+            />
+            <Kpi label="偶然收益占比" value={t.income > 0 ? pct(t.windfall / t.income) : "—"} sub={`${a.windfalls.length} 次 · ${fmtCoin(t.windfall)}`} />
+          </div>
+          <div className="stats" style={{ marginBottom: 12 }}>
+            <Kpi label="梦幻币收入" value={fmtCoin(t.coin)} sub={t.income > 0 ? `占收入 ${pct(t.coin / t.income)}` : undefined} />
+            <Kpi label="常规物品" value={fmtCoin(t.regular)} sub={t.income > 0 ? `占收入 ${pct(t.regular / t.income)}` : undefined} />
+            <Kpi label="偶然高价值物品" value={fmtCoin(t.windfall)} sub={t.income > 0 ? `占收入 ${pct(t.windfall / t.income)}` : undefined} />
+            <Kpi label="点卡成本" value={fmtCoin(t.cost)} sub={`${Math.round(t.points)} 点`} tone="loss" />
+          </div>
 
           <ProfitTrend buckets={a.buckets} />
           <HourlyTrend buckets={a.buckets} />

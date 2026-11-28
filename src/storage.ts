@@ -28,6 +28,7 @@ export function defaultDB(): DB {
     items: [],
     builtinValues: {},
     sessions: [],
+    todos: [],
   };
 }
 
@@ -43,6 +44,7 @@ function normalize(raw: Partial<DB>): DB {
     sessions: Array.isArray(raw.sessions)
       ? raw.sessions.map((s) => ({ ...s, drops: s.drops ?? [], note: s.note ?? "", pointsOverride: s.pointsOverride ?? null }))
       : [],
+    todos: Array.isArray(raw.todos) ? raw.todos : [],
   };
 }
 
@@ -228,16 +230,12 @@ export const feeds = {
   EVENT: "feeds-updated",
 };
 
-// ---------- 桌面端：置顶小窗、托盘、战报图片 ----------
+// ---------- 桌面端：主窗口、托盘、战报图片 ----------
 
 export const desktop = {
   available: inTauri,
-  /** transient：由快捷键临时呼出，记完一笔自动隐藏 */
-  miniShow: async (transient = false) => (requireTauri("置顶小窗"), invoke<void>("mini_show", { transient })),
-  miniHide: async () => (requireTauri("置顶小窗"), invoke<void>("mini_hide")),
-  miniToggle: async () => (requireTauri("置顶小窗"), invoke<void>("mini_toggle")),
-  miniIsTransient: async () => (inTauri ? invoke<boolean>("mini_is_transient") : false),
   mainShow: async () => (requireTauri("主窗口"), invoke<void>("main_show")),
+  mainToggle: async () => (requireTauri("主窗口"), invoke<void>("main_toggle")),
   trayUpdate: async (status: string, tooltip: string, active: boolean) =>
     (requireTauri("托盘"), invoke<void>("tray_update", { status, tooltip, active })),
 };

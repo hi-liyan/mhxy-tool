@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { Item } from "../types";
 import { useStore } from "../store";
 import { fmtCoin, fromWan, resizeImage, toWan, uid } from "../utils";
-import { Modal, WanInput, useUi } from "./ui";
+import { ClearableInput, Modal, WanInput, useUi } from "./ui";
 
 export function ItemIcon({ item, name, size = 44 }: { item?: Pick<Item, "name" | "image">; name?: string; size?: number }) {
   const label = item?.name ?? name ?? "?";
@@ -31,13 +31,15 @@ export function ItemEditor({
   onClose: () => void;
   onSaved?: (item: Item) => void;
 }) {
-  const { db, update } = useStore();
+  const { items: allItems, db, update } = useStore();
   const { confirm, toast } = useUi();
   const [name, setName] = useState(item?.name ?? template?.name ?? initialName);
   const [value, setValue] = useState(item ? toWan(item.value) : "");
   const [image, setImage] = useState<string | undefined>(item?.image ?? template?.image);
   const [description, setDescription] = useState(item?.description ?? template?.description ?? "");
   const [saving, setSaving] = useState(false);
+  const [pickingIcon, setPickingIcon] = useState(false);
+  const [iconQuery, setIconQuery] = useState("");
 
   const pickImage = async (file?: Blob | null) => {
     if (!file || !file.type.startsWith("image/")) return;
@@ -141,14 +143,45 @@ export function ItemEditor({
             <label>大概价值</label>
             <WanInput value={value} onChange={setValue} placeholder="0" onEnter={save} />
           </div>
-          {image && (
-            <button className="link" onClick={() => setImage(undefined)}>
-              移除图片
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <button type="button" className="btn" onClick={() => { setIconQuery(""); setPickingIcon(true); }}>
+              从系统模板选图
             </button>
-          )}
+            {image && (
+              <button type="button" className="link" onClick={() => setImage(undefined)}>
+                移除图片
+              </button>
+            )}
+          </div>
           <p className="muted small">提示：截图游戏内物品图标后，在此窗口按 ⌘V / Ctrl+V 即可粘贴。</p>
         </div>
       </div>
+      {pickingIcon && (
+        <Modal title="从系统模板选图" onClose={() => setPickingIcon(false)} width={600}>
+          <div className="picker-filters">
+            <ClearableInput className="search" placeholder="搜索系统物品…" value={iconQuery} onChange={setIconQuery} autoFocus />
+          </div>
+          <div className="picker-grid template-grid">
+            {allItems
+              .filter((x) => x.origin === "system" && Boolean(x.image) && (!iconQuery.trim() || x.name.includes(iconQuery.trim())))
+              .map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  className="picker-cell"
+                  title={tpl.name}
+                  onClick={() => {
+                    setImage(tpl.image);
+                    setPickingIcon(false);
+                  }}
+                >
+                  <ItemIcon item={tpl} size={36} />
+                  <span className="name">{tpl.name}</span>
+                </button>
+              ))}
+          </div>
+        </Modal>
+      )}
     </Modal>
   );
 }
@@ -173,7 +206,7 @@ export function ItemCreation({ initialName = "", onClose, onSaved }: {
     </>}>
       <p className="muted small template-hint">选择系统物品作为模板，创建后可修改名称和图片。</p>
       <div className="picker-filters">
-        <input className="search" placeholder="搜索系统模板…" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
+        <ClearableInput className="search" placeholder="搜索系统模板…" value={query} onChange={setQuery} autoFocus />
       </div>
       <div className="picker-grid template-grid">
         {templates.map((template) => <button key={template.id} className="picker-cell" title={template.name} onClick={() => setSelected(template)}>
@@ -211,7 +244,7 @@ export function ItemPicker({ selectedId, onSelect }: { selectedId: string | null
   return (
     <div className="picker">
       <div className="picker-filters">
-        <input className="search" placeholder="搜索物品…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <ClearableInput className="search" placeholder="搜索物品…" value={q} onChange={setQ} />
       </div>
       <div className="picker-grid">
         {list.map((it) => (

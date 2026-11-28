@@ -4,7 +4,6 @@ import { useNow, useStore } from "../store";
 import { DropForm, DropList } from "../components/drops";
 import { Modal, Stat, profitTone, useUi } from "../components/ui";
 import { useGoldRefresh } from "../components/gold";
-import { desktop } from "../storage";
 import { setAccountOnline, startSession } from "../sessionActions";
 import { accountHours, isAccountOnline, lastLeaveAt, onlineAccounts } from "../sessionTime";
 import {
@@ -12,12 +11,14 @@ import {
   fmtClock,
   fmtCoin,
   fmtDateTime,
+  fmtDayLabel,
   fmtDuration,
   fmtPoints,
   fmtTime,
   fromLocalInput,
   resolveEnd,
   sessionStats,
+  startOfDay,
   startOfToday,
   sumStats,
   toLocalInput,
@@ -67,18 +68,34 @@ function StartPanel() {
     return { count: list.length, stats: sumStats(list.map((s) => sessionStats(s))) };
   }, [db.sessions]);
 
-  const recent = useMemo(
-    () =>
-      db.sessions
-        .filter((s) => s.endAt !== null)
-        .sort((a, b) => b.startAt - a.startAt)
-        .slice(0, 5),
-    [db.sessions],
-  );
+  const recentGroups = useMemo(() => {
+    const list = db.sessions
+      .filter((s) => s.endAt !== null)
+      .sort((a, b) => b.startAt - a.startAt)
+      .slice(0, 8);
+    const groups: { day: number; label: ReturnType<typeof fmtDayLabel>; sessions: Session[]; stats: ReturnType<typeof sumStats> }[] = [];
+    for (const s of list) {
+      const day = startOfDay(s.startAt);
+      let g = groups[groups.length - 1];
+      if (!g || g.day !== day) {
+        g = { day, label: fmtDayLabel(s.startAt), sessions: [], stats: sumStats([]) };
+        groups.push(g);
+      }
+      g.sessions.push(s);
+    }
+    for (const g of groups) g.stats = sumStats(g.sessions.map((s) => sessionStats(s)));
+    return groups;
+  }, [db.sessions]);
 
   return (
     <div className="page">
-      <h1>开刷</h1>
+      <div className="page-head">
+        <h1>开刷</h1>
+        <div className="muted small">
+          今日 {today.count} 场 · {fmtDuration(today.stats.duration)} · 净收益{" "}
+          <b className={profitTone(today.stats.profit)}>{fmtCoin(today.stats.profit)}</b>
+        </div>
+      </div>
 
       <section className="card">
         <div className="card-head">
@@ -105,17 +122,14 @@ function StartPanel() {
           </div>
         )}
         <div className="start-row">
-          <div className="muted">
-            {n} 个号 · 每小时约 {fmtPoints(hourPoints)} 点 ≈ {fmtCoin(hourPoints * db.settings.coinPerPoint)} 梦幻币
-            <div className="small" style={{ marginTop: 4 }}>
-              金价 1 元 = {fmtCoin(db.settings.goldPrice)}
-              {db.settings.goldHistory[0] && `（${fmtDateTime(db.settings.goldHistory[0].time)} ${db.settings.goldHistory[0].source === "cbg" ? "藏宝阁" : "手动"}）`}
-              {gold$.available && (
-                <button className="link" style={{ marginLeft: 8 }} onClick={gold$.refresh} disabled={gold$.loading}>
-                  {gold$.loading ? "获取中…" : "刷新金价"}
-                </button>
-              )}
-            </div>
+          <div className="muted small">
+            {n} 个号 · 每小时约 {fmtPoints(hourPoints)} 点 ≈ {fmtCoin(hourPoints * db.settings.coinPerPoint)} 梦幻币 · 金价 1 元 = {fmtCoin(db.settings.goldPrice)}
+            {db.settings.goldHistory[0] && `（${fmtDateTime(db.settings.goldHistory[0].time)} ${db.settings.goldHistory[0].source === "cbg" ? "藏宝阁" : "手动"}）`}
+            {gold$.available && (
+              <button className="link" style={{ marginLeft: 8 }} onClick={gold$.refresh} disabled={gold$.loading}>
+                {gold$.loading ? "获取中…" : "刷新金价"}
+              </button>
+            )}
           </div>
           <button className="btn primary big" onClick={start} disabled={n === 0}>
             开刷
@@ -123,47 +137,58 @@ function StartPanel() {
         </div>
       </section>
 
-      <section className="card">
-        <h2>今日</h2>
-        <div className="stats">
-          <Stat label="场次" value={today.count} />
-          <Stat label="在线时长" value={fmtDuration(today.stats.duration)} />
-          <Stat label="点卡消耗" value={fmtCoin(today.stats.cost)} sub={`${fmtPoints(today.stats.points)} 点`} />
-          <Stat label="总收入" value={fmtCoin(today.stats.income)} tone="gold" />
-          <Stat label="净收益" value={fmtCoin(today.stats.profit)} tone={profitTone(today.stats.profit)} />
-        </div>
-      </section>
+      <div className="stats" style={{ marginBottom: 12 }}>
+        <Stat label="今日场次" value={today.count} />
+        <Stat label="今日在线" value={fmtDuration(today.stats.duration)} />
+        <Stat label="点卡消耗" value={fmtCoin(today.stats.cost)} sub={`${fmtPoints(today.stats.points)} 点`} />
+        <Stat label="总收入" value={fmtCoin(today.stats.income)} tone="gold" />
+        <Stat label="净收益" value={fmtCoin(today.stats.profit)} tone={profitTone(today.stats.profit)} />
+      </div>
 
-      {recent.length > 0 && (
+      {recentGroups.length > 0 && (
         <section className="card">
-          <h2>最近几次</h2>
-          <table className="table">
-            <thead>
-              <tr>
-                <th>上线时间</th>
-                <th>时长</th>
-                <th>号数</th>
-                <th className="num">点卡</th>
-                <th className="num">收入</th>
-                <th className="num">净收益</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recent.map((s) => {
-                const st = sessionStats(s);
-                return (
-                  <tr key={s.id}>
-                    <td>{fmtDateTime(s.startAt)}</td>
-                    <td>{fmtDuration(st.duration)}</td>
-                    <td>{s.accounts.length}</td>
-                    <td className="num loss">-{fmtCoin(st.cost)}</td>
-                    <td className="num">{fmtCoin(st.income)}</td>
-                    <td className={`num ${profitTone(st.profit)}`}>{fmtCoin(st.profit)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="card-head">
+            <h2>最近记录</h2>
+            <span className="muted small">按天汇总</span>
+          </div>
+          <div className="recent-days">
+            {recentGroups.map((g) => (
+              <div key={g.day} className="recent-day">
+                <div className="recent-day-head">
+                  <div className="recent-day-title">
+                    <span className={`day-tag ${g.label.title === "今天" ? "today" : ""}`}>{g.label.title}</span>
+                    <span className="muted small">{g.label.sub}</span>
+                    <span className="muted small">· {g.sessions.length} 场 · {fmtDuration(g.stats.duration)}</span>
+                  </div>
+                  <b className={`num ${profitTone(g.stats.profit)}`}>
+                    {g.stats.profit > 0 ? "+" : ""}
+                    {fmtCoin(g.stats.profit)}
+                  </b>
+                </div>
+                <div className="recent-rows">
+                  {g.sessions.map((s) => {
+                    const st = sessionStats(s);
+                    return (
+                      <div key={s.id} className="recent-row">
+                        <span className="recent-time">
+                          {fmtTime(s.startAt)}–{fmtTime(s.endAt!)}
+                        </span>
+                        <span className="muted small">{fmtDuration(st.duration)}</span>
+                        <span className="recent-acc">{s.accounts.length}号</span>
+                        <span className="recent-note">{s.note}</span>
+                        <span className="num small loss">-{fmtCoin(st.cost)}</span>
+                        <span className="num small gold">+{fmtCoin(st.income)}</span>
+                        <b className={`num ${profitTone(st.profit)}`}>
+                          {st.profit > 0 ? "+" : ""}
+                          {fmtCoin(st.profit)}
+                        </b>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
       )}
     </div>
@@ -206,11 +231,6 @@ function ActiveSession({ session, offlineRequested, onOfflineHandled }: { sessio
           <span className="live-dot" /> 正在刷
         </h1>
         <div className="actions">
-          {desktop.available && (
-            <button className="btn" onClick={() => desktop.miniShow().catch((e) => toast(errText(e), "err"))}>
-              置顶小窗
-            </button>
-          )}
           <button className="btn ghost" onClick={cancel}>
             取消本次
           </button>
@@ -221,18 +241,22 @@ function ActiveSession({ session, offlineRequested, onOfflineHandled }: { sessio
       </div>
 
       <section className="card hero">
-        <div className="clock">{fmtClock(st.duration)}</div>
-        <div className="muted">
-          {fmtDateTime(session.startAt)} 上线 · {online}/{session.accounts.length} 号在线
+        <div className="hero-bar">
+          <div className="hero-main">
+            <div className="clock">{fmtClock(st.duration)}</div>
+            <div className="muted small">
+              {fmtDateTime(session.startAt)} 上线 · {online}/{session.accounts.length} 号在线
+            </div>
+          </div>
+          <div className="muted small">
+            累计 {fmtPoints(accountHours(session, now))} 号·小时 × {fmtPoints(session.pointsPerHour)} 点 · 1 点 = {fmtCoin(session.coinPerPoint)}
+          </div>
         </div>
         <div className="stats">
           <Stat label="点卡消耗" value={`${fmtPoints(st.points)} 点`} sub={`≈ ${fmtCoin(st.cost)} 梦幻币`} tone="loss" />
           <Stat label="梦幻币收入" value={fmtCoin(st.coinIncome)} tone="gold" />
           <Stat label="物品价值" value={fmtCoin(st.itemIncome)} tone="gold" />
           <Stat label="净收益" value={fmtCoin(st.profit)} tone={profitTone(st.profit)} />
-        </div>
-        <div className="muted small">
-          计费：累计 {fmtPoints(accountHours(session, now))} 号·小时 × {fmtPoints(session.pointsPerHour)} 点，1 点 = {fmtCoin(session.coinPerPoint)} 梦幻币
         </div>
       </section>
 

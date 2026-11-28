@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Session } from "../types";
 import { useStore } from "../store";
 import { DropForm, DropList } from "../components/drops";
@@ -52,16 +52,29 @@ function rangeStart(k: RangeKey): number {
   return 0;
 }
 
-export default function HistoryPage() {
+export default function HistoryPage({ focusSessionId, onFocusHandled }: { focusSessionId?: string | null; onFocusHandled?: () => void } = {}) {
   const { db, items } = useStore();
   const [range, setRange] = useState<RangeKey>("7d");
   const [openId, setOpenId] = useState<string | null>(null);
   const [reporting, setReporting] = useState(false);
 
+  useEffect(() => {
+    if (!focusSessionId) return;
+    setRange("all");
+    setOpenId(focusSessionId);
+    const id = focusSessionId;
+    onFocusHandled?.();
+    requestAnimationFrame(() => {
+      document.getElementById(`session-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }, [focusSessionId, onFocusHandled]);
+
+  const ended = useMemo(() => db.sessions.filter((s) => s.endAt !== null), [db.sessions]);
+
   const list = useMemo(() => {
     const from = rangeStart(range);
-    return db.sessions.filter((s) => s.endAt !== null && s.startAt >= from).sort((a, b) => b.startAt - a.startAt);
-  }, [db.sessions, range]);
+    return ended.filter((s) => s.startAt >= from).sort((a, b) => b.startAt - a.startAt);
+  }, [ended, range]);
 
   const total = useMemo(() => sumStats(list.map((s) => sessionStats(s))), [list]);
 
@@ -107,52 +120,58 @@ export default function HistoryPage() {
         />
       )}
 
-      <section className="card">
-        <div className="stats">
-          <Stat label="场次" value={list.length} sub={fmtDuration(total.duration)} />
-          <Stat label="点卡消耗" value={fmtCoin(total.cost)} sub={`${fmtPoints(total.points)} 点`} tone="loss" />
-          <Stat label="梦幻币收入" value={fmtCoin(total.coinIncome)} tone="gold" />
-          <Stat label="物品价值" value={fmtCoin(total.itemIncome)} tone="gold" />
-          <Stat
-            label="净收益"
-            value={fmtCoin(total.profit)}
-            tone={profitTone(total.profit)}
-            sub={hours > 0 ? `平均 ${fmtCoin(total.profit / hours)}/小时` : undefined}
-          />
-        </div>
-      </section>
+      <div className="stats" style={{ marginBottom: 12 }}>
+        <Stat label="场次" value={list.length} sub={fmtDuration(total.duration)} />
+        <Stat label="点卡消耗" value={fmtCoin(total.cost)} sub={`${fmtPoints(total.points)} 点`} tone="loss" />
+        <Stat label="梦幻币收入" value={fmtCoin(total.coinIncome)} tone="gold" />
+        <Stat label="物品价值" value={fmtCoin(total.itemIncome)} tone="gold" />
+        <Stat
+          label="净收益"
+          value={fmtCoin(total.profit)}
+          tone={profitTone(total.profit)}
+          sub={hours > 0 ? `平均 ${fmtCoin(total.profit / hours)}/小时` : undefined}
+        />
+      </div>
 
-      {itemAgg.length > 0 && (
-        <section className="card">
-          <h2>物品汇总</h2>
-          <div className="agg">
-            {itemAgg.map((a) => (
-              <div key={a.itemId} className="agg-cell">
-              <ItemIcon item={items.find((x) => x.id === a.itemId)} name={a.name} size={32} />
-                <div>
-                  <div>
-                    {a.name} <b>×{a.qty}</b>
-                  </div>
-                  <div className="muted small">{fmtCoin(a.value)}</div>
-                </div>
-              </div>
-            ))}
+      <div className={itemAgg.length > 0 ? "history-layout" : undefined}>
+        <section className="card" style={{ marginBottom: 0 }}>
+          <div className="card-head">
+            <h2>场次明细</h2>
+            <span className="muted small">点击单行展开编辑</span>
           </div>
+          {list.length === 0 ? (
+            <div className="empty">这个时间段没有记录</div>
+          ) : (
+            <div className="session-list">
+              {list.map((s) => (
+                <SessionRow key={s.id} session={s} open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} />
+              ))}
+            </div>
+          )}
         </section>
-      )}
 
-      <section className="card">
-        <h2>场次</h2>
-        {list.length === 0 ? (
-          <div className="empty">这个时间段没有记录</div>
-        ) : (
-          <div className="session-list">
-            {list.map((s) => (
-              <SessionRow key={s.id} session={s} open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} />
-            ))}
-          </div>
+        {itemAgg.length > 0 && (
+          <section className="card" style={{ marginBottom: 0 }}>
+            <div className="card-head">
+              <h2>物品汇总</h2>
+              <span className="muted small">{itemAgg.length} 种</span>
+            </div>
+            <div className="history-agg">
+              {itemAgg.map((a) => (
+                <div key={a.itemId} className="agg-cell">
+                  <ItemIcon item={items.find((x) => x.id === a.itemId)} name={a.name} size={28} />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {a.name} <b>×{a.qty}</b>
+                    </div>
+                    <div className="muted small">{fmtCoin(a.value)}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
         )}
-      </section>
+      </div>
     </div>
   );
 }
@@ -160,7 +179,7 @@ export default function HistoryPage() {
 function SessionRow({ session, open, onToggle }: { session: Session; open: boolean; onToggle: () => void }) {
   const st = sessionStats(session);
   return (
-    <div className={`session ${open ? "open" : ""}`}>
+    <div id={`session-${session.id}`} className={`session ${open ? "open" : ""}`}>
       <button className="session-row" onClick={onToggle}>
         <span className="when">
           {fmtDateTime(session.startAt)} – {fmtTime(session.endAt!)}

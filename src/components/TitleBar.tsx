@@ -12,7 +12,7 @@ export function TitleBar() {
   return <div className="titlebar">{platform === "win" && <WindowControls />}</div>;
 }
 
-function WindowControls() {
+export function WindowControls() {
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {

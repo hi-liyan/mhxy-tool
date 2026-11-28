@@ -127,6 +127,15 @@ export interface Session {
   note: string;
 }
 
+export interface TodoItem {
+  id: string;
+  /** 本地日期键 YYYY-MM-DD */
+  date: string;
+  text: string;
+  done: boolean;
+  createdAt: number;
+}
+
 export interface DB {
   version: 1;
   settings: Settings;
@@ -134,4 +143,5 @@ export interface DB {
   items: Item[];
   builtinValues: Record<string, number>;
   sessions: Session[];
+  todos: TodoItem[];
 }

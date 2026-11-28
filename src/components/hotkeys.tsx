@@ -5,8 +5,7 @@ import { DEFAULT_HOTKEYS, desktop } from "../storage";
 import { useUi } from "./ui";
 
 const ITEMS: { key: keyof Hotkeys; title: string; desc: string }[] = [
-  { key: "quickAdd", title: "快速记账", desc: "呼出置顶小窗并聚焦金额输入框，记完一笔或点回游戏后自动收起" },
-  { key: "toggleMini", title: "显示 / 隐藏小窗", desc: "让小窗常驻显示计时和收益" },
+  { key: "quickAdd", title: "显示 / 隐藏主窗口", desc: "一键呼出或收起梦幻记账主窗口" },
 ];
 
 const MODIFIER_CODES = /^(Control|Alt|Shift|Meta|OS)(Left|Right)?$/;

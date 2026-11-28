@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type Ref } from "react";
 
 // ---------- Modal ----------
 
@@ -129,6 +129,39 @@ export function profitTone(n: number): "gain" | "loss" {
   return n >= 0 ? "gain" : "loss";
 }
 
+/** 带清空按钮的文本/搜索输入框 */
+export function ClearableInput({
+  value,
+  onChange,
+  className,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange"> & {
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <div className={`clear-wrap ${className ?? ""}`}>
+      <input ref={ref} value={value} onChange={(e) => onChange(e.target.value)} {...rest} />
+      {value !== "" && (
+        <button
+          type="button"
+          className="clear-btn"
+          tabIndex={-1}
+          aria-label="清空"
+          title="清空"
+          onClick={() => {
+            onChange("");
+            ref.current?.focus();
+          }}
+        >
+          ✕
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** 以"万"为单位的金额输入框 */
 export function WanInput({
   value,
@@ -145,10 +178,12 @@ export function WanInput({
   onEnter?: () => void;
   ref?: Ref<HTMLInputElement>;
 }) {
+  const innerRef = useRef<HTMLInputElement>(null);
+  const hasVal = value !== "";
   return (
-    <div className="input-unit">
+    <div className={`input-unit ${hasVal ? "has-clear" : ""}`}>
       <input
-        ref={ref}
+        ref={ref ?? innerRef}
         type="number"
         min={0}
         step="any"
@@ -158,6 +193,21 @@ export function WanInput({
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && onEnter?.()}
       />
+      {hasVal && (
+        <button
+          type="button"
+          className="clear-btn unit-clear"
+          tabIndex={-1}
+          aria-label="清空"
+          title="清空"
+          onClick={() => {
+            onChange("");
+            if (!ref) innerRef.current?.focus();
+          }}
+        >
+          ✕
+        </button>
+      )}
       <span>万</span>
     </div>
   );

@@ -6,9 +6,10 @@ import type { Drop, ItemDrop, Session } from "./types";
 import { sessionStats } from "./utils";
 
 export type Granularity = "day" | "week" | "month";
-export type RangeKey = "30d" | "90d" | "1y" | "all";
+export type RangeKey = "7d" | "30d" | "90d" | "1y" | "all";
 
 export const RANGES: { key: RangeKey; label: string; gran: Granularity }[] = [
+  { key: "7d", label: "近 7 天", gran: "day" },
   { key: "30d", label: "近 30 天", gran: "day" },
   { key: "90d", label: "近 90 天", gran: "week" },
   { key: "1y", label: "近一年", gran: "month" },
@@ -55,7 +56,8 @@ export function nextBucket(start: number, g: Granularity): number {
 export function rangeBounds(key: RangeKey, g: Granularity, sessions: Session[], now = Date.now()): [number, number] {
   const to = addDays(dayStart(now), 1);
   let from: number;
-  if (key === "30d") from = addDays(to, -30);
+  if (key === "7d") from = addDays(to, -7);
+  else if (key === "30d") from = addDays(to, -30);
   else if (key === "90d") from = addDays(to, -90);
   else if (key === "1y") from = addDays(to, -365);
   else from = sessions.length ? Math.min(...sessions.map((s) => s.startAt)) : addDays(to, -1);
