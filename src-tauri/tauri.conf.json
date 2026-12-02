@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "梦幻记账",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "identifier": "com.iyucode.mhxy-ledger",
   "build": {
     "beforeDevCommand": "pnpm dev",
