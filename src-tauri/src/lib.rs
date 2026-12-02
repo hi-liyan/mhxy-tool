@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
+mod ai;
 mod cbg;
 mod data_path;
 #[cfg(desktop)]
@@ -136,7 +137,9 @@ fn open_report_dir(app: AppHandle) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().manage(feeds::FeedState::default());
+    let builder = tauri::Builder::default()
+        .manage(feeds::FeedState::default())
+        .manage(ai::AiState::default());
 
     #[cfg(desktop)]
     let builder = builder
@@ -180,6 +183,18 @@ pub fn run() {
             feeds::feeds_mark,
             feeds::feeds_save_settings,
             feeds::feeds_open,
+            ai::ai_get_config,
+            ai::ai_save_config,
+            ai::ai_test_connection,
+            ai::ai_list_sessions,
+            ai::ai_get_session,
+            ai::ai_create_session,
+            ai::ai_rename_session,
+            ai::ai_delete_session,
+            ai::ai_compact_session,
+            ai::ai_chat_send,
+            ai::ai_chat_cancel,
+            ai::ai_running_sessions,
             desktop::tray_update,
             desktop::main_show,
             desktop::main_toggle
@@ -205,7 +220,19 @@ pub fn run() {
         feeds::feeds_fetch_now,
         feeds::feeds_mark,
         feeds::feeds_save_settings,
-        feeds::feeds_open
+        feeds::feeds_open,
+        ai::ai_get_config,
+        ai::ai_save_config,
+        ai::ai_test_connection,
+        ai::ai_list_sessions,
+        ai::ai_get_session,
+        ai::ai_create_session,
+        ai::ai_rename_session,
+        ai::ai_delete_session,
+        ai::ai_compact_session,
+        ai::ai_chat_send,
+        ai::ai_chat_cancel,
+        ai::ai_running_sessions
     ]);
 
     builder

@@ -259,3 +259,107 @@ export async function openReportDir(): Promise<void> {
   if (!inTauri) throw new Error("浏览器预览模式不支持");
   await invoke("open_report_dir");
 }
+
+// ---------- AI 助手 ----------
+
+export type AiProviderKind = "openai" | "anthropic" | "ollama";
+
+export interface AiConfigView {
+  provider: AiProviderKind;
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  api_key_masked: string;
+  compact_threshold_chars: number;
+}
+
+export interface AiConfigInput {
+  provider: AiProviderKind;
+  base_url: string;
+  api_key: string | null;
+  model: string;
+  compact_threshold_chars?: number;
+}
+
+export interface AiImage {
+  id: string;
+  name: string;
+  data_url: string;
+}
+
+export interface AiToolCallLog {
+  id: string;
+  name: string;
+  args_preview: string;
+  result_preview: string;
+  ok: boolean;
+}
+
+export interface AiMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  images: AiImage[];
+  tool_calls: AiToolCallLog[];
+  created_at: number;
+}
+
+export interface AiSession {
+  id: string;
+  title: string;
+  created_at: number;
+  updated_at: number;
+  summary: string;
+  compacted_count: number;
+  messages: AiMessage[];
+}
+
+export interface AiSessionSummary {
+  id: string;
+  title: string;
+  created_at: number;
+  updated_at: number;
+  message_count: number;
+  has_summary: boolean;
+  context_chars: number;
+}
+
+export type AiStreamEvent =
+  | { type: "started"; session_id: string; assistant_msg_id: string }
+  | { type: "delta"; session_id: string; assistant_msg_id: string; chunk: string }
+  | { type: "tool_start"; session_id: string; assistant_msg_id: string; call_id: string; name: string; args_preview: string }
+  | { type: "tool_done"; session_id: string; assistant_msg_id: string; call_id: string; name: string; result_preview: string; ok: boolean }
+  | { type: "compacted"; session_id: string; summary: string; compacted_count: number }
+  | { type: "done"; session_id: string; assistant_msg_id: string }
+  | { type: "error"; session_id: string; assistant_msg_id: string; message: string };
+
+const AI_LABEL = "AI 助手";
+
+export const ai = {
+  available: inTauri,
+  EVENT: "ai-stream",
+  getConfig: async () => (requireTauri(AI_LABEL), invoke<AiConfigView>("ai_get_config")),
+  saveConfig: async (input: AiConfigInput) => (requireTauri(AI_LABEL), invoke<AiConfigView>("ai_save_config", { input })),
+  testConnection: async (input?: AiConfigInput) =>
+    (requireTauri(AI_LABEL), invoke<string>("ai_test_connection", { input: input ?? null })),
+  listSessions: async () => (requireTauri(AI_LABEL), invoke<AiSessionSummary[]>("ai_list_sessions")),
+  getSession: async (sessionId: string) => (requireTauri(AI_LABEL), invoke<AiSession>("ai_get_session", { sessionId })),
+  createSession: async (title?: string) => (requireTauri(AI_LABEL), invoke<AiSession>("ai_create_session", { title: title ?? null })),
+  renameSession: async (sessionId: string, title: string) =>
+    (requireTauri(AI_LABEL), invoke<AiSessionSummary>("ai_rename_session", { sessionId, title })),
+  deleteSession: async (sessionId: string) => (requireTauri(AI_LABEL), invoke<void>("ai_delete_session", { sessionId })),
+  compactSession: async (sessionId: string) => (requireTauri(AI_LABEL), invoke<AiSession>("ai_compact_session", { sessionId })),
+  chatSend: async (sessionId: string, text: string, images: AiImage[], builtinNames: Record<string, string>) =>
+    (
+      requireTauri(AI_LABEL),
+      invoke<void>("ai_chat_send", {
+        sessionId,
+        text,
+        images,
+        tzOffsetMin: -new Date().getTimezoneOffset(),
+        builtinNames,
+      })
+    ),
+  chatCancel: async (sessionId: string) => (requireTauri(AI_LABEL), invoke<void>("ai_chat_cancel", { sessionId })),
+  runningSessions: async () => (inTauri ? invoke<string[]>("ai_running_sessions") : []),
+};

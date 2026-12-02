@@ -35,6 +35,20 @@ export function fromWan(s: string): number | null {
   return Math.round(v * WAN);
 }
 
+/** 1 元 = n 梦幻币 → 单价（元/万两）输入框的值 */
+export function toUnitPrice(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "";
+  return trimNum(WAN / n, 4);
+}
+
+/** 单价（元/万两）输入框的值 → 1 元 = 多少梦幻币，非法返回 null */
+export function fromUnitPrice(s: string): number | null {
+  const v = parseFloat(s);
+  if (!Number.isFinite(v) || v <= 0) return null;
+  const coins = Math.round(WAN / v);
+  return coins > 0 ? coins : null;
+}
+
 export function fmtPoints(n: number): string {
   return trimNum(n, 1);
 }

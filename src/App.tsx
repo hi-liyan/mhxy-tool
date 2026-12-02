@@ -11,6 +11,7 @@ import CalendarPage from "./pages/CalendarPage";
 import AnalysisPage from "./pages/AnalysisPage";
 import ItemsPage from "./pages/ItemsPage";
 import ToolsPage from "./pages/ToolsPage";
+import AiPage from "./pages/AiPage";
 import SettingsPage from "./pages/SettingsPage";
 import { useDesktop } from "./useDesktop";
 import { useFeedSync, useFeedUnread } from "./useFeeds";
@@ -23,6 +24,7 @@ const PAGES = [
   { key: "analysis", label: "统计分析" },
   { key: "items", label: "物品库" },
   { key: "tools", label: "工具箱" },
+  { key: "ai", label: "AI 助手" },
   { key: "settings", label: "设置" },
 ] as const;
 type PageKey = (typeof PAGES)[number]["key"];
@@ -127,6 +129,9 @@ export default function App() {
           {page === "analysis" && <AnalysisPage />}
           {page === "items" && <ItemsPage />}
           {page === "tools" && <ToolsPage />}
+          <div style={{ display: page === "ai" ? "contents" : "none" }}>
+            <AiPage active={page === "ai"} onGoSettings={() => setPage("settings")} />
+          </div>
           {page === "settings" && <SettingsPage hotkeyErrors={hotkeyErrors} />}
         </main>
       </div>

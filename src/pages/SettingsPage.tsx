@@ -2,17 +2,32 @@ import { useEffect, useState } from "react";
 import { useStore } from "../store";
 import { WanInput, useUi } from "../components/ui";
 import { backupDB, getDataDir, openDataDir } from "../storage";
-import { fmtCoin, fmtDateTime, fmtPoints, fromWan, stampNow, toWan, uid } from "../utils";
+import { fmtCoin, fmtDateTime, fmtPoints, fromUnitPrice, fromWan, stampNow, toUnitPrice, toWan, uid } from "../utils";
 import { CbgPanel } from "../components/CbgPanel";
 import { applyGold, useGoldRefresh } from "../components/gold";
 import type { GoldQuote } from "../storage";
 import { HotkeySettings } from "../components/hotkeys";
+import { AiSettingsCard } from "../components/AiSettingsCard";
 import type { HotkeyErrors } from "../useDesktop";
+
+type GoldInputMode = "ratio" | "unit";
+
+const GOLD_MODE_KEY = "mhxy-gold-input-mode";
+
+function loadGoldMode(): GoldInputMode {
+  try {
+    return localStorage.getItem(GOLD_MODE_KEY) === "unit" ? "unit" : "ratio";
+  } catch {
+    return "ratio";
+  }
+}
 
 export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErrors }) {
   const { db, update } = useStore();
   const { confirm, toast } = useUi();
+  const [goldMode, setGoldMode] = useState<GoldInputMode>(loadGoldMode);
   const [gold, setGold] = useState(toWan(db.settings.goldPrice));
+  const [unitPrice, setUnitPrice] = useState(toUnitPrice(db.settings.goldPrice));
   const [pointsPerYuan, setPointsPerYuan] = useState(String(db.settings.pointsPerYuan));
   const [pointsPerHour, setPointsPerHour] = useState(String(db.settings.pointsPerHour));
   const [dataDir, setDataDir] = useState("");
@@ -21,7 +36,28 @@ export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErr
     getDataDir().then(setDataDir).catch((e) => setDataDir(String(e)));
   }, []);
 
-  const goldV = fromWan(gold);
+  const setMode = (mode: GoldInputMode) => {
+    setGoldMode(mode);
+    try {
+      localStorage.setItem(GOLD_MODE_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const onGoldChange = (v: string) => {
+    setGold(v);
+    const coins = fromWan(v);
+    if (coins !== null && coins > 0) setUnitPrice(toUnitPrice(coins));
+  };
+
+  const onUnitPriceChange = (v: string) => {
+    setUnitPrice(v);
+    const coins = fromUnitPrice(v);
+    if (coins !== null) setGold(toWan(coins));
+  };
+
+  const goldV = goldMode === "unit" ? fromUnitPrice(unitPrice) : fromWan(gold);
   const ppy = parseFloat(pointsPerYuan);
   const pph = parseFloat(pointsPerHour);
   const valid = goldV !== null && goldV > 0 && Number.isFinite(ppy) && ppy > 0 && Number.isFinite(pph) && pph >= 0;
@@ -43,7 +79,9 @@ export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErr
     const q = await gold$.refresh();
     if (q) {
       setQuote(q);
-      setGold(toWan(Math.round(q.median)));
+      const p = Math.round(q.median);
+      setGold(toWan(p));
+      setUnitPrice(toUnitPrice(p));
     }
   };
 
@@ -70,12 +108,40 @@ export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErr
 
       <div className="settings-grid">
         <section className="card span-2">
-        <h2>金价与点卡</h2>
-        <div className="grid-3">
-          <div className="field">
-            <label>金价：1 元 = 多少梦幻币</label>
-            <WanInput value={gold} onChange={setGold} onEnter={saveRates} />
+        <div className="card-head">
+          <h2>金价与点卡</h2>
+          <div className="seg small-seg" role="group" aria-label="金价输入方式">
+            <button type="button" className={goldMode === "ratio" ? "active" : ""} onClick={() => setMode("ratio")}>
+              按比例
+            </button>
+            <button type="button" className={goldMode === "unit" ? "active" : ""} onClick={() => setMode("unit")}>
+              按单价
+            </button>
           </div>
+        </div>
+        <div className="grid-3">
+          {goldMode === "ratio" ? (
+            <div className="field">
+              <label>金价：1 元 = 多少梦幻币</label>
+              <WanInput value={gold} onChange={onGoldChange} onEnter={saveRates} />
+            </div>
+          ) : (
+            <div className="field">
+              <label>金价单价（如 0.066 元/万两）</label>
+              <div className="input-unit unit-wide">
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  placeholder="例如 0.066"
+                  value={unitPrice}
+                  onChange={(e) => onUnitPriceChange(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && saveRates()}
+                />
+                <span>元/万两</span>
+              </div>
+            </div>
+          )}
           <div className="field">
             <label>点卡：1 元 = 多少点（官方 10 点）</label>
             <div className="input-unit">
@@ -95,6 +161,15 @@ export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErr
           <div className="muted">
             {valid ? (
               <>
+                {goldMode === "unit" ? (
+                  <>
+                    1 元 = <b className="gold">{fmtCoin(goldV)}</b> ·{" "}
+                  </>
+                ) : (
+                  <>
+                    约 <b className="gold">{toUnitPrice(goldV)}</b> 元/万两 ·{" "}
+                  </>
+                )}
                 1 点 = <b className="gold">{fmtCoin(coinPerPoint)}</b> 梦幻币 · {n} 个号刷 1 小时 = {fmtPoints(n * pph)} 点 ≈{" "}
                 <b className="gold">{fmtCoin(n * pph * coinPerPoint)}</b>
               </>
@@ -150,6 +225,8 @@ export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErr
         <h2>全局快捷键</h2>
         <HotkeySettings errors={hotkeyErrors} />
       </section>
+
+      <AiSettingsCard />
 
       <section className="card">
         <div className="card-head">
