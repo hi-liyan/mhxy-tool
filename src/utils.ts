@@ -1,4 +1,4 @@
-import type { Drop, Session } from "./types";
+import type { Drop, Item, Session } from "./types";
 import { accountHours, sessionDuration } from "./sessionTime";
 
 export function uid(): string {
@@ -260,4 +260,18 @@ export function resolveEnd(start: number, end: number): number | null {
 export function resolveStart(start: number, end: number): number | null {
   if (minuteOf(start) > minuteOf(end)) return null;
   return Math.min(start, end);
+}
+
+/** 更新物品单价并记录时间与价格，便于查看价格变化趋势 */
+export function applyItemPrice(item: Item, price: number, time = Date.now()) {
+  const prev = item.value;
+  const history = item.priceHistory ? [...item.priceHistory] : [];
+  if (history.length === 0 && prev > 0 && prev !== price) {
+    history.push({ time: item.createdAt || time, price: prev });
+  }
+  if (history.length === 0 ? price > 0 : history[history.length - 1].price !== price) {
+    history.push({ time, price });
+  }
+  item.value = price;
+  if (history.length > 0) item.priceHistory = history;
 }

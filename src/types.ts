@@ -7,11 +7,19 @@ export interface Account {
   defaultSelected: boolean;
 }
 
+export interface ItemPriceRecord {
+  time: number;
+  /** 单价（梦幻币） */
+  price: number;
+}
+
 export interface Item {
   id: string;
   name: string;
   /** 估值（梦幻币） */
   value: number;
+  /** 单价变动记录，按时间升序（旧 -> 新） */
+  priceHistory?: ItemPriceRecord[];
   /** 图片 dataURL，可为空 */
   image?: string;
   createdAt: number;

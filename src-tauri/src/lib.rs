@@ -8,7 +8,6 @@ mod cbg;
 mod data_path;
 #[cfg(desktop)]
 mod desktop;
-mod feeds;
 
 const DATA_FILE: &str = "data.json";
 const REPORT_DIR: &str = "梦幻记账";
@@ -137,12 +136,13 @@ fn open_report_dir(app: AppHandle) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
-        .manage(feeds::FeedState::default())
-        .manage(ai::AiState::default());
+    let builder = tauri::Builder::default().manage(ai::AiState::default());
 
     #[cfg(desktop)]
     let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            desktop::show_main_window(app);
+        }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(
             // 只记住置顶小窗的位置，主窗口保持原有行为
@@ -153,7 +153,6 @@ pub fn run() {
         )
         .setup(|app| {
             desktop::setup(app)?;
-            feeds::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -177,12 +176,6 @@ pub fn run() {
             cbg::cbg_capture,
             cbg::cbg_logout,
             cbg::cbg_gold_price,
-            feeds::feeds_state,
-            feeds::feeds_unread,
-            feeds::feeds_fetch_now,
-            feeds::feeds_mark,
-            feeds::feeds_save_settings,
-            feeds::feeds_open,
             ai::ai_get_config,
             ai::ai_save_config,
             ai::ai_test_connection,
@@ -215,12 +208,6 @@ pub fn run() {
         cbg::cbg_capture,
         cbg::cbg_logout,
         cbg::cbg_gold_price,
-        feeds::feeds_state,
-        feeds::feeds_unread,
-        feeds::feeds_fetch_now,
-        feeds::feeds_mark,
-        feeds::feeds_save_settings,
-        feeds::feeds_open,
         ai::ai_get_config,
         ai::ai_save_config,
         ai::ai_test_connection,

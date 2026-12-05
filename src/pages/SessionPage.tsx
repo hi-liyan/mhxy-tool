@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Session, SessionAccount } from "../types";
 import { useNow, useStore } from "../store";
-import { DropForm, DropList } from "../components/drops";
+import { CoinDropForm, DropList, ItemDropForm } from "../components/drops";
 import { Modal, Stat, profitTone, useUi } from "../components/ui";
 import { useGoldRefresh } from "../components/gold";
 import { setAccountOnline, startSession } from "../sessionActions";
@@ -260,12 +260,11 @@ function ActiveSession({ session, offlineRequested, onOfflineHandled }: { sessio
         </div>
       </section>
 
-      <SessionAccounts session={session} />
-
-      <div className="two-col">
-        <section className="card">
-          <h2>记录收入</h2>
-          <DropForm
+      <div className="session-ledger">
+        <section className="card ledger-coin">
+          <h2>梦幻币</h2>
+          <CoinDropForm
+            autoFocus
             onAdd={(drop) =>
               update((d) => {
                 d.sessions.find((s) => s.id === session.id)?.drops.push(drop);
@@ -273,7 +272,20 @@ function ActiveSession({ session, offlineRequested, onOfflineHandled }: { sessio
             }
           />
         </section>
-        <section className="card">
+        <section className="card ledger-item">
+          <div className="card-head">
+            <h2>物品</h2>
+            <span className="muted small nowrap">双击直接记录 ×1</span>
+          </div>
+          <ItemDropForm
+            onAdd={(drop) =>
+              update((d) => {
+                d.sessions.find((s) => s.id === session.id)?.drops.push(drop);
+              })
+            }
+          />
+        </section>
+        <section className="card ledger-list">
           <h2>本次明细（{session.drops.length}）</h2>
           <DropList
             drops={session.drops}
@@ -286,6 +298,8 @@ function ActiveSession({ session, offlineRequested, onOfflineHandled }: { sessio
           />
         </section>
       </div>
+
+      <SessionAccounts session={session} />
 
       {offline && <OfflineModal session={session} onClose={() => setOffline(false)} />}
     </div>

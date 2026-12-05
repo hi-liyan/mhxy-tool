@@ -4,6 +4,7 @@ import { useStore } from "../store";
 import { ItemCreation, ItemEditor, ItemIcon } from "../components/items";
 import { ClearableInput } from "../components/ui";
 import { fmtCoin, itemCounts } from "../utils";
+import { matchPinyin } from "../pinyin";
 
 type SortKey = "name" | "value" | "count";
 
@@ -16,7 +17,7 @@ export default function ItemsPage() {
 
   const counts = useMemo(() => itemCounts(db.sessions), [db.sessions]);
   const userItems = items.filter((item) => item.origin === "user");
-  const list = userItems.filter((item) => !q.trim() || item.name.includes(q.trim()));
+  const list = userItems.filter((item) => matchPinyin(item.name, q));
   list.sort((a, b) => {
     if (sort === "value") return b.value - a.value || a.name.localeCompare(b.name, "zh");
     if (sort === "count") return (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0) || a.name.localeCompare(b.name, "zh");

@@ -1,7 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { Item } from "../types";
 import { useStore } from "../store";
-import { fmtCoin, fromWan, resizeImage, toWan, uid } from "../utils";
+import { applyItemPrice, fmtCoin, fmtDate, fmtDateTime, fromWan, resizeImage, toWan, uid } from "../utils";
+import { matchPinyin } from "../pinyin";
+import { PriceTrendChart } from "./charts";
 import { ClearableInput, Modal, WanInput, useUi } from "./ui";
 
 export function ItemIcon({ item, name, size = 44 }: { item?: Pick<Item, "name" | "image">; name?: string; size?: number }) {
@@ -75,7 +77,17 @@ export function ItemEditor({
     if (!id) {
       do { id = `user:${uid()}`; } while (db.items.some((entry) => entry.id === id));
     }
-    const saved: Item = { id, name: n, value: v, image: storedImage, createdAt: item?.createdAt ?? Date.now(), description: description.trim() || undefined, templateId: item?.templateId ?? template?.id };
+    const saved: Item = {
+      id,
+      name: n,
+      value: item?.value ?? 0,
+      priceHistory: item?.priceHistory ? [...item.priceHistory] : undefined,
+      image: storedImage,
+      createdAt: item?.createdAt ?? Date.now(),
+      description: description.trim() || undefined,
+      templateId: item?.templateId ?? template?.id,
+    };
+    applyItemPrice(saved, v);
     update((d) => {
       const i = d.items.findIndex((x) => x.id === saved.id);
       if (i >= 0) d.items[i] = saved;
@@ -105,6 +117,7 @@ export function ItemEditor({
     <Modal
       title={item ? "编辑物品" : "新建物品"}
       onClose={onClose}
+      width={item ? 540 : 480}
       footer={
         <>
           {item && (
@@ -156,6 +169,7 @@ export function ItemEditor({
           <p className="muted small">提示：截图游戏内物品图标后，在此窗口按 ⌘V / Ctrl+V 即可粘贴。</p>
         </div>
       </div>
+      {item && <ItemPriceTrend item={item} />}
       {pickingIcon && (
         <Modal title="从系统模板选图" onClose={() => setPickingIcon(false)} width={600}>
           <div className="picker-filters">
@@ -163,7 +177,7 @@ export function ItemEditor({
           </div>
           <div className="picker-grid template-grid">
             {allItems
-              .filter((x) => x.origin === "system" && Boolean(x.image) && (!iconQuery.trim() || x.name.includes(iconQuery.trim())))
+              .filter((x) => x.origin === "system" && Boolean(x.image) && matchPinyin(x.name, iconQuery))
               .map((tpl) => (
                 <button
                   key={tpl.id}
@@ -195,7 +209,7 @@ export function ItemCreation({ initialName = "", onClose, onSaved }: {
   const { items } = useStore();
   const [query, setQuery] = useState(initialName);
   const [selected, setSelected] = useState<Item | "blank" | null>(null);
-  const templates = items.filter((item) => item.origin === "system" && (!query.trim() || item.name.includes(query.trim())));
+  const templates = items.filter((item) => item.origin === "system" && matchPinyin(item.name, query));
 
   if (selected) return <ItemEditor template={selected === "blank" ? undefined : selected} initialName={initialName} onClose={onClose} onSaved={onSaved} />;
 
@@ -218,8 +232,18 @@ export function ItemCreation({ initialName = "", onClose, onSaved }: {
   );
 }
 
-/** 可搜索的物品选择网格，支持就地新建 */
-export function ItemPicker({ selectedId, onSelect }: { selectedId: string | null; onSelect: (id: string) => void }) {
+/** 可搜索的物品选择网格，支持就地新建与双击快捷记录 */
+export function ItemPicker({
+  selectedId,
+  onSelect,
+  onQuickAdd,
+  header,
+}: {
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  onQuickAdd?: (id: string) => void;
+  header?: ReactNode;
+}) {
   const { db, items } = useStore();
   const [q, setQ] = useState("");
   const [creating, setCreating] = useState<string | null>(null);
@@ -234,7 +258,7 @@ export function ItemPicker({ selectedId, onSelect }: { selectedId: string | null
   const list = useMemo(() => {
     const kw = q.trim();
     return items
-      .filter((x) => x.origin === "user" && (!kw || x.name.includes(kw)))
+      .filter((x) => x.origin === "user" && matchPinyin(x.name, kw))
       .sort((a, b) => (usage.get(b.id) ?? 0) - (usage.get(a.id) ?? 0) || a.name.localeCompare(b.name, "zh"));
   }, [items, q, usage]);
 
@@ -244,12 +268,20 @@ export function ItemPicker({ selectedId, onSelect }: { selectedId: string | null
   return (
     <div className="picker">
       <div className="picker-filters">
-        <ClearableInput className="search" placeholder="搜索物品…" value={q} onChange={setQ} />
+        <ClearableInput className="search" placeholder="搜索物品 / 拼音首字母…" value={q} onChange={setQ} />
       </div>
+      {header}
       <div className="picker-grid">
         {list.map((it) => (
-          <button key={it.id} className={`picker-cell ${selectedId === it.id ? "active" : ""}`} onClick={() => onSelect(it.id)} title={it.name}>
-            <ItemIcon item={it} size={36} />
+          <button
+            key={it.id}
+            type="button"
+            className={`picker-cell ${selectedId === it.id ? "active" : ""}`}
+            onClick={() => onSelect(it.id)}
+            onDoubleClick={() => onQuickAdd?.(it.id)}
+            title={`${it.name}${onQuickAdd ? "（双击直接记录 ×1）" : ""}`}
+          >
+            <ItemIcon item={it} size={28} />
             <span className="name">{it.name}</span>
             <span className="val">{fmtCoin(it.value)}</span>
           </button>
@@ -270,5 +302,109 @@ export function ItemPicker({ selectedId, onSelect }: { selectedId: string | null
         />
       )}
     </div>
+  );
+}
+
+/** 物品价格变化趋势与历史记录 */
+export function ItemPriceTrend({ item }: { item: Item }) {
+  const history = useMemo(() => {
+    const raw = item.priceHistory ? [...item.priceHistory] : [];
+    if (raw.length === 0 && item.value > 0) {
+      raw.push({ time: item.createdAt || Date.now(), price: item.value });
+    }
+    return raw.sort((a, b) => a.time - b.time);
+  }, [item.priceHistory, item.value, item.createdAt]);
+
+  const delta = history.length >= 2 ? history[history.length - 1].price - history[history.length - 2].price : null;
+  const chartPoints = useMemo(
+    () =>
+      history.map((r) => ({
+        price: r.price,
+        label: fmtDate(r.time),
+        fullLabel: fmtDateTime(r.time),
+      })),
+    [history],
+  );
+  const reversed = useMemo(() => [...history].reverse(), [history]);
+
+  return (
+    <div className="price-trend">
+      <div className="price-trend-head">
+        <span className="price-trend-title">价格变化趋势</span>
+        {delta !== null && delta !== 0 && (
+          <span className={`small ${delta > 0 ? "gain" : "loss"}`}>
+            较上次 {delta > 0 ? `+${fmtCoin(delta)}` : fmtCoin(delta)}
+          </span>
+        )}
+      </div>
+      {history.length === 0 ? (
+        <p className="muted small">暂无价格记录，填写单价保存后开始记录。</p>
+      ) : history.length === 1 ? (
+        <p className="muted small">
+          当前记录：{fmtDateTime(history[0].time)} · {fmtCoin(history[0].price)}（修改单价后可查看变化趋势）
+        </p>
+      ) : (
+        <>
+          <PriceTrendChart points={chartPoints} fmt={fmtCoin} />
+          <div className="price-history-list">
+            {reversed.map((r, i) => {
+              const prev = reversed[i + 1];
+              const diff = prev ? r.price - prev.price : 0;
+              return (
+                <div key={`${r.time}-${i}`} className="price-history-row">
+                  <span className="muted small">{fmtDateTime(r.time)}</span>
+                  <span className="gold">{fmtCoin(r.price)}</span>
+                  <span className={`small ${diff > 0 ? "gain" : diff < 0 ? "loss" : "muted"}`}>
+                    {prev && diff !== 0 ? (diff > 0 ? `+${fmtCoin(diff)}` : fmtCoin(diff)) : "初始"}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** 快速更新物品单价（含价格趋势） */
+export function PriceUpdateModal({ item, onClose }: { item: Item; onClose: () => void }) {
+  const { update } = useStore();
+  const { toast } = useUi();
+  const [price, setPrice] = useState(toWan(item.value));
+
+  const save = () => {
+    const v = price.trim() === "" ? 0 : fromWan(price);
+    if (v === null) return toast("单价格式不正确", "err");
+    update((d) => {
+      const entry = d.items.find((x) => x.id === item.id);
+      if (entry) applyItemPrice(entry, v);
+    });
+    toast(`已更新「${item.name}」单价为 ${fmtCoin(v)}`);
+    onClose();
+  };
+
+  return (
+    <Modal
+      title={`更新单价 · ${item.name}`}
+      onClose={onClose}
+      width={480}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            取消
+          </button>
+          <button className="btn primary" onClick={save}>
+            保存单价
+          </button>
+        </>
+      }
+    >
+      <div className="field">
+        <label>新单价</label>
+        <WanInput value={price} onChange={setPrice} placeholder="0" autoFocus onEnter={save} />
+      </div>
+      <ItemPriceTrend item={item} />
+    </Modal>
   );
 }

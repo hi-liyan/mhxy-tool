@@ -376,3 +376,109 @@ export function ChartCard({ title, desc, legend, chart, table }: { title: string
     </section>
   );
 }
+
+// ---------- 物品单价变化趋势 ----------
+
+export interface PricePoint {
+  price: number;
+  label: string;
+  fullLabel: string;
+}
+
+export function PriceTrendChart({
+  points,
+  height = 148,
+  fmt,
+}: {
+  points: PricePoint[];
+  height?: number;
+  fmt: (v: number) => string;
+}) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const [hover, setHover] = useState<number | null>(null);
+  const pad = { l: 54, r: 16, t: 12, b: 26 };
+  const n = points.length;
+  const pw = Math.max(0, width - pad.l - pad.r);
+  const ph = height - pad.t - pad.b;
+
+  const prices = points.map((p) => p.price);
+  const rawMin = prices.length ? Math.min(...prices) : 0;
+  const rawMax = prices.length ? Math.max(...prices) : 0;
+  const lo = rawMin === rawMax ? Math.max(0, rawMin * 0.9) : rawMin;
+  const hi = rawMin === rawMax ? (rawMax > 0 ? rawMax * 1.1 : 10_000) : rawMax;
+  const ticks = niceTicks(lo, hi, 3);
+  const dMin = ticks[0];
+  const dMax = ticks[ticks.length - 1];
+  const y = (v: number) => pad.t + ((dMax - v) / (dMax - dMin || 1)) * ph;
+  const cx = (i: number) => (n <= 1 ? pad.l + pw / 2 : pad.l + (i / (n - 1)) * pw);
+  const band = n > 1 ? pw / (n - 1) : pw;
+  const labelEvery = Math.max(1, Math.ceil(52 / Math.max(band, 1)));
+
+  const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"}${cx(i)},${y(p.price)}`).join("");
+  const areaPath = n > 1 ? `${linePath}L${cx(n - 1)},${pad.t + ph}L${cx(0)},${pad.t + ph}Z` : "";
+
+  return (
+    <div className="viz" ref={ref} data-tauri-drag-region="false" onMouseLeave={() => setHover(null)}>
+      {width > 0 && (
+        <svg width={width} height={height} role="img">
+          {ticks.map((t) => (
+            <g key={t}>
+              <line x1={pad.l} x2={pad.l + pw} y1={y(t)} y2={y(t)} stroke={t === dMin ? VIZ.axis : VIZ.grid} strokeWidth={1} />
+              <text x={pad.l - 8} y={y(t)} dy="0.32em" textAnchor="end" className="viz-tick">
+                {fmt(t)}
+              </text>
+            </g>
+          ))}
+          {points.map((p, i) =>
+            i % labelEvery === 0 || i === n - 1 ? (
+              <text key={i} x={cx(i)} y={height - 8} textAnchor="middle" className="viz-tick">
+                {p.label}
+              </text>
+            ) : null,
+          )}
+          {areaPath && <path d={areaPath} fill={VIZ.coin} fillOpacity={0.08} />}
+          {n > 1 && <path d={linePath} fill="none" stroke={VIZ.coin} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />}
+          {hover !== null && <line x1={cx(hover)} x2={cx(hover)} y1={pad.t} y2={pad.t + ph} stroke={VIZ.axis} strokeWidth={1} />}
+          {points.map((p, i) => (
+            <circle
+              key={i}
+              cx={cx(i)}
+              cy={y(p.price)}
+              r={hover === i ? 5 : 3.5}
+              fill={VIZ.coin}
+              stroke={VIZ.surface}
+              strokeWidth={2}
+            />
+          ))}
+          {points.map((p, i) => {
+            const left = n <= 1 ? pad.l : i === 0 ? pad.l : (cx(i - 1) + cx(i)) / 2;
+            const right = n <= 1 ? pad.l + pw : i === n - 1 ? pad.l + pw : (cx(i) + cx(i + 1)) / 2;
+            return (
+              <rect
+                key={i}
+                x={left}
+                y={pad.t}
+                width={Math.max(1, right - left)}
+                height={ph}
+                fill="transparent"
+                tabIndex={0}
+                aria-label={`${p.fullLabel} ${fmt(p.price)}`}
+                onMouseEnter={() => setHover(i)}
+                onFocus={() => setHover(i)}
+                onBlur={() => setHover(null)}
+              />
+            );
+          })}
+        </svg>
+      )}
+      {hover !== null && points[hover] && (
+        <Tooltip
+          x={cx(hover)}
+          width={width}
+          title={points[hover].fullLabel}
+          rows={[{ label: "单价", value: fmt(points[hover].price), color: VIZ.coin, strong: true }]}
+        />
+      )}
+    </div>
+  );
+}
