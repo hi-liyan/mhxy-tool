@@ -251,7 +251,9 @@ export type AiStreamEvent =
   | { type: "delta"; session_id: string; assistant_msg_id: string; chunk: string }
   | { type: "tool_start"; session_id: string; assistant_msg_id: string; call_id: string; name: string; args_preview: string }
   | { type: "tool_done"; session_id: string; assistant_msg_id: string; call_id: string; name: string; result_preview: string; ok: boolean }
+  | { type: "tool_confirm"; session_id: string; assistant_msg_id: string; call_id: string; name: string; summary: string; args_json: string }
   | { type: "compacted"; session_id: string; summary: string; compacted_count: number }
+  | { type: "title_updated"; session_id: string; title: string }
   | { type: "done"; session_id: string; assistant_msg_id: string }
   | { type: "error"; session_id: string; assistant_msg_id: string; message: string };
 
@@ -283,5 +285,17 @@ export const ai = {
       })
     ),
   chatCancel: async (sessionId: string) => (requireTauri(AI_LABEL), invoke<void>("ai_chat_cancel", { sessionId })),
+  regenerate: async (sessionId: string, assistantMsgId: string, builtinNames: Record<string, string>) =>
+    (
+      requireTauri(AI_LABEL),
+      invoke<void>("ai_regenerate", {
+        sessionId,
+        assistantMsgId,
+        tzOffsetMin: -new Date().getTimezoneOffset(),
+        builtinNames,
+      })
+    ),
+  toolConfirm: async (callId: string, approved: boolean, result: string) =>
+    (requireTauri(AI_LABEL), invoke<void>("ai_tool_confirm", { callId, approved, result })),
   runningSessions: async () => (inTauri ? invoke<string[]>("ai_running_sessions") : []),
 };

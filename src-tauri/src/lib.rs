@@ -145,10 +145,12 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(
-            // 只记住置顶小窗的位置，主窗口保持原有行为
             tauri_plugin_window_state::Builder::new()
-                .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION)
-                .with_denylist(&[desktop::MAIN])
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::POSITION
+                        | tauri_plugin_window_state::StateFlags::SIZE
+                        | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+                )
                 .build(),
         )
         .setup(|app| {
@@ -187,6 +189,8 @@ pub fn run() {
             ai::ai_compact_session,
             ai::ai_chat_send,
             ai::ai_chat_cancel,
+            ai::ai_regenerate,
+            ai::ai_tool_confirm,
             ai::ai_running_sessions,
             desktop::tray_update,
             desktop::main_show,
@@ -219,6 +223,8 @@ pub fn run() {
         ai::ai_compact_session,
         ai::ai_chat_send,
         ai::ai_chat_cancel,
+        ai::ai_regenerate,
+        ai::ai_tool_confirm,
         ai::ai_running_sessions
     ]);
 

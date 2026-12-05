@@ -1,4 +1,24 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+
+function CodeBlock({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard?.writeText(code).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }).catch(() => {});
+  };
+  return (
+    <div className="ai-md-code-wrap">
+      <button type="button" className="ai-md-copy" onClick={copy}>
+        {copied ? "已复制" : "复制"}
+      </button>
+      <pre className="ai-md-pre">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
 
 /** 轻量级纯 React Markdown 渲染器（无外部依赖，不拼接 HTML，避免 XSS） */
 export function Markdown({ text }: { text: string }) {
@@ -24,11 +44,7 @@ export function Markdown({ text }: { text: string }) {
         i++;
       }
       if (i < lines.length) i++;
-      blocks.push(
-        <pre key={`code-${i}`} className="ai-md-pre">
-          <code>{codeLines.join("\n")}</code>
-        </pre>,
-      );
+      blocks.push(<CodeBlock key={`code-${i}`} code={codeLines.join("\n")} />);
       continue;
     }
 

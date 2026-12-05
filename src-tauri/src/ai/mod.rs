@@ -9,17 +9,20 @@ use crate::data_dir;
 use config::{load_config, save_config, AiConfig, AiConfigInput, AiConfigView};
 use reqwest::Client;
 use sessions::{
-    create_session, delete_session, get_session, list_sessions, rename_session, AiImage, AiSession,
-    AiSessionSummary,
+    create_session, delete_session, get_session, list_sessions, pop_for_regenerate, rename_session,
+    AiImage, AiSession, AiSessionSummary,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{oneshot, watch, Mutex};
+
+pub type ConfirmMap = Arc<Mutex<HashMap<String, oneshot::Sender<(bool, String)>>>>;
 
 pub struct AiState {
     client: Client,
     active: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+    pending_confirms: ConfirmMap,
 }
 
 impl Default for AiState {
@@ -31,6 +34,7 @@ impl Default for AiState {
         Self {
             client,
             active: Arc::new(Mutex::new(HashMap::new())),
+            pending_confirms: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }
@@ -163,6 +167,7 @@ pub async fn ai_chat_send(
 
     let client = state.client.clone();
     let active_map = Arc::clone(&state.active);
+    let confirm_map = Arc::clone(&state.pending_confirms);
     let sid = session_id.clone();
     let app_clone = app.clone();
 
@@ -178,6 +183,7 @@ pub async fn ai_chat_send(
             tz_offset_min,
             &builtin_names,
             rx,
+            confirm_map,
         )
         .await;
         active_map.lock().await.remove(&sid);
@@ -194,6 +200,86 @@ pub async fn ai_chat_send(
         }
     });
 
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn ai_regenerate(
+    app: AppHandle,
+    state: State<'_, AiState>,
+    session_id: String,
+    assistant_msg_id: String,
+    tz_offset_min: i32,
+    builtin_names: HashMap<String, String>,
+) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    let cfg = load_config(&dir)?;
+
+    let (tx, rx) = watch::channel(false);
+    {
+        let mut active = state.active.lock().await;
+        if active.contains_key(&session_id) {
+            return Err("当前会话正在回复中，请稍候或先停止生成".into());
+        }
+        active.insert(session_id.clone(), tx);
+    }
+
+    let (text, images) = match pop_for_regenerate(&dir, &session_id, &assistant_msg_id) {
+        Ok(v) => v,
+        Err(e) => {
+            state.active.lock().await.remove(&session_id);
+            return Err(e);
+        }
+    };
+
+    let client = state.client.clone();
+    let active_map = Arc::clone(&state.active);
+    let confirm_map = Arc::clone(&state.pending_confirms);
+    let sid = session_id.clone();
+    let app_clone = app.clone();
+
+    tauri::async_runtime::spawn(async move {
+        let res = agent::run_agent_turn(
+            &app_clone,
+            &client,
+            &cfg,
+            &dir,
+            &sid,
+            text,
+            images,
+            tz_offset_min,
+            &builtin_names,
+            rx,
+            confirm_map,
+        )
+        .await;
+        active_map.lock().await.remove(&sid);
+        if let Err(e) = res {
+            let _ = tauri::Emitter::emit(
+                &app_clone,
+                "ai-stream",
+                agent::AiStreamEvent::Error {
+                    session_id: sid,
+                    assistant_msg_id: String::new(),
+                    message: e,
+                },
+            );
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn ai_tool_confirm(
+    state: State<'_, AiState>,
+    call_id: String,
+    approved: bool,
+    result: String,
+) -> Result<(), String> {
+    if let Some(tx) = state.pending_confirms.lock().await.remove(&call_id) {
+        let _ = tx.send((approved, result));
+    }
     Ok(())
 }
 

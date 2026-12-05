@@ -2,7 +2,9 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type Clipb
 import { listen } from "@tauri-apps/api/event";
 import { BUILTIN_CATALOG } from "../itemCatalog";
 import { ai, type AiConfigView, type AiImage, type AiMessage, type AiSession, type AiSessionSummary, type AiStreamEvent, type AiToolCallLog } from "../storage";
-import { fmtDateTime, uid } from "../utils";
+import { useStore } from "../store";
+import { fmtCoin, fmtDateTime, fromWan, uid } from "../utils";
+import { applyGold } from "../components/gold";
 import { Modal, useUi } from "../components/ui";
 import { Markdown } from "../components/Markdown";
 
@@ -16,6 +18,10 @@ const TOOL_LABELS: Record<string, string> = {
   query_analysis: "统计分析数据",
   query_items: "查询物品估值",
   query_todos_and_gold: "查询待办与金价",
+  get_cbg_gold_price: "查询藏宝阁实时金价",
+  add_todo: "添加日历待办",
+  set_item_value: "设置物品估值",
+  record_gold_price: "更新金价设置",
 };
 
 const QUICK_PROMPTS = [
@@ -25,10 +31,18 @@ const QUICK_PROMPTS = [
   "有哪些未完成的待办？最近金价怎么变化？",
 ];
 
+interface PendingConfirm {
+  callId: string;
+  name: string;
+  summary: string;
+  argsJson: string;
+}
+
 interface LiveTurn {
   assistantMsgId: string;
   content: string;
   toolCalls: AiToolCallLog[];
+  pendingConfirm?: PendingConfirm;
 }
 
 /** 压缩超大图片到合理尺寸，避免单张截图过大拖慢请求与存储 */
@@ -66,6 +80,7 @@ async function readImageFile(file: File): Promise<AiImage> {
 
 export default function AiPage({ active, onGoSettings }: { active: boolean; onGoSettings: () => void }) {
   const { confirm, toast } = useUi();
+  const { db, update } = useStore();
   const [sessions, setSessions] = useState<AiSessionSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(() => {
     try {
@@ -101,10 +116,16 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
   };
   const [thresholdChars, setThresholdChars] = useState(24_000);
   const [hasConfig, setHasConfig] = useState<boolean | null>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const messagesRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const activeIdRef = useRef<string | null>(activeId);
   activeIdRef.current = activeId;
+  const showScrollBottomRef = useRef(showScrollBottom);
+  showScrollBottomRef.current = showScrollBottom;
 
   const builtinNames = useMemo(() => {
     const map: Record<string, string> = {};
@@ -114,6 +135,7 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
 
   const selectSession = useCallback(async (id: string) => {
     setActiveId(id);
+    setShowScrollBottom(false);
     try {
       localStorage.setItem(ACTIVE_SESSION_KEY, id);
     } catch {
@@ -169,6 +191,20 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
     if (!ai.available) return;
     refreshConfig();
     refreshList(activeIdRef.current).catch((e) => toast(String(e), "err"));
+    ai.runningSessions()
+      .then((running) => {
+        if (running.length === 0) return;
+        setLiveBySession((prev) => {
+          const next = { ...prev };
+          for (const sid of running) {
+            if (!next[sid]) {
+              next[sid] = { assistantMsgId: "", content: "", toolCalls: [] };
+            }
+          }
+          return next;
+        });
+      })
+      .catch(() => {});
     const onUpdated = (e: Event) => {
       const detail = (e as CustomEvent<AiConfigView>).detail;
       if (detail) applyConfig(detail);
@@ -191,6 +227,7 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
           ...prev,
           [p.session_id]: { assistantMsgId: p.assistant_msg_id, content: "", toolCalls: [] },
         }));
+        ai.listSessions().then(setSessions).catch(() => {});
       } else if (p.type === "delta") {
         setLiveBySession((prev) => {
           const cur = prev[p.session_id] ?? { assistantMsgId: p.assistant_msg_id, content: "", toolCalls: [] };
@@ -215,12 +252,36 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
             ...prev,
             [p.session_id]: {
               ...cur,
+              pendingConfirm: cur.pendingConfirm?.callId === p.call_id ? undefined : cur.pendingConfirm,
               toolCalls: cur.toolCalls.map((t) =>
                 t.id === p.call_id ? { ...t, result_preview: p.result_preview, ok: p.ok } : t,
               ),
             },
           };
         });
+      } else if (p.type === "tool_confirm") {
+        setLiveBySession((prev) => {
+          const cur = prev[p.session_id] ?? { assistantMsgId: p.assistant_msg_id, content: "", toolCalls: [] };
+          return {
+            ...prev,
+            [p.session_id]: {
+              ...cur,
+              pendingConfirm: {
+                callId: p.call_id,
+                name: p.name,
+                summary: p.summary,
+                argsJson: p.args_json,
+              },
+            },
+          };
+        });
+      } else if (p.type === "title_updated") {
+        setSessions((prev) =>
+          prev.map((s) => (s.id === p.session_id ? { ...s, title: p.title } : s)),
+        );
+        if (p.session_id === activeIdRef.current) {
+          setSession((prev) => (prev && prev.id === p.session_id ? { ...prev, title: p.title } : prev));
+        }
       } else if (p.type === "compacted") {
         if (p.session_id === activeIdRef.current) {
           ai.getSession(p.session_id).then(setSession).catch(() => {});
@@ -249,9 +310,23 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
 
   const live = activeId ? liveBySession[activeId] : undefined;
 
-  useEffect(() => {
+  const scrollToBottom = useCallback(() => {
+    setShowScrollBottom(false);
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [session?.messages.length, live?.content, live?.toolCalls.length]);
+  }, []);
+
+  const handleMessagesScroll = useCallback(() => {
+    const el = messagesRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollBottom(distance > 80);
+  }, []);
+
+  useEffect(() => {
+    if (!showScrollBottomRef.current) {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [session?.id, session?.messages.length, live?.content, live?.toolCalls.length]);
 
   if (!ai.available) {
     return (
@@ -309,6 +384,7 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
       tool_calls: [],
       created_at: Date.now(),
     };
+    setShowScrollBottom(false);
     setSession((s) => (s ? { ...s, messages: [...s.messages, optimisticMsg] } : s));
     if (!overrideText) {
       setText("");
@@ -370,6 +446,97 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
     }
   };
 
+  const handleConfirmTool = async (sessionId: string, pending: PendingConfirm, approved: boolean) => {
+    setLiveBySession((prev) => {
+      const cur = prev[sessionId];
+      if (!cur) return prev;
+      return { ...prev, [sessionId]: { ...cur, pendingConfirm: undefined } };
+    });
+    if (!approved) {
+      await ai.toolConfirm(pending.callId, false, "用户取消了该操作").catch(() => {});
+      return;
+    }
+    try {
+      const args = JSON.parse(pending.argsJson) as Record<string, unknown>;
+      let resultObj: Record<string, unknown> = { ok: true };
+      if (pending.name === "add_todo") {
+        const date = String(args.date ?? "").trim();
+        const todoText = String(args.text ?? "").trim();
+        const id = uid();
+        update((d) => {
+          d.todos.push({ id, date, text: todoText, done: false, createdAt: Date.now() });
+        });
+        resultObj = { ok: true, id, date, text: todoText };
+        toast(`已添加待办：${todoText}`);
+      } else if (pending.name === "set_item_value") {
+        const valueCoins = fromWan(String(args.value_wan ?? ""));
+        if (valueCoins === null) {
+          await ai.toolConfirm(pending.callId, false, "物品估值格式无效");
+          return;
+        }
+        const reqId = typeof args.item_id === "string" ? args.item_id.trim() : "";
+        const reqName = typeof args.item_name === "string" ? args.item_name.trim() : "";
+        const sysMatch = BUILTIN_CATALOG.find((it) => (reqId ? it.id === reqId : it.name === reqName));
+        if (sysMatch) {
+          update((d) => {
+            d.builtinValues[sysMatch.id] = valueCoins;
+          });
+          resultObj = { ok: true, itemId: sysMatch.id, itemName: sysMatch.name, valueDisplay: fmtCoin(valueCoins) };
+          toast(`已更新「${sysMatch.name}」估值为 ${fmtCoin(valueCoins)}`);
+        } else {
+          const userMatch = db.items.find((it) => (reqId ? it.id === reqId : it.name === reqName));
+          if (!userMatch) {
+            await ai.toolConfirm(pending.callId, false, `找不到物品「${reqId || reqName}」`);
+            return;
+          }
+          update((d) => {
+            const target = d.items.find((it) => it.id === userMatch.id);
+            if (target) target.value = valueCoins;
+          });
+          resultObj = { ok: true, itemId: userMatch.id, itemName: userMatch.name, valueDisplay: fmtCoin(valueCoins) };
+          toast(`已更新「${userMatch.name}」估值为 ${fmtCoin(valueCoins)}`);
+        }
+      } else if (pending.name === "record_gold_price") {
+        const coins = Math.round(Number(args.coins_per_yuan ?? 0));
+        const source = args.source === "cbg" ? "cbg" : "manual";
+        update((d) => applyGold(d.settings, coins, source));
+        resultObj = { ok: true, goldPrice: coins, display: `1 元 = ${fmtCoin(coins)}` };
+        toast(`已更新金价：1 元 = ${fmtCoin(coins)}`);
+      }
+      await ai.toolConfirm(pending.callId, true, JSON.stringify(resultObj));
+    } catch (e) {
+      await ai.toolConfirm(pending.callId, false, `执行失败: ${String(e)}`).catch(() => {});
+      toast(String(e), "err");
+    }
+  };
+
+  const regenerateMessage = async (assistantMsgId: string) => {
+    if (!session || live) return;
+    setShowScrollBottom(false);
+    try {
+      await ai.regenerate(session.id, assistantMsgId, builtinNames);
+      const updated = await ai.getSession(session.id);
+      setSession(updated);
+    } catch (e) {
+      toast(String(e), "err");
+    }
+  };
+
+  const commitRename = async (s: AiSessionSummary) => {
+    const next = editingTitle.trim();
+    setEditingId(null);
+    if (!next || next === s.title) return;
+    try {
+      const updated = await ai.renameSession(s.id, next);
+      setSessions((prev) => prev.map((item) => (item.id === s.id ? updated : item)));
+      if (session?.id === s.id) {
+        setSession((prev) => (prev ? { ...prev, title: updated.title } : prev));
+      }
+    } catch (e) {
+      toast(String(e), "err");
+    }
+  };
+
   const activeSummary = sessions.find((s) => s.id === activeId);
 
   return (
@@ -394,27 +561,60 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
                   key={s.id}
                   className={`ai-session-item ${s.id === activeId ? "active" : ""}`}
                 >
-                  <button
-                    type="button"
-                    className="ai-session-main"
-                    onClick={() => selectSession(s.id)}
-                  >
-                    <div className="ai-session-title" title={s.title}>
-                      {s.title}
-                    </div>
-                    <div className="ai-session-meta">
-                      {s.message_count} 条 · {fmtDateTime(s.updated_at)}
-                      {s.has_summary ? " · 已压缩" : ""}
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn del"
-                    title="删除会话"
-                    onClick={() => removeSession(s)}
-                  >
-                    ✕
-                  </button>
+                  {editingId === s.id ? (
+                    <input
+                      className="ai-session-rename"
+                      value={editingTitle}
+                      autoFocus
+                      onChange={(e) => setEditingTitle(e.target.value)}
+                      onBlur={() => commitRename(s)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          commitRename(s);
+                        } else if (e.key === "Escape") {
+                          setEditingId(null);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="ai-session-main"
+                        onClick={() => selectSession(s.id)}
+                      >
+                        <div className="ai-session-title" title={s.title}>
+                          {s.title}
+                        </div>
+                        <div className="ai-session-meta">
+                          {s.message_count} 条 · {fmtDateTime(s.updated_at)}
+                          {s.has_summary ? " · 已压缩" : ""}
+                        </div>
+                      </button>
+                      <div className="ai-session-actions">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="重命名会话"
+                          onClick={() => {
+                            setEditingId(s.id);
+                            setEditingTitle(s.title);
+                          }}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn del"
+                          title="删除会话"
+                          onClick={() => removeSession(s)}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               ))}
             </div>
@@ -462,7 +662,12 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
             </div>
           )}
 
-          <div className="ai-messages" data-tauri-drag-region="false">
+          <div
+            ref={messagesRef}
+            className="ai-messages"
+            data-tauri-drag-region="false"
+            onScroll={handleMessagesScroll}
+          >
             {session && session.messages.length === 0 && !live && (
               <div className="ai-empty">
                 <p>可以直接询问你的刷本收益、点卡成本、历史场次、物品估值、待办或截图分析：</p>
@@ -484,7 +689,15 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
                     <div className="ai-summary-body">{session.summary}</div>
                   </div>
                 )}
-                <MessageBubble msg={m} onPreviewImage={setPreviewImg} />
+                <MessageBubble
+                  msg={m}
+                  canRegenerate={!live && m.role === "assistant"}
+                  onPreviewImage={setPreviewImg}
+                  onCopy={(content) => {
+                    navigator.clipboard?.writeText(content).then(() => toast("已复制回复")).catch(() => {});
+                  }}
+                  onRegenerate={() => regenerateMessage(m.id)}
+                />
               </Fragment>
             ))}
 
@@ -498,7 +711,7 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
             {live && (
               <MessageBubble
                 msg={{
-                  id: live.assistantMsgId,
+                  id: live.assistantMsgId || "live",
                   role: "assistant",
                   content: live.content,
                   images: [],
@@ -506,6 +719,12 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
                   created_at: Date.now(),
                 }}
                 streaming
+                pendingConfirm={live.pendingConfirm}
+                onConfirm={(approved) => {
+                  if (activeId && live.pendingConfirm) {
+                    handleConfirmTool(activeId, live.pendingConfirm, approved);
+                  }
+                }}
                 onPreviewImage={setPreviewImg}
               />
             )}
@@ -522,6 +741,16 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
             onDragLeave={() => setDragging(false)}
             onDrop={handleDrop}
           >
+            {showScrollBottom && (
+              <button
+                type="button"
+                className="ai-scroll-bottom-btn"
+                onClick={scrollToBottom}
+                title="回到底部"
+              >
+                ↓ 回到底部
+              </button>
+            )}
             {images.length > 0 && (
               <div className="ai-image-strip">
                 {images.map((img) => (
@@ -599,10 +828,20 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
 function MessageBubble({
   msg,
   streaming,
+  canRegenerate,
+  pendingConfirm,
+  onConfirm,
+  onCopy,
+  onRegenerate,
   onPreviewImage,
 }: {
   msg: AiMessage;
   streaming?: boolean;
+  canRegenerate?: boolean;
+  pendingConfirm?: PendingConfirm;
+  onConfirm?: (approved: boolean) => void;
+  onCopy?: (content: string) => void;
+  onRegenerate?: () => void;
   onPreviewImage: (img: AiImage) => void;
 }) {
   const isUser = msg.role === "user";
@@ -623,6 +862,20 @@ function MessageBubble({
           ))}
         </div>
       )}
+      {pendingConfirm && onConfirm && (
+        <div className="ai-confirm-card">
+          <div className="ai-confirm-title">待确认操作：{TOOL_LABELS[pendingConfirm.name] ?? pendingConfirm.name}</div>
+          <div className="ai-confirm-body">{pendingConfirm.summary}</div>
+          <div className="row" style={{ gap: 8, marginTop: 6 }}>
+            <button type="button" className="btn primary small" onClick={() => onConfirm(true)}>
+              确认执行
+            </button>
+            <button type="button" className="btn small" onClick={() => onConfirm(false)}>
+              取消
+            </button>
+          </div>
+        </div>
+      )}
       {msg.images.length > 0 && (
         <div className="ai-msg-images">
           {msg.images.map((img) => (
@@ -636,9 +889,23 @@ function MessageBubble({
         ) : msg.content ? (
           <Markdown text={msg.content} />
         ) : streaming ? (
-          <span className="muted">思考中…</span>
+          <span className="muted">{pendingConfirm ? "等待确认…" : "思考中…"}</span>
         ) : null}
       </div>
+      {!isUser && !streaming && (msg.content || canRegenerate) && (
+        <div className="ai-msg-actions">
+          {msg.content && onCopy && (
+            <button type="button" className="ai-msg-act" onClick={() => onCopy(msg.content)}>
+              复制
+            </button>
+          )}
+          {canRegenerate && onRegenerate && (
+            <button type="button" className="ai-msg-act" onClick={onRegenerate}>
+              重新生成
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

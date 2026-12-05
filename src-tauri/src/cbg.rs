@@ -285,25 +285,25 @@ const MONEY_KINDID: u64 = 23;
 #[derive(Serialize)]
 pub struct GoldListing {
     /// 梦幻币数量
-    count: u64,
+    pub count: u64,
     /// 售价（分）
-    price_fen: u64,
+    pub price_fen: u64,
     /// 1 元可买多少梦幻币
-    coins_per_yuan: f64,
+    pub coins_per_yuan: f64,
 }
 
 #[derive(Serialize)]
 pub struct GoldQuote {
-    server_id: u32,
-    server_name: String,
+    pub server_id: u32,
+    pub server_name: String,
     /// 单价最低的若干单（按单价从低到高）
-    listings: Vec<GoldListing>,
+    pub listings: Vec<GoldListing>,
     /// 最便宜一单：1 元 = 多少梦幻币
-    best: f64,
+    pub best: f64,
     /// 这些单的中位数：1 元 = 多少梦幻币
-    median: f64,
-    total_pages: u64,
-    fetched_at: u64,
+    pub median: f64,
+    pub total_pages: u64,
+    pub fetched_at: u64,
 }
 
 fn as_u64(v: &serde_json::Value) -> Option<u64> {
@@ -359,9 +359,8 @@ fn parse_gold(body: &serde_json::Value, server_id: u32) -> Res<GoldQuote> {
 }
 
 /// 查询指定服务器梦幻币寄售中单价最低的 15 单，计算金价
-#[tauri::command]
-pub async fn cbg_gold_price(app: AppHandle, server_id: u32) -> Res<GoldQuote> {
-    let s = load_session(&app)?.ok_or("请先在设置中登录藏宝阁")?;
+pub async fn fetch_gold_price(app: &AppHandle, server_id: u32) -> Res<GoldQuote> {
+    let s = load_session(app)?.ok_or("请先在设置中登录藏宝阁")?;
     let url = format!(
         "{RECOMMD_ORIGIN}cgi-bin/recommend.py?act=recommd_by_role&server_id={server_id}\
          &kindid={MONEY_KINDID}&order_by=unit_price%20ASC&page=1&count=15&view_loc=equip_list&_={}",
@@ -388,6 +387,12 @@ pub async fn cbg_gold_price(app: AppHandle, server_id: u32) -> Res<GoldQuote> {
             body["msg"].as_str().unwrap_or_default()
         )),
     }
+}
+
+/// 查询指定服务器梦幻币寄售中单价最低的 15 单，计算金价
+#[tauri::command]
+pub async fn cbg_gold_price(app: AppHandle, server_id: u32) -> Res<GoldQuote> {
+    fetch_gold_price(&app, server_id).await
 }
 
 #[cfg(test)]

@@ -1,18 +1,19 @@
 use super::config::AiConfig;
 use super::ledger::fmt_local_datetime;
-use super::provider::{stream_chat, ProviderMessage};
+use super::provider::{stream_chat, ProviderMessage, ProviderToolCall};
 use super::sessions::{
     derive_title, estimate_context_chars, gen_id, get_session, now_ms, upsert_session, AiImage,
     AiMessage, AiSession, AiToolCallLog,
 };
-use super::tools::{ToolContext, ToolRegistry};
+use super::tools::{describe_confirm_action, ToolAccess, ToolContext, ToolRegistry};
+use super::ConfirmMap;
 use reqwest::Client;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
 use tauri::{AppHandle, Emitter};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 const MAX_AGENT_STEPS: usize = 8;
 const KEEP_RECENT_MESSAGES: usize = 4;
@@ -44,10 +45,22 @@ pub enum AiStreamEvent {
         result_preview: String,
         ok: bool,
     },
+    ToolConfirm {
+        session_id: String,
+        assistant_msg_id: String,
+        call_id: String,
+        name: String,
+        summary: String,
+        args_json: String,
+    },
     Compacted {
         session_id: String,
         summary: String,
         compacted_count: usize,
+    },
+    TitleUpdated {
+        session_id: String,
+        title: String,
     },
     Done {
         session_id: String,
@@ -80,10 +93,11 @@ fn build_system_prompt(now_ms: i64, tz_offset_min: i32, summary: &str) -> String
         "你是「梦幻记账」桌面应用的内置 AI 助手（Agent 模式），专精于分析用户在《梦幻西游》电脑版中的多开刷本记账数据。\n\
         当前本地时间：{now_str}。\n\
         使用规则：\n\
-        1. 回答任何关于账号、刷本场次、收益、点卡成本、物品掉落、待办或金价的问题前，必须先调用合适的只读工具获取真实数据，严禁凭空编造数字或场次。\n\
+        1. 回答任何关于账号、刷本场次、收益、点卡成本、物品掉落、待办或金价的问题前，必须先调用合适的工具获取真实数据，严禁凭空编造数字或场次。\n\
         2. 金额口径：账本原始数值单位为“梦幻币（两）”，1 万 = 10,000，1 亿 = 100,000,000；工具返回的 *Display 字段已包含格式化单位（如 15.2万），回答时请优先使用玩家习惯的“万/亿”单位，切勿把原始值再乘或除以一万。\n\
-        3. 当前仅开放只读查询工具；如果用户要求直接修改、删除账本记录或待办，请说明目前只支持查询与分析，引导用户在对应页面操作。\n\
-        4. 如果用户发送了图片（如游戏截图、掉落截图、藏宝阁截图等），结合图片内容和本地账本工具一起回答，简洁清晰，使用简体中文。"
+        3. 可用写操作工具（`add_todo`、`set_item_value`、`record_gold_price`）在执行前会自动向用户弹出确认卡片，只有用户确认后才会写入；其他未支持的修改（如修改/删除历史场次）请引导用户在对应页面操作。\n\
+        4. 需要查询实时藏宝阁金价时可调用 `get_cbg_gold_price`；查询系统内置物品（含未估值物品）时可使用 `query_items`。\n\
+        5. 如果用户发送了图片（如游戏截图、掉落截图、藏宝阁截图等），结合图片内容和本地账本工具一起回答，简洁清晰，使用简体中文。"
     );
     if !summary.trim().is_empty() {
         prompt.push_str("\n\n【此前对话的摘要记忆】\n");
@@ -175,6 +189,7 @@ pub async fn run_agent_turn(
     tz_offset_min: i32,
     builtin_names: &HashMap<String, String>,
     mut cancel_rx: watch::Receiver<bool>,
+    confirm_map: ConfirmMap,
 ) -> Result<(), String> {
     let mut session = get_session(data_dir, session_id)?;
     let now = now_ms();
@@ -187,12 +202,24 @@ pub async fn run_agent_turn(
         tool_calls: Vec::new(),
         created_at: now,
     };
-    if session.messages.is_empty() && session.title == "新会话" {
+    let mut title_changed = false;
+    if !session.title_customized && session.messages.is_empty() && session.title == "新会话" {
         session.title = derive_title(&user_text, images.len());
+        title_changed = true;
     }
     session.messages.push(user_msg);
     session.updated_at = now;
     upsert_session(data_dir, session.clone())?;
+
+    if title_changed {
+        emit_event(
+            app,
+            AiStreamEvent::TitleUpdated {
+                session_id: session.id.clone(),
+                title: session.title.clone(),
+            },
+        );
+    }
 
     let assistant_msg_id = gen_id("msg");
     emit_event(
@@ -235,24 +262,57 @@ pub async fn run_agent_turn(
     let registry = ToolRegistry::default_agent();
     let system_prompt = build_system_prompt(now, tz_offset_min, &session.summary);
 
-    let mut llm_msgs: Vec<ProviderMessage> = session
-        .messages
-        .iter()
-        .skip(session.compacted_count)
-        .map(|m| {
-            if m.role == "user" {
-                ProviderMessage::User {
-                    text: m.content.clone(),
-                    images: m.images.clone(),
-                }
-            } else {
-                ProviderMessage::Assistant {
+    let mut llm_msgs: Vec<ProviderMessage> = Vec::new();
+    for m in session.messages.iter().skip(session.compacted_count) {
+        if m.role == "user" {
+            llm_msgs.push(ProviderMessage::User {
+                text: m.content.clone(),
+                images: m.images.clone(),
+            });
+        } else if !m.tool_calls.is_empty() {
+            let calls: Vec<ProviderToolCall> = m
+                .tool_calls
+                .iter()
+                .map(|tc| ProviderToolCall {
+                    id: tc.id.clone(),
+                    name: tc.name.clone(),
+                    arguments: if !tc.args_raw.is_empty() {
+                        tc.args_raw.clone()
+                    } else if !tc.args_preview.is_empty() {
+                        tc.args_preview.clone()
+                    } else {
+                        "{}".into()
+                    },
+                })
+                .collect();
+            llm_msgs.push(ProviderMessage::Assistant {
+                text: String::new(),
+                tool_calls: calls,
+            });
+            for tc in &m.tool_calls {
+                llm_msgs.push(ProviderMessage::ToolResult {
+                    tool_call_id: tc.id.clone(),
+                    name: tc.name.clone(),
+                    content: if !tc.result_raw.is_empty() {
+                        tc.result_raw.clone()
+                    } else {
+                        tc.result_preview.clone()
+                    },
+                });
+            }
+            if !m.content.is_empty() {
+                llm_msgs.push(ProviderMessage::Assistant {
                     text: m.content.clone(),
                     tool_calls: Vec::new(),
-                }
+                });
             }
-        })
-        .collect();
+        } else {
+            llm_msgs.push(ProviderMessage::Assistant {
+                text: m.content.clone(),
+                tool_calls: Vec::new(),
+            });
+        }
+    }
 
     let mut final_text = String::new();
     let mut tool_logs: Vec<AiToolCallLog> = Vec::new();
@@ -358,9 +418,75 @@ pub async fn run_agent_turn(
             );
 
             let parsed_args: Value = serde_json::from_str(&tc.arguments).unwrap_or(json!({}));
-            let (ok, content) = match registry.execute(&ctx, &tc.name, &parsed_args) {
-                Ok(val) => (true, val.to_string()),
-                Err(e) => (false, json!({ "error": e }).to_string()),
+            let (ok, content) = match registry.access_of(&tc.name) {
+                Some(ToolAccess::ConfirmRequired) => {
+                    match describe_confirm_action(&tc.name, &parsed_args, builtin_names) {
+                        Err(e) => (false, json!({ "error": e }).to_string()),
+                        Ok(summary) => {
+                            let (tx, rx) = oneshot::channel::<(bool, String)>();
+                            confirm_map.lock().await.insert(tc.id.clone(), tx);
+                            emit_event(
+                                app,
+                                AiStreamEvent::ToolConfirm {
+                                    session_id: session.id.clone(),
+                                    assistant_msg_id: assistant_msg_id.clone(),
+                                    call_id: tc.id.clone(),
+                                    name: tc.name.clone(),
+                                    summary,
+                                    args_json: parsed_args.to_string(),
+                                },
+                            );
+                            let wait_res = tokio::select! {
+                                r = rx => match r {
+                                    Ok((true, res)) => Ok((true, res)),
+                                    Ok((false, reason)) => Ok((false, json!({ "cancelled": true, "reason": reason }).to_string())),
+                                    Err(_) => Ok((false, json!({ "error": "确认通道已关闭" }).to_string())),
+                                },
+                                _ = async {
+                                    while !*cancel_rx.borrow() {
+                                        if cancel_rx.changed().await.is_err() {
+                                            std::future::pending::<()>().await;
+                                        }
+                                    }
+                                } => Err("已停止生成".to_string()),
+                            };
+                            confirm_map.lock().await.remove(&tc.id);
+                            match wait_res {
+                                Ok(pair) => pair,
+                                Err(err) => {
+                                    if !final_text.trim().is_empty() {
+                                        session.messages.push(AiMessage {
+                                            id: assistant_msg_id.clone(),
+                                            role: "assistant".into(),
+                                            content: final_text,
+                                            images: Vec::new(),
+                                            tool_calls: tool_logs,
+                                            created_at: now_ms(),
+                                        });
+                                        session.updated_at = now_ms();
+                                        let _ = upsert_session(data_dir, session.clone());
+                                    }
+                                    emit_event(
+                                        app,
+                                        AiStreamEvent::Error {
+                                            session_id: session.id.clone(),
+                                            assistant_msg_id,
+                                            message: err,
+                                        },
+                                    );
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => match registry
+                    .execute_async(Some(app), &ctx, &tc.name, &parsed_args)
+                    .await
+                {
+                    Ok(val) => (true, val.to_string()),
+                    Err(e) => (false, json!({ "error": e }).to_string()),
+                },
             };
             let result_preview = preview_text(&content, 240);
 
@@ -382,6 +508,8 @@ pub async fn run_agent_turn(
                 args_preview,
                 result_preview,
                 ok,
+                args_raw: preview_text(&tc.arguments, 4_000),
+                result_raw: preview_text(&content, 4_000),
             });
             llm_msgs.push(ProviderMessage::ToolResult {
                 tool_call_id: tc.id.clone(),
@@ -404,6 +532,7 @@ pub async fn run_agent_turn(
         }
     }
 
+    let has_reply = !final_text.trim().is_empty();
     session.messages.push(AiMessage {
         id: assistant_msg_id.clone(),
         role: "assistant".into(),
@@ -415,12 +544,107 @@ pub async fn run_agent_turn(
     session.updated_at = now_ms();
     upsert_session(data_dir, session.clone())?;
 
+    let should_gen_title = !session.title_customized && !session.title_generated && has_reply;
+    let lock_title = user_text.trim().chars().count() >= 5 || session.messages.len() >= 4;
+    let title_context = if should_gen_title {
+        let mut snippet = String::new();
+        for m in session
+            .messages
+            .iter()
+            .rev()
+            .take(4)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+        {
+            let role = if m.role == "user" { "用户" } else { "助手" };
+            let txt = preview_text(m.content.trim(), 160);
+            if !txt.is_empty() {
+                snippet.push_str(&format!("{role}: {txt}\n"));
+            }
+        }
+        Some(snippet)
+    } else {
+        None
+    };
+
     emit_event(
         app,
         AiStreamEvent::Done {
-            session_id: session.id,
+            session_id: session.id.clone(),
             assistant_msg_id,
         },
     );
+
+    if let Some(snippet) = title_context {
+        let app_c = app.clone();
+        let client_c = client.clone();
+        let cfg_c = cfg.clone();
+        let dir_c = data_dir.to_path_buf();
+        let sid_c = session.id.clone();
+        tauri::async_runtime::spawn(async move {
+            generate_session_title(
+                &app_c, &client_c, &cfg_c, &dir_c, &sid_c, &snippet, lock_title,
+            )
+            .await;
+        });
+    }
     Ok(())
+}
+
+async fn generate_session_title(
+    app: &AppHandle,
+    client: &Client,
+    cfg: &AiConfig,
+    data_dir: &Path,
+    session_id: &str,
+    snippet: &str,
+    lock_title: bool,
+) {
+    let (_tx, mut noop_rx) = watch::channel(false);
+    let sys = "请根据以下对话内容，生成一个简短准确的中文会话标题（4到14个字），直接输出标题本身，不要加引号、书名号、句号或任何解释。如果只是简单打招呼还没有具体主题，请输出「日常问候」。";
+    let msgs = vec![ProviderMessage::User {
+        text: snippet.to_string(),
+        images: Vec::new(),
+    }];
+    let Ok(resp) = stream_chat(client, cfg, sys, &msgs, &[], &mut noop_rx, |_| {}).await else {
+        return;
+    };
+    let raw = resp
+        .text
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '"' | '\'' | '“' | '”' | '「' | '」' | '《' | '》' | '。' | '：' | ':'
+            )
+        });
+    let cleaned = preview_text(raw.trim(), 20);
+    if cleaned.is_empty() {
+        return;
+    }
+
+    let Ok(mut latest) = get_session(data_dir, session_id) else {
+        return;
+    };
+    if latest.title_customized {
+        return;
+    }
+    if cleaned != "日常问候" || latest.title == "新会话" {
+        latest.title = cleaned.clone();
+    }
+    if lock_title && latest.title != "日常问候" {
+        latest.title_generated = true;
+    }
+    let _ = upsert_session(data_dir, latest.clone());
+    emit_event(
+        app,
+        AiStreamEvent::TitleUpdated {
+            session_id: session_id.to_string(),
+            title: latest.title,
+        },
+    );
 }

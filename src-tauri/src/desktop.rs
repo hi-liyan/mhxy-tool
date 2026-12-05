@@ -8,6 +8,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     App, AppHandle, Emitter, Manager, Wry,
 };
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 pub const MAIN: &str = "main";
 const TRAY_ID: &str = "main-tray";
@@ -63,7 +64,12 @@ pub fn setup(app: &App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show_main_window(app),
-            "quit" => app.exit(0),
+            "quit" => {
+                let _ = app.save_window_state(
+                    StateFlags::POSITION | StateFlags::SIZE | StateFlags::MAXIMIZED,
+                );
+                app.exit(0);
+            }
             id @ ("start" | "offline") => {
                 let _ = app.emit_to(MAIN, "tray-action", id);
             }
@@ -119,6 +125,9 @@ pub fn main_toggle(app: AppHandle) {
 /// 窗口关闭按钮只隐藏窗口：主窗口隐藏后托盘和快捷键继续工作
 pub fn on_close_requested(window: &tauri::Window) -> bool {
     if window.label() == MAIN {
+        let _ = window
+            .app_handle()
+            .save_window_state(StateFlags::POSITION | StateFlags::SIZE | StateFlags::MAXIMIZED);
         let _ = window.hide();
         true
     } else {

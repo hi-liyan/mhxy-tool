@@ -4,11 +4,11 @@ use super::ledger::{
     parse_date_start_ms, resolve_windfall_threshold, session_stats, Drop, LedgerDB, Session,
 };
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use tauri::AppHandle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum ToolAccess {
     ReadOnly,
     ConfirmRequired,
@@ -103,11 +103,12 @@ impl ToolRegistry {
                 },
                 ToolDefinition {
                     name: "query_items",
-                    description: "查询物品库与个人估值（含用户自定义物品和已设置估值的系统物品）。",
+                    description: "查询物品库与系统物品目录（含用户自定义物品、已估值和未估值的系统内置物品）。",
                     parameters: json!({
                         "type": "object",
                         "properties": {
                             "keyword": { "type": "string", "description": "物品名称关键词" },
+                            "include_unvalued": { "type": "boolean", "description": "是否包含尚未设置个人估值的系统内置物品；传入关键词时默认 true，未传关键词时默认 false" },
                             "limit": { "type": "integer", "description": "返回条数上限，默认 50，最大 150" }
                         },
                         "additionalProperties": false
@@ -116,7 +117,7 @@ impl ToolRegistry {
                 },
                 ToolDefinition {
                     name: "query_todos_and_gold",
-                    description: "查询日历待办事项与金价变动历史记录。",
+                    description: "查询日历待办事项与本地金价变动历史记录。",
                     parameters: json!({
                         "type": "object",
                         "properties": {
@@ -128,6 +129,61 @@ impl ToolRegistry {
                     }),
                     access: ToolAccess::ReadOnly,
                 },
+                ToolDefinition {
+                    name: "get_cbg_gold_price",
+                    description: "联网查询藏宝阁实时梦幻币金价（最低价与中位数）。默认使用设置中绑定的区服，也可指定 server_id；需已在设置中登录藏宝阁。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "server_id": { "type": "integer", "description": "可选，藏宝阁服务器 ID；不传则使用当前绑定的区服" }
+                        },
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ReadOnly,
+                },
+                ToolDefinition {
+                    name: "add_todo",
+                    description: "添加一条日历待办事项（执行前会弹出确认卡片由用户确认）。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "date": { "type": "string", "description": "待办日期 YYYY-MM-DD" },
+                            "text": { "type": "string", "description": "待办内容" }
+                        },
+                        "required": ["date", "text"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ConfirmRequired,
+                },
+                ToolDefinition {
+                    name: "set_item_value",
+                    description: "设置系统物品或已有自定义物品的个人估值（执行前会弹出确认卡片由用户确认）。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "item_id": { "type": "string", "description": "物品 ID（如 system:0001），优先精确匹配" },
+                            "item_name": { "type": "string", "description": "物品名称（未传 item_id 时按名称精确匹配）" },
+                            "value_wan": { "type": "number", "description": "估值（单位：万梦幻币，例如 12.5 表示 12.5 万）" }
+                        },
+                        "required": ["value_wan"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ConfirmRequired,
+                },
+                ToolDefinition {
+                    name: "record_gold_price",
+                    description: "更新当前金价设置并记入金价变动历史（执行前会弹出确认卡片由用户确认）。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "coins_per_yuan": { "type": "number", "description": "1 元可买多少梦幻币（原值，例如 150000 表示 15 万）" },
+                            "source": { "type": "string", "enum": ["manual", "cbg"], "description": "来源：manual 或 cbg，默认 manual" }
+                        },
+                        "required": ["coins_per_yuan"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ConfirmRequired,
+                },
             ],
         }
     }
@@ -136,6 +192,11 @@ impl ToolRegistry {
         &self.tools
     }
 
+    pub fn access_of(&self, name: &str) -> Option<ToolAccess> {
+        self.tools.iter().find(|t| t.name == name).map(|t| t.access)
+    }
+
+    #[allow(dead_code)]
     pub fn execute(
         &self,
         ctx: &ToolContext<'_>,
@@ -156,8 +217,78 @@ impl ToolRegistry {
             "query_analysis" => exec_query_analysis(ctx, &db, args),
             "query_items" => exec_query_items(ctx, &db, args),
             "query_todos_and_gold" => exec_query_todos_and_gold(ctx, &db, args),
-            _ => Err(format!("未实现的工具: {name}")),
+            _ => Err(format!("未实现的同步工具: {name}")),
         }
+    }
+
+    pub async fn execute_async(
+        &self,
+        app: Option<&AppHandle>,
+        ctx: &ToolContext<'_>,
+        name: &str,
+        args: &Value,
+    ) -> Result<Value, String> {
+        if name == "get_cbg_gold_price" {
+            let db = load_ledger(ctx.data_dir)?;
+            let app = app.ok_or_else(|| "当前环境不支持查询藏宝阁".to_string())?;
+            return exec_get_cbg_gold_price(app, &db, args).await;
+        }
+        self.execute(ctx, name, args)
+    }
+}
+
+pub fn describe_confirm_action(
+    name: &str,
+    args: &Value,
+    builtin_names: &HashMap<String, String>,
+) -> Result<String, String> {
+    match name {
+        "add_todo" => {
+            let date = args
+                .get("date")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("缺少待办日期")?;
+            let text = args
+                .get("text")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("缺少待办内容")?;
+            Ok(format!("添加日历待办：{date}「{text}」"))
+        }
+        "set_item_value" => {
+            let item_id = args.get("item_id").and_then(|v| v.as_str()).unwrap_or("");
+            let item_name = args
+                .get("item_name")
+                .and_then(|v| v.as_str())
+                .or_else(|| builtin_names.get(item_id).map(String::as_str))
+                .unwrap_or(item_id);
+            let value_wan = args
+                .get("value_wan")
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .ok_or("物品估值必须为非负数")?;
+            if item_name.trim().is_empty() {
+                return Err("缺少 item_id 或 item_name".into());
+            }
+            Ok(format!("将「{item_name}」的估值设置为 {value_wan} 万"))
+        }
+        "record_gold_price" => {
+            let coins = args
+                .get("coins_per_yuan")
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .ok_or("金价必须大于 0")?;
+            let unit = 10_000.0 / coins;
+            Ok(format!(
+                "更新金价为 1 元 = {}（约 {:.4} 元/万）",
+                coin_display(coins),
+                unit
+            ))
+        }
+        _ => Err(format!("未知确认工具: {name}")),
     }
 }
 
@@ -549,6 +680,10 @@ fn exec_query_items(ctx: &ToolContext<'_>, db: &LedgerDB, args: &Value) -> Resul
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty());
+    let include_unvalued = args
+        .get("include_unvalued")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(keyword.is_some());
     let limit = args
         .get("limit")
         .and_then(|v| v.as_u64())
@@ -566,14 +701,17 @@ fn exec_query_items(ctx: &ToolContext<'_>, db: &LedgerDB, args: &Value) -> Resul
             "id": it.id,
             "name": it.name,
             "origin": it.origin.as_deref().unwrap_or("user"),
+            "valued": it.value > 0.0,
             "valueDisplay": coin_display(it.value),
             "value": it.value,
         }));
     }
 
+    let mut seen_sys: HashSet<String> = HashSet::new();
     let mut sys_ids: Vec<(&String, &f64)> = db.builtin_values.iter().collect();
     sys_ids.sort_by(|a, b| a.0.cmp(b.0));
     for (id, val) in sys_ids {
+        seen_sys.insert(id.clone());
         let name = ctx
             .builtin_names
             .get(id)
@@ -588,9 +726,34 @@ fn exec_query_items(ctx: &ToolContext<'_>, db: &LedgerDB, args: &Value) -> Resul
             "id": id,
             "name": name,
             "origin": "system",
+            "valued": *val > 0.0,
             "valueDisplay": coin_display(*val),
             "value": val,
         }));
+    }
+
+    if include_unvalued {
+        let mut rest: Vec<(&String, &String)> = ctx
+            .builtin_names
+            .iter()
+            .filter(|(id, _)| !seen_sys.contains(*id))
+            .collect();
+        rest.sort_by(|a, b| a.0.cmp(b.0));
+        for (id, name) in rest {
+            if let Some(kw) = &keyword {
+                if !name.to_lowercase().contains(kw) && !id.to_lowercase().contains(kw) {
+                    continue;
+                }
+            }
+            rows.push(json!({
+                "id": id,
+                "name": name,
+                "origin": "system",
+                "valued": false,
+                "valueDisplay": "未估值",
+                "value": 0.0,
+            }));
+        }
     }
 
     let total = rows.len();
@@ -598,6 +761,44 @@ fn exec_query_items(ctx: &ToolContext<'_>, db: &LedgerDB, args: &Value) -> Resul
     Ok(json!({
         "totalMatched": total,
         "items": rows,
+    }))
+}
+
+async fn exec_get_cbg_gold_price(
+    app: &AppHandle,
+    db: &LedgerDB,
+    args: &Value,
+) -> Result<Value, String> {
+    let server_id = args
+        .get("server_id")
+        .and_then(|v| v.as_u64())
+        .map(|n| n as u32)
+        .or_else(|| db.settings.cbg_server.as_ref().map(|s| s.id as u32))
+        .ok_or_else(|| "尚未在设置中绑定藏宝阁区服，且未传入 server_id".to_string())?;
+
+    let quote = crate::cbg::fetch_gold_price(app, server_id).await?;
+    let best_unit = if quote.best > 0.0 {
+        10_000.0 / quote.best
+    } else {
+        0.0
+    };
+    let median_unit = if quote.median > 0.0 {
+        10_000.0 / quote.median
+    } else {
+        0.0
+    };
+    Ok(json!({
+        "serverId": quote.server_id,
+        "serverName": quote.server_name,
+        "bestCoinsPerYuan": quote.best.round(),
+        "bestDisplay": format!("1 元 = {}", coin_display(quote.best)),
+        "bestUnitPriceYuanPerWan": (best_unit * 10000.0).round() / 10000.0,
+        "medianCoinsPerYuan": quote.median.round(),
+        "medianDisplay": format!("1 元 = {}", coin_display(quote.median)),
+        "medianUnitPriceYuanPerWan": (median_unit * 10000.0).round() / 10000.0,
+        "listingsCount": quote.listings.len(),
+        "totalPages": quote.total_pages,
+        "fetchedAt": quote.fetched_at,
     }))
 }
 
