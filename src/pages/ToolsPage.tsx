@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { FixedDamageTool } from "../components/FixedDamageTool";
 import { FixedDamageGuide } from "../components/FixedDamageGuide";
+import { SectRushGuide } from "../components/SectRushGuide";
+import { CixinTool } from "../components/CixinTool";
 
-type ToolKey = "damage" | "guide" | "price";
+type ToolKey = "damage" | "guide" | "sectRush" | "cixin" | "price";
 
 const TOOLS: { key: ToolKey; title: string; desc: string; tag: string; ready: boolean }[] = [
   {
@@ -20,6 +22,20 @@ const TOOLS: { key: ToolKey; title: string; desc: string; tag: string; ready: bo
     ready: true,
   },
   {
+    key: "sectRush",
+    title: "十九门派闯关攻略",
+    desc: "周天活动十九门派护法坐标、快速前往路线、导标旗与月光宝盒定位建议。",
+    tag: "攻略",
+    ready: true,
+  },
+  {
+    key: "cixin",
+    title: "慈心渡鬼助手",
+    desc: "周六活动 8×8 善恶棋盘推演与最佳落子推荐、射箭速算器与效率秘籍。",
+    tag: "工具",
+    ready: true,
+  },
+  {
     key: "price",
     title: "装备价格查询",
     desc: "从藏宝阁查询同类装备的在售价格和走势。",
@@ -33,8 +49,9 @@ export default function ToolsPage() {
   const current = TOOLS.find((t) => t.key === tool);
 
   if (current) {
+    const fixedLayout = current.key === "sectRush" || current.key === "cixin";
     return (
-      <div className="page">
+      <div className={fixedLayout ? "page sect-page" : "page"}>
         <div className="page-head">
           <h1>{current.title}</h1>
           <button className="btn" onClick={() => setTool(null)}>
@@ -43,6 +60,8 @@ export default function ToolsPage() {
         </div>
         {current.key === "damage" && <FixedDamageTool />}
         {current.key === "guide" && <FixedDamageGuide onOpenCalculator={() => setTool("damage")} />}
+        {current.key === "sectRush" && <SectRushGuide />}
+        {current.key === "cixin" && <CixinTool />}
       </div>
     );
   }
