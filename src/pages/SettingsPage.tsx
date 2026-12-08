@@ -8,6 +8,7 @@ import { applyGold, useGoldRefresh } from "../components/gold";
 import type { GoldQuote } from "../storage";
 import { HotkeySettings } from "../components/hotkeys";
 import { AiSettingsCard } from "../components/AiSettingsCard";
+import { CloudSyncCard } from "../components/CloudSyncCard";
 import type { HotkeyErrors } from "../useDesktop";
 
 type GoldInputMode = "ratio" | "unit";
@@ -107,6 +108,7 @@ export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErr
       <h1>设置</h1>
 
       <div className="settings-grid">
+        <CloudSyncCard />
         <section className="card span-2">
         <div className="card-head">
           <h2>金价与点卡</h2>
