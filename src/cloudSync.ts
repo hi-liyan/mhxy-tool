@@ -1,0 +1,418 @@
+import type { Account, DB, Drop, Item, Session, TodoItem } from "./types";
+import { auxStorage, normalize } from "./storage";
+
+export const DEFAULT_API_BASE =
+  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_INMOOD_API_URL ||
+  "http://localhost:8080";
+
+const AUTH_FILE = "auth_session.json";
+const MAX_ITEM_IMAGE_CHARS = 512 * 1024;
+
+export interface AuthUser {
+  id: number;
+  email: string;
+  username?: string;
+}
+
+export interface AuthSession {
+  serverUrl: string;
+  accessToken: string;
+  refreshToken: string;
+  user: AuthUser;
+}
+
+export type SyncStatus =
+  | "local"
+  | "synced"
+  | "syncing"
+  | "pending"
+  | "offline"
+  | "conflict"
+  | "auth_expired";
+
+export type SyncOp =
+  | { type: "updateSettings"; settings: DB["settings"] }
+  | { type: "updateBuiltinValues"; builtinValues: Record<string, number> }
+  | { type: "replaceAccounts"; accounts: Account[] }
+  | { type: "upsertItem"; item: Item }
+  | { type: "deleteItem"; itemId: string }
+  | { type: "upsertSession"; session: Session }
+  | { type: "deleteSession"; sessionId: string }
+  | { type: "upsertDrop"; sessionId: string; drop: Drop }
+  | { type: "deleteDrop"; sessionId: string; dropId: string }
+  | { type: "upsertTodo"; todo: TodoItem }
+  | { type: "deleteTodo"; todoId: string };
+
+export interface PendingBatch {
+  opId: string;
+  ops: SyncOp[];
+  createdAt: number;
+}
+
+export interface CloudState {
+  userId: number;
+  syncedRevision: number;
+  snapshot: DB;
+  pendingBatches: PendingBatch[];
+}
+
+export class SyncConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SyncConflictError";
+  }
+}
+
+export class AuthExpiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AuthExpiredError";
+  }
+}
+
+export function cloudStateFileName(userId: number): string {
+  return `cloud_state_${userId}.json`;
+}
+
+export async function loadAuthSession(): Promise<AuthSession | null> {
+  const raw = await auxStorage.load(AUTH_FILE);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as AuthSession;
+    if (!parsed?.accessToken || !parsed?.refreshToken || !parsed?.user?.id) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAuthSession(session: AuthSession): Promise<void> {
+  await auxStorage.save(AUTH_FILE, JSON.stringify(session));
+}
+
+export async function clearAuthSession(): Promise<void> {
+  await auxStorage.remove(AUTH_FILE);
+}
+
+export async function loadCloudState(userId: number): Promise<CloudState | null> {
+  const raw = await auxStorage.load(cloudStateFileName(userId));
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as CloudState;
+    return {
+      userId,
+      syncedRevision: Number(parsed.syncedRevision) || 0,
+      snapshot: normalize(parsed.snapshot),
+      pendingBatches: Array.isArray(parsed.pendingBatches) ? parsed.pendingBatches : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCloudState(state: CloudState): Promise<void> {
+  await auxStorage.save(cloudStateFileName(state.userId), JSON.stringify(state));
+}
+
+export function newOpId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function cleanBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/, "");
+}
+
+async function parseApiJson<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  let body: Record<string, unknown> = {};
+  try {
+    body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+    throw new Error("服务器返回了无效的 JSON 数据");
+  }
+
+  if (!res.ok || body.success === false) {
+    const errObj = body.error as { message?: string } | undefined;
+    const msg =
+      errObj?.message ||
+      (typeof body.message === "string" ? body.message : null) ||
+      `请求失败 (${res.status})`;
+    if (res.status === 409) throw new SyncConflictError(msg);
+    if (res.status === 401) throw new AuthExpiredError(msg);
+    throw new Error(msg);
+  }
+
+  return ("data" in body ? body.data : body) as T;
+}
+
+export async function loginWithEmail(
+  serverUrl: string,
+  email: string,
+  password: string,
+): Promise<AuthSession> {
+  const base = cleanBaseUrl(serverUrl);
+  const res = await fetch(`${base}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: email.trim(), password }),
+  });
+  const data = await parseApiJson<{
+    access_token: string;
+    refresh_token: string;
+    user: { id: number; email: string; username?: string };
+  }>(res);
+
+  const session: AuthSession = {
+    serverUrl: base,
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token,
+    user: {
+      id: data.user.id,
+      email: data.user.email,
+      username: data.user.username,
+    },
+  };
+  await saveAuthSession(session);
+  return session;
+}
+
+async function refreshSessionToken(session: AuthSession): Promise<AuthSession> {
+  const res = await fetch(`${cleanBaseUrl(session.serverUrl)}/api/auth/refresh`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refreshToken: session.refreshToken }),
+  });
+  const data = await parseApiJson<{ access_token: string; refresh_token?: string }>(res);
+  const updated: AuthSession = {
+    ...session,
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token || session.refreshToken,
+  };
+  await saveAuthSession(updated);
+  return updated;
+}
+
+async function authedFetch<T>(
+  session: AuthSession,
+  path: string,
+  init: RequestInit,
+  onSessionUpdated: (s: AuthSession) => void,
+): Promise<T> {
+  const doReq = (token: string) =>
+    fetch(`${cleanBaseUrl(session.serverUrl)}${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init.headers || {}),
+        Authorization: `Bearer ${token}`,
+      },
+    });
+
+  let res = await doReq(session.accessToken);
+  if (res.status === 401) {
+    try {
+      const nextSession = await refreshSessionToken(session);
+      onSessionUpdated(nextSession);
+      res = await doReq(nextSession.accessToken);
+    } catch (e) {
+      if (e instanceof AuthExpiredError) throw e;
+      throw new AuthExpiredError("登录已过期，请重新登录");
+    }
+  }
+  return parseApiJson<T>(res);
+}
+
+export async function fetchCloudLedger(
+  session: AuthSession,
+  onSessionUpdated: (s: AuthSession) => void,
+): Promise<{ revision: number; ledger: DB }> {
+  const res = await authedFetch<{ revision: number; ledger: Partial<DB> }>(
+    session,
+    "/api/mhxy/ledger",
+    { method: "GET" },
+    onSessionUpdated,
+  );
+  return { revision: res.revision, ledger: normalize(res.ledger) };
+}
+
+export async function pushSyncOps(
+  session: AuthSession,
+  baseRevision: number,
+  opId: string,
+  ops: SyncOp[],
+  onSessionUpdated: (s: AuthSession) => void,
+): Promise<{ revision: number; deduplicated: boolean }> {
+  return authedFetch<{ revision: number; deduplicated: boolean }>(
+    session,
+    "/api/mhxy/sync",
+    {
+      method: "POST",
+      body: JSON.stringify({ baseRevision, opId, ops }),
+    },
+    onSessionUpdated,
+  );
+}
+
+export async function bootstrapCloudLedger(
+  session: AuthSession,
+  baseRevision: number,
+  force: boolean,
+  opId: string,
+  ledger: DB,
+  onSessionUpdated: (s: AuthSession) => void,
+): Promise<{ revision: number; deduplicated: boolean }> {
+  return authedFetch<{ revision: number; deduplicated: boolean }>(
+    session,
+    "/api/mhxy/bootstrap",
+    {
+      method: "POST",
+      body: JSON.stringify({ baseRevision, force, opId, ledger }),
+    },
+    onSessionUpdated,
+  );
+}
+
+// ---------- 本地与云端辅助判断、Diff 与合并 ----------
+
+export function isLocalNonEmpty(db: DB): boolean {
+  return (
+    db.sessions.length > 0 ||
+    db.items.length > 0 ||
+    db.todos.length > 0 ||
+    Object.keys(db.builtinValues).length > 0
+  );
+}
+
+function eqJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function sanitizeItemForSync(item: Item): Item {
+  if (item.image && item.image.length > MAX_ITEM_IMAGE_CHARS) {
+    const { image: _drop, ...rest } = item;
+    return rest;
+  }
+  return item;
+}
+
+/** 计算两次 DB 快照之间的增量同步操作列表 */
+export function diffDBToSyncOps(prev: DB, next: DB): SyncOp[] {
+  const ops: SyncOp[] = [];
+
+  if (!eqJson(prev.settings, next.settings)) {
+    ops.push({ type: "updateSettings", settings: next.settings });
+  }
+  if (!eqJson(prev.builtinValues, next.builtinValues)) {
+    ops.push({ type: "updateBuiltinValues", builtinValues: next.builtinValues });
+  }
+  if (!eqJson(prev.accounts, next.accounts)) {
+    ops.push({ type: "replaceAccounts", accounts: next.accounts });
+  }
+
+  // Items
+  const prevItems = new Map(prev.items.map((i) => [i.id, i]));
+  const nextItems = new Map(next.items.map((i) => [i.id, i]));
+  for (const [id] of prevItems) {
+    if (!nextItems.has(id)) ops.push({ type: "deleteItem", itemId: id });
+  }
+  for (const [id, item] of nextItems) {
+    const old = prevItems.get(id);
+    if (!old || !eqJson(old, item)) {
+      ops.push({ type: "upsertItem", item: sanitizeItemForSync(item) });
+    }
+  }
+
+  // Sessions & Drops
+  const prevSessions = new Map(prev.sessions.map((s) => [s.id, s]));
+  const nextSessions = new Map(next.sessions.map((s) => [s.id, s]));
+  for (const [id] of prevSessions) {
+    if (!nextSessions.has(id)) ops.push({ type: "deleteSession", sessionId: id });
+  }
+  for (const [id, sess] of nextSessions) {
+    const old = prevSessions.get(id);
+    if (!old) {
+      ops.push({ type: "upsertSession", session: sess });
+      continue;
+    }
+    const metaChanged =
+      old.startAt !== sess.startAt ||
+      old.endAt !== sess.endAt ||
+      old.pointsPerHour !== sess.pointsPerHour ||
+      old.coinPerPoint !== sess.coinPerPoint ||
+      old.pointsOverride !== sess.pointsOverride ||
+      old.note !== sess.note ||
+      !eqJson(old.accounts, sess.accounts);
+
+    if (metaChanged) {
+      ops.push({ type: "upsertSession", session: sess });
+    } else if (!eqJson(old.drops, sess.drops)) {
+      const oldDrops = new Map(old.drops.map((d) => [d.id, d]));
+      const newDrops = new Map(sess.drops.map((d) => [d.id, d]));
+      for (const [did] of oldDrops) {
+        if (!newDrops.has(did)) ops.push({ type: "deleteDrop", sessionId: id, dropId: did });
+      }
+      for (const [did, d] of newDrops) {
+        const od = oldDrops.get(did);
+        if (!od || !eqJson(od, d)) {
+          ops.push({ type: "upsertDrop", sessionId: id, drop: d });
+        }
+      }
+    }
+  }
+
+  // Todos
+  const prevTodos = new Map(prev.todos.map((t) => [t.id, t]));
+  const nextTodos = new Map(next.todos.map((t) => [t.id, t]));
+  for (const [id] of prevTodos) {
+    if (!nextTodos.has(id)) ops.push({ type: "deleteTodo", todoId: id });
+  }
+  for (const [id, todo] of nextTodos) {
+    const old = prevTodos.get(id);
+    if (!old || !eqJson(old, todo)) {
+      ops.push({ type: "upsertTodo", todo });
+    }
+  }
+
+  return ops;
+}
+
+/** 首次登录时将本地与云端按 ID 智能去重合并 */
+export function mergeDBs(local: DB, cloud: DB): DB {
+  const mergeById = <T extends { id: string }>(base: T[], extra: T[]): T[] => {
+    const map = new Map<string, T>();
+    for (const item of base) map.set(item.id, item);
+    for (const item of extra) {
+      if (!map.has(item.id)) map.set(item.id, item);
+    }
+    return Array.from(map.values());
+  };
+
+  // 合并场次时，同 ID 场次内部也合并 drops
+  const sessionMap = new Map<string, Session>();
+  for (const s of cloud.sessions) sessionMap.set(s.id, s);
+  for (const s of local.sessions) {
+    const existing = sessionMap.get(s.id);
+    if (!existing) {
+      sessionMap.set(s.id, s);
+    } else {
+      sessionMap.set(s.id, {
+        ...existing,
+        drops: mergeById(existing.drops, s.drops),
+      });
+    }
+  }
+
+  return {
+    version: 1,
+    settings: cloud.settings,
+    accounts: mergeById(cloud.accounts, local.accounts),
+    items: mergeById(cloud.items, local.items).map(sanitizeItemForSync),
+    builtinValues: { ...local.builtinValues, ...cloud.builtinValues },
+    sessions: Array.from(sessionMap.values()).sort((a, b) => a.startAt - b.startAt),
+    todos: mergeById(cloud.todos, local.todos),
+  };
+}

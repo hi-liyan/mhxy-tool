@@ -33,7 +33,7 @@ export function defaultDB(): DB {
 }
 
 /** 兼容旧数据 / 缺字段 */
-function normalize(raw: Partial<DB>): DB {
+export function normalize(raw: Partial<DB>): DB {
   const base = defaultDB();
   return {
     version: 1,
@@ -362,4 +362,29 @@ export const ai = {
     ),
   chatCancel: async (sessionId: string) => (requireTauri(AI_LABEL), invoke<void>("ai_chat_cancel", { sessionId })),
   runningSessions: async () => (inTauri ? invoke<string[]>("ai_running_sessions") : []),
+};
+
+// ---------- 辅助文件（登录凭证与云同步队列，不进入 data.json 备份） ----------
+
+const AUX_LS_PREFIX = "mhxy-aux-";
+
+export const auxStorage = {
+  async load(name: string): Promise<string | null> {
+    if (inTauri) return invoke<string | null>("load_aux_file", { name });
+    return localStorage.getItem(AUX_LS_PREFIX + name);
+  },
+  async save(name: string, content: string): Promise<void> {
+    if (inTauri) {
+      await invoke("save_aux_file", { name, content });
+    } else {
+      localStorage.setItem(AUX_LS_PREFIX + name, content);
+    }
+  },
+  async remove(name: string): Promise<void> {
+    if (inTauri) {
+      await invoke("delete_aux_file", { name });
+    } else {
+      localStorage.removeItem(AUX_LS_PREFIX + name);
+    }
+  },
 };

@@ -16,6 +16,7 @@ import SettingsPage from "./pages/SettingsPage";
 import { useDesktop } from "./useDesktop";
 import { useFeedSync, useFeedUnread } from "./useFeeds";
 import { desktop } from "./storage";
+import { FirstLoginMergeModal, formatSyncStatusLabel } from "./components/CloudSyncCard";
 
 const PAGES = [
   { key: "session", label: "开刷" },
@@ -31,7 +32,7 @@ type PageKey = (typeof PAGES)[number]["key"];
 
 export default function App() {
   const [page, setPage] = useState<PageKey>("session");
-  const { db, saveError } = useStore();
+  const { db, saveError, auth, syncStatus, syncedRevision, pendingCount } = useStore();
   const { toast } = useUi();
   const now = useNow(1000);
   const active = db.sessions.find((s) => s.endAt === null);
@@ -105,6 +106,15 @@ export default function App() {
             <span className="muted small">今日净收益</span>
             <b className={profitTone(today.profit)}>{fmtCoin(today.profit)}</b>
           </div>
+          <button
+            type="button"
+            className="muted small"
+            style={{ textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}
+            onClick={() => setPage("settings")}
+            title={auth ? `账号：${auth.user.email}` : "点击前往登录开启云同步"}
+          >
+            {formatSyncStatusLabel(syncStatus, syncedRevision, pendingCount)}
+          </button>
           {saveError && <div className="save-err">保存失败：{saveError}</div>}
         </div>
         {customTitlebar && platform === "win" && (
@@ -135,6 +145,7 @@ export default function App() {
           {page === "settings" && <SettingsPage hotkeyErrors={hotkeyErrors} />}
         </main>
       </div>
+      <FirstLoginMergeModal />
     </div>
   );
 }

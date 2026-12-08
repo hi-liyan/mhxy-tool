@@ -135,6 +135,62 @@ fn open_report_dir(app: AppHandle) -> Result<(), String> {
     open_in_file_manager(&dir)
 }
 
+fn valid_aux_name(name: &str) -> bool {
+    if name == "auth_session.json" {
+        return true;
+    }
+    if let Some(rest) = name.strip_prefix("cloud_state_") {
+        if let Some(digits) = rest.strip_suffix(".json") {
+            return !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit());
+        }
+    }
+    false
+}
+
+/// 读取登录凭证或云端同步缓存文件（与 data.json 分开存放，不进入备份）
+#[tauri::command]
+fn load_aux_file(app: AppHandle, name: String) -> Result<Option<String>, String> {
+    if !valid_aux_name(&name) {
+        return Err("非法的辅助文件名".into());
+    }
+    let path = data_dir(&app)?.join(name);
+    if !path.exists() {
+        return Ok(None);
+    }
+    fs::read_to_string(&path)
+        .map(Some)
+        .map_err(|e| format!("读取文件失败: {e}"))
+}
+
+/// 原子写入辅助文件（临时文件 + rename）
+#[tauri::command]
+fn save_aux_file(app: AppHandle, name: String, content: String) -> Result<(), String> {
+    if !valid_aux_name(&name) {
+        return Err("非法的辅助文件名".into());
+    }
+    serde_json::from_str::<serde_json::Value>(&content)
+        .map_err(|e| format!("数据不是合法 JSON: {e}"))?;
+    let dir = data_dir(&app)?;
+    let path = dir.join(&name);
+    let tmp = dir.join(format!("{name}.tmp"));
+    fs::write(&tmp, content.as_bytes()).map_err(|e| format!("写入文件失败: {e}"))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("保存文件失败: {e}"))?;
+    Ok(())
+}
+
+/// 删除辅助文件
+#[tauri::command]
+fn delete_aux_file(app: AppHandle, name: String) -> Result<(), String> {
+    if !valid_aux_name(&name) {
+        return Err("非法的辅助文件名".into());
+    }
+    let path = data_dir(&app)?.join(name);
+    if path.exists() {
+        fs::remove_file(&path).map_err(|e| format!("删除文件失败: {e}"))?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -171,6 +227,9 @@ pub fn run() {
             open_data_dir,
             save_report_image,
             open_report_dir,
+            load_aux_file,
+            save_aux_file,
+            delete_aux_file,
             cbg::cbg_servers,
             cbg::cbg_status,
             cbg::cbg_open_login,
@@ -209,6 +268,9 @@ pub fn run() {
         open_data_dir,
         save_report_image,
         open_report_dir,
+        load_aux_file,
+        save_aux_file,
+        delete_aux_file,
         cbg::cbg_servers,
         cbg::cbg_status,
         cbg::cbg_open_login,
