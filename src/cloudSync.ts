@@ -276,6 +276,105 @@ export async function bootstrapCloudLedger(
   );
 }
 
+/** 订阅云端账本版本号 SSE 实时推送，自动处理断线重连与 401 刷新 */
+export function subscribeCloudEvents(
+  getSession: () => AuthSession | null,
+  onRevision: (revision: number) => void,
+  onSessionUpdated: (s: AuthSession) => void,
+  onAuthExpired: (msg: string) => void,
+): () => void {
+  let stopped = false;
+  let controller: AbortController | null = null;
+  let retryTimer: number | null = null;
+  let attempt = 0;
+
+  const scheduleReconnect = () => {
+    if (stopped) return;
+    const delay = Math.min(30_000, 2_000 * Math.pow(2, attempt));
+    attempt = Math.min(attempt + 1, 4);
+    retryTimer = window.setTimeout(() => {
+      void connect();
+    }, delay);
+  };
+
+  const connect = async () => {
+    if (stopped) return;
+    let session = getSession();
+    if (!session) return;
+
+    controller = new AbortController();
+    const doFetch = (token: string) =>
+      fetch(`${cleanBaseUrl(session!.serverUrl)}/api/mhxy/events`, {
+        method: "GET",
+        headers: {
+          Accept: "text/event-stream",
+          Authorization: `Bearer ${token}`,
+        },
+        signal: controller!.signal,
+      });
+
+    try {
+      let res = await doFetch(session.accessToken);
+      if (res.status === 401) {
+        try {
+          session = await refreshSessionToken(session);
+          onSessionUpdated(session);
+          res = await doFetch(session.accessToken);
+        } catch {
+          if (!stopped) onAuthExpired("登录已过期，请重新登录");
+          return;
+        }
+      }
+      if (!res.ok || !res.body) {
+        scheduleReconnect();
+        return;
+      }
+
+      attempt = 0;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (!stopped) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+
+        let idx = buffer.indexOf("\n\n");
+        while (idx !== -1) {
+          const frame = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("data:")) {
+              const payload = line.slice(5).trim();
+              try {
+                const parsed = JSON.parse(payload) as { revision?: unknown };
+                if (typeof parsed.revision === "number") {
+                  onRevision(parsed.revision);
+                }
+              } catch {
+                // 忽略心跳或非 JSON 帧
+              }
+            }
+          }
+          idx = buffer.indexOf("\n\n");
+        }
+      }
+      if (!stopped) scheduleReconnect();
+    } catch {
+      if (!stopped) scheduleReconnect();
+    }
+  };
+
+  void connect();
+
+  return () => {
+    stopped = true;
+    if (retryTimer !== null) window.clearTimeout(retryTimer);
+    controller?.abort();
+  };
+}
+
 // ---------- 本地与云端辅助判断、Diff 与合并 ----------
 
 export function isLocalNonEmpty(db: DB): boolean {

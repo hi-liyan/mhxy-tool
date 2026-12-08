@@ -16,6 +16,7 @@ import {
   newOpId,
   pushSyncOps,
   saveCloudState,
+  subscribeCloudEvents,
   SyncConflictError,
   type AuthSession,
   type CloudState,
@@ -246,6 +247,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearRetryTimer();
     };
   }, [applyActiveDB, flushOutbox, updateAuthState]);
+
+  // 已登录且完成首次引导后，建立 SSE 实时推送订阅，收到远端版本变更立即自动拉取/合并
+  useEffect(() => {
+    if (!auth || firstLoginChoice) return;
+    return subscribeCloudEvents(
+      () => authRef.current,
+      (remoteRev) => {
+        const cs = cloudStateRef.current;
+        if (!cs) return;
+        if (remoteRev > cs.syncedRevision) {
+          void flushOutbox(true);
+        }
+      },
+      updateAuthState,
+      (msg) => {
+        setSyncStatus("auth_expired");
+        setSyncError(msg);
+      },
+    );
+  }, [auth?.user.id, auth?.serverUrl, firstLoginChoice, flushOutbox, updateAuthState]);
 
   const update = useCallback((fn: (draft: DB) => void) => {
     if (!dbRef.current) return;
