@@ -31,6 +31,16 @@ type PageKey = (typeof PAGES)[number]["key"];
 
 export default function App() {
   const [page, setPage] = useState<PageKey>("session");
+  const [visited, setVisited] = useState<Set<PageKey>>(() => new Set(["session", "ai"]));
+  const navigate = useCallback((next: PageKey) => {
+    setPage(next);
+    setVisited((prev) => {
+      if (prev.has(next)) return prev;
+      const s = new Set(prev);
+      s.add(next);
+      return s;
+    });
+  }, []);
   const { db, saveError, auth, syncStatus, syncedRevision, pendingCount } = useStore();
   const { toast } = useUi();
   const now = useNow(1000);
@@ -64,9 +74,9 @@ export default function App() {
   const [offlineRequested, setOfflineRequested] = useState(false);
   const requestOffline = useCallback(() => {
     if (desktop.available) desktop.mainShow().catch(() => {});
-    setPage("session");
+    navigate("session");
     setOfflineRequested(true);
-  }, []);
+  }, [navigate]);
   const { hotkeyErrors } = useDesktop({ onOffline: requestOffline });
 
   const t0 = startOfToday();
@@ -80,14 +90,14 @@ export default function App() {
         </div>
         <nav>
           {PAGES.map((p) => (
-            <button key={p.key} className={page === p.key ? "active" : ""} onClick={() => setPage(p.key)}>
+            <button key={p.key} className={page === p.key ? "active" : ""} onClick={() => navigate(p.key)}>
               {p.label}
             </button>
           ))}
         </nav>
         <div className="side-foot">
           {active ? (
-            <button className="live" onClick={() => setPage("session")}>
+            <button className="live" onClick={() => navigate("session")}>
               <span className="live-dot" />
               正在刷 {fmtClock(sessionDuration(active, now))}
             </button>
@@ -102,7 +112,7 @@ export default function App() {
             type="button"
             className="muted small"
             style={{ textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}
-            onClick={() => setPage("settings")}
+            onClick={() => navigate("settings")}
             title={auth ? `账号：${auth.user.email}` : "点击前往登录开启云同步"}
           >
             {formatSyncStatusLabel(syncStatus, syncedRevision, pendingCount)}
@@ -118,23 +128,51 @@ export default function App() {
       <div className="main-col">
         {customTitlebar && <TitleBar />}
         <main className="main">
-          {page === "session" && <SessionPage offlineRequested={offlineRequested} onOfflineHandled={() => setOfflineRequested(false)} />}
-          {page === "history" && <HistoryPage focusSessionId={focusSessionId} onFocusHandled={() => setFocusSessionId(null)} />}
-          {page === "calendar" && (
-            <CalendarPage
-              onOpenSession={(id) => {
-                setFocusSessionId(id);
-                setPage("history");
-              }}
-            />
+          {visited.has("session") && (
+            <div className="page-pane" hidden={page !== "session"}>
+              <SessionPage offlineRequested={offlineRequested} onOfflineHandled={() => setOfflineRequested(false)} />
+            </div>
           )}
-          {page === "analysis" && <AnalysisPage />}
-          {page === "items" && <ItemsPage />}
-          {page === "tools" && <ToolsPage />}
-          <div style={{ display: page === "ai" ? "contents" : "none" }}>
-            <AiPage active={page === "ai"} onGoSettings={() => setPage("settings")} />
-          </div>
-          {page === "settings" && <SettingsPage hotkeyErrors={hotkeyErrors} />}
+          {visited.has("history") && (
+            <div className="page-pane" hidden={page !== "history"}>
+              <HistoryPage focusSessionId={focusSessionId} onFocusHandled={() => setFocusSessionId(null)} />
+            </div>
+          )}
+          {visited.has("calendar") && (
+            <div className="page-pane" hidden={page !== "calendar"}>
+              <CalendarPage
+                onOpenSession={(id) => {
+                  setFocusSessionId(id);
+                  navigate("history");
+                }}
+              />
+            </div>
+          )}
+          {visited.has("analysis") && (
+            <div className="page-pane" hidden={page !== "analysis"}>
+              <AnalysisPage />
+            </div>
+          )}
+          {visited.has("items") && (
+            <div className="page-pane" hidden={page !== "items"}>
+              <ItemsPage />
+            </div>
+          )}
+          {visited.has("tools") && (
+            <div className="page-pane" hidden={page !== "tools"}>
+              <ToolsPage />
+            </div>
+          )}
+          {visited.has("ai") && (
+            <div className="page-pane" hidden={page !== "ai"}>
+              <AiPage active={page === "ai"} onGoSettings={() => navigate("settings")} />
+            </div>
+          )}
+          {visited.has("settings") && (
+            <div className="page-pane" hidden={page !== "settings"}>
+              <SettingsPage hotkeyErrors={hotkeyErrors} />
+            </div>
+          )}
         </main>
       </div>
       <FirstLoginMergeModal />
