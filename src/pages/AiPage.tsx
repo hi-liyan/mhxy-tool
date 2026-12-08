@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { BUILTIN_CATALOG } from "../itemCatalog";
 import { ai, type AiConfigView, type AiImage, type AiMessage, type AiSession, type AiSessionSummary, type AiStreamEvent, type AiToolCallLog } from "../storage";
 import { useStore } from "../store";
-import { fmtCoin, fmtDateTime, fromWan, uid } from "../utils";
+import { applyItemPrice, fmtCoin, fmtDateTime, fromWan, recordItemPriceChange, uid } from "../utils";
 import { applyGold } from "../components/gold";
 import { Modal, useUi } from "../components/ui";
 import { Markdown } from "../components/Markdown";
@@ -476,10 +476,19 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
         }
         const reqId = typeof args.item_id === "string" ? args.item_id.trim() : "";
         const reqName = typeof args.item_name === "string" ? args.item_name.trim() : "";
+        const note = typeof args.note === "string" ? args.note : undefined;
         const sysMatch = BUILTIN_CATALOG.find((it) => (reqId ? it.id === reqId : it.name === reqName));
         if (sysMatch) {
           update((d) => {
+            const prev = d.builtinValues[sysMatch.id] ?? 0;
             d.builtinValues[sysMatch.id] = valueCoins;
+            recordItemPriceChange(d, {
+              itemId: sysMatch.id,
+              itemName: sysMatch.name,
+              oldValue: prev,
+              newValue: valueCoins,
+              note,
+            });
           });
           resultObj = { ok: true, itemId: sysMatch.id, itemName: sysMatch.name, valueDisplay: fmtCoin(valueCoins) };
           toast(`已更新「${sysMatch.name}」估值为 ${fmtCoin(valueCoins)}`);
@@ -491,7 +500,7 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
           }
           update((d) => {
             const target = d.items.find((it) => it.id === userMatch.id);
-            if (target) target.value = valueCoins;
+            if (target) applyItemPrice(d, target, valueCoins, note);
           });
           resultObj = { ok: true, itemId: userMatch.id, itemName: userMatch.name, valueDisplay: fmtCoin(valueCoins) };
           toast(`已更新「${userMatch.name}」估值为 ${fmtCoin(valueCoins)}`);

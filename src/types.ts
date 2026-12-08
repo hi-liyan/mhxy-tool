@@ -8,9 +8,17 @@ export interface Account {
 }
 
 export interface ItemPriceRecord {
-  time: number;
-  /** 单价（梦幻币） */
-  price: number;
+  id: string;
+  itemId: string;
+  itemName: string;
+  /** 改价前估值（梦幻币原值，首次定价可为空） */
+  oldValue?: number | null;
+  /** 改价后估值（梦幻币原值） */
+  newValue: number;
+  /** 改价原因备注 */
+  note?: string | null;
+  /** 改价毫秒时间戳 */
+  changedAt: number;
 }
 
 export interface Item {
@@ -18,8 +26,6 @@ export interface Item {
   name: string;
   /** 估值（梦幻币） */
   value: number;
-  /** 单价变动记录，按时间升序（旧 -> 新） */
-  priceHistory?: ItemPriceRecord[];
   /** 图片 dataURL，可为空 */
   image?: string;
   createdAt: number;
@@ -152,4 +158,5 @@ export interface DB {
   builtinValues: Record<string, number>;
   sessions: Session[];
   todos: TodoItem[];
+  itemPriceHistory: ItemPriceRecord[];
 }

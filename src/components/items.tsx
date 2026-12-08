@@ -37,6 +37,7 @@ export function ItemEditor({
   const { confirm, toast } = useUi();
   const [name, setName] = useState(item?.name ?? template?.name ?? initialName);
   const [value, setValue] = useState(item ? toWan(item.value) : "");
+  const [priceNote, setPriceNote] = useState("");
   const [image, setImage] = useState<string | undefined>(item?.image ?? template?.image);
   const [description, setDescription] = useState(item?.description ?? template?.description ?? "");
   const [saving, setSaving] = useState(false);
@@ -81,17 +82,16 @@ export function ItemEditor({
       id,
       name: n,
       value: item?.value ?? 0,
-      priceHistory: item?.priceHistory ? [...item.priceHistory] : undefined,
       image: storedImage,
       createdAt: item?.createdAt ?? Date.now(),
       description: description.trim() || undefined,
       templateId: item?.templateId ?? template?.id,
     };
-    applyItemPrice(saved, v);
     update((d) => {
       const i = d.items.findIndex((x) => x.id === saved.id);
       if (i >= 0) d.items[i] = saved;
       else d.items.push(saved);
+      applyItemPrice(d, saved, v, priceNote);
     });
     toast(item ? "已保存" : "已添加物品");
     onSaved?.(saved);
@@ -156,6 +156,18 @@ export function ItemEditor({
             <label>大概价值</label>
             <WanInput value={value} onChange={setValue} placeholder="0" onEnter={save} />
           </div>
+          {(item ? (fromWan(value.trim() || "0") ?? item.value) !== item.value : (fromWan(value.trim() || "0") ?? 0) > 0) && (
+            <div className="field">
+              <label>改价备注（可选）</label>
+              <input
+                value={priceNote}
+                maxLength={500}
+                onChange={(e) => setPriceNote(e.target.value)}
+                placeholder="例如：周末比武需求涨价"
+                onKeyDown={(e) => e.key === "Enter" && save()}
+              />
+            </div>
+          )}
           <div className="row" style={{ flexWrap: "wrap" }}>
             <button type="button" className="btn" onClick={() => { setIconQuery(""); setPickingIcon(true); }}>
               从系统模板选图
@@ -307,25 +319,42 @@ export function ItemPicker({
 
 /** 物品价格变化趋势与历史记录 */
 export function ItemPriceTrend({ item }: { item: Item }) {
-  const history = useMemo(() => {
-    const raw = item.priceHistory ? [...item.priceHistory] : [];
-    if (raw.length === 0 && item.value > 0) {
-      raw.push({ time: item.createdAt || Date.now(), price: item.value });
-    }
-    return raw.sort((a, b) => a.time - b.time);
-  }, [item.priceHistory, item.value, item.createdAt]);
-
-  const delta = history.length >= 2 ? history[history.length - 1].price - history[history.length - 2].price : null;
-  const chartPoints = useMemo(
-    () =>
-      history.map((r) => ({
-        price: r.price,
-        label: fmtDate(r.time),
-        fullLabel: fmtDateTime(r.time),
-      })),
-    [history],
+  const { db } = useStore();
+  const records = useMemo(
+    () => db.itemPriceHistory.filter((r) => r.itemId === item.id).sort((a, b) => a.changedAt - b.changedAt),
+    [db.itemPriceHistory, item.id],
   );
-  const reversed = useMemo(() => [...history].reverse(), [history]);
+
+  const delta = useMemo(() => {
+    if (records.length === 0) return null;
+    const last = records[records.length - 1];
+    const prevPrice = last.oldValue ?? (records.length >= 2 ? records[records.length - 2].newValue : null);
+    if (prevPrice == null || prevPrice <= 0) return null;
+    return last.newValue - prevPrice;
+  }, [records]);
+
+  const chartPoints = useMemo(() => {
+    if (records.length === 0) {
+      return item.value > 0
+        ? [{ price: item.value, label: fmtDate(item.createdAt || Date.now()), fullLabel: fmtDateTime(item.createdAt || Date.now()) }]
+        : [];
+    }
+    const pts: { price: number; label: string; fullLabel: string }[] = [];
+    const firstOld = records[0].oldValue;
+    if (firstOld != null && firstOld > 0) {
+      pts.push({ price: firstOld, label: "调价前", fullLabel: "调价前估值" });
+    }
+    for (const r of records) {
+      pts.push({
+        price: r.newValue,
+        label: fmtDate(r.changedAt),
+        fullLabel: fmtDateTime(r.changedAt),
+      });
+    }
+    return pts;
+  }, [records, item.value, item.createdAt]);
+
+  const reversed = useMemo(() => [...records].reverse(), [records]);
 
   return (
     <div className="price-trend">
@@ -337,26 +366,31 @@ export function ItemPriceTrend({ item }: { item: Item }) {
           </span>
         )}
       </div>
-      {history.length === 0 ? (
-        <p className="muted small">暂无价格记录，填写单价保存后开始记录。</p>
-      ) : history.length === 1 ? (
-        <p className="muted small">
-          当前记录：{fmtDateTime(history[0].time)} · {fmtCoin(history[0].price)}（修改单价后可查看变化趋势）
-        </p>
+      {records.length === 0 ? (
+        item.value > 0 ? (
+          <p className="muted small">
+            当前估值：{fmtCoin(item.value)}（修改单价后可查看变化趋势）
+          </p>
+        ) : (
+          <p className="muted small">暂无价格记录，填写单价保存后开始记录。</p>
+        )
       ) : (
         <>
-          <PriceTrendChart points={chartPoints} fmt={fmtCoin} />
+          {chartPoints.length >= 2 && <PriceTrendChart points={chartPoints} fmt={fmtCoin} />}
           <div className="price-history-list">
             {reversed.map((r, i) => {
-              const prev = reversed[i + 1];
-              const diff = prev ? r.price - prev.price : 0;
+              const prev = r.oldValue ?? reversed[i + 1]?.newValue ?? null;
+              const diff = prev != null && prev > 0 ? r.newValue - prev : null;
               return (
-                <div key={`${r.time}-${i}`} className="price-history-row">
-                  <span className="muted small">{fmtDateTime(r.time)}</span>
-                  <span className="gold">{fmtCoin(r.price)}</span>
-                  <span className={`small ${diff > 0 ? "gain" : diff < 0 ? "loss" : "muted"}`}>
-                    {prev && diff !== 0 ? (diff > 0 ? `+${fmtCoin(diff)}` : fmtCoin(diff)) : "初始"}
-                  </span>
+                <div key={r.id} className="price-history-item">
+                  <div className="price-history-row">
+                    <span className="muted small">{fmtDateTime(r.changedAt)}</span>
+                    <span className="gold">{fmtCoin(r.newValue)}</span>
+                    <span className={`small ${diff !== null && diff > 0 ? "gain" : diff !== null && diff < 0 ? "loss" : "muted"}`}>
+                      {diff === null ? "初始" : diff === 0 ? "未调价" : diff > 0 ? `+${fmtCoin(diff)}` : fmtCoin(diff)}
+                    </span>
+                  </div>
+                  {r.note && <div className="price-history-note muted small">{r.note}</div>}
                 </div>
               );
             })}
@@ -372,13 +406,14 @@ export function PriceUpdateModal({ item, onClose }: { item: Item; onClose: () =>
   const { update } = useStore();
   const { toast } = useUi();
   const [price, setPrice] = useState(toWan(item.value));
+  const [note, setNote] = useState("");
 
   const save = () => {
     const v = price.trim() === "" ? 0 : fromWan(price);
     if (v === null) return toast("单价格式不正确", "err");
     update((d) => {
       const entry = d.items.find((x) => x.id === item.id);
-      if (entry) applyItemPrice(entry, v);
+      if (entry) applyItemPrice(d, entry, v, note);
     });
     toast(`已更新「${item.name}」单价为 ${fmtCoin(v)}`);
     onClose();
@@ -403,6 +438,16 @@ export function PriceUpdateModal({ item, onClose }: { item: Item; onClose: () =>
       <div className="field">
         <label>新单价</label>
         <WanInput value={price} onChange={setPrice} placeholder="0" autoFocus onEnter={save} />
+      </div>
+      <div className="field">
+        <label>改价备注（可选）</label>
+        <input
+          value={note}
+          maxLength={500}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="例如：周末比武需求涨价"
+          onKeyDown={(e) => e.key === "Enter" && save()}
+        />
       </div>
       <ItemPriceTrend item={item} />
     </Modal>

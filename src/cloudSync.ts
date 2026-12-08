@@ -1,4 +1,4 @@
-import type { Account, DB, Drop, Item, Session, TodoItem } from "./types";
+import type { Account, DB, Drop, Item, ItemPriceRecord, Session, TodoItem } from "./types";
 import { auxStorage, normalize } from "./storage";
 
 export const DEFAULT_API_BASE =
@@ -41,7 +41,9 @@ export type SyncOp =
   | { type: "upsertDrop"; sessionId: string; drop: Drop }
   | { type: "deleteDrop"; sessionId: string; dropId: string }
   | { type: "upsertTodo"; todo: TodoItem }
-  | { type: "deleteTodo"; todoId: string };
+  | { type: "deleteTodo"; todoId: string }
+  | { type: "upsertItemPriceRecord"; record: ItemPriceRecord }
+  | { type: "deleteItemPriceRecord"; recordId: string };
 
 export interface PendingBatch {
   opId: string;
@@ -161,15 +163,24 @@ export async function loginWithEmail(
     body: JSON.stringify({ email: email.trim(), password }),
   });
   const data = await parseApiJson<{
-    access_token: string;
-    refresh_token: string;
+    token?: string;
+    accessToken?: string;
+    refreshToken?: string;
+    access_token?: string;
+    refresh_token?: string;
     user: { id: number; email: string; username?: string };
   }>(res);
 
+  const accessToken = data.accessToken ?? data.access_token ?? data.token;
+  const refreshToken = data.refreshToken ?? data.refresh_token;
+  if (!accessToken || !refreshToken || !data.user?.id) {
+    throw new Error("服务器返回了无效的登录凭证");
+  }
+
   const session: AuthSession = {
     serverUrl: base,
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token,
+    accessToken,
+    refreshToken,
     user: {
       id: data.user.id,
       email: data.user.email,
@@ -186,11 +197,21 @@ async function refreshSessionToken(session: AuthSession): Promise<AuthSession> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ refreshToken: session.refreshToken }),
   });
-  const data = await parseApiJson<{ access_token: string; refresh_token?: string }>(res);
+  const data = await parseApiJson<{
+    token?: string;
+    accessToken?: string;
+    refreshToken?: string;
+    access_token?: string;
+    refresh_token?: string;
+  }>(res);
+  const accessToken = data.accessToken ?? data.access_token ?? data.token;
+  if (!accessToken) {
+    throw new AuthExpiredError("登录已过期，请重新登录");
+  }
   const updated: AuthSession = {
     ...session,
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token || session.refreshToken,
+    accessToken,
+    refreshToken: data.refreshToken ?? data.refresh_token ?? session.refreshToken,
   };
   await saveAuthSession(updated);
   return updated;
@@ -382,6 +403,7 @@ export function isLocalNonEmpty(db: DB): boolean {
     db.sessions.length > 0 ||
     db.items.length > 0 ||
     db.todos.length > 0 ||
+    db.itemPriceHistory.length > 0 ||
     Object.keys(db.builtinValues).length > 0
   );
 }
@@ -476,6 +498,19 @@ export function diffDBToSyncOps(prev: DB, next: DB): SyncOp[] {
     }
   }
 
+  // ItemPriceHistory
+  const prevPriceRecords = new Map(prev.itemPriceHistory.map((r) => [r.id, r]));
+  const nextPriceRecords = new Map(next.itemPriceHistory.map((r) => [r.id, r]));
+  for (const [id] of prevPriceRecords) {
+    if (!nextPriceRecords.has(id)) ops.push({ type: "deleteItemPriceRecord", recordId: id });
+  }
+  for (const [id, record] of nextPriceRecords) {
+    const old = prevPriceRecords.get(id);
+    if (!old || !eqJson(old, record)) {
+      ops.push({ type: "upsertItemPriceRecord", record });
+    }
+  }
+
   return ops;
 }
 
@@ -513,5 +548,8 @@ export function mergeDBs(local: DB, cloud: DB): DB {
     builtinValues: { ...local.builtinValues, ...cloud.builtinValues },
     sessions: Array.from(sessionMap.values()).sort((a, b) => a.startAt - b.startAt),
     todos: mergeById(cloud.todos, local.todos),
+    itemPriceHistory: mergeById(cloud.itemPriceHistory, local.itemPriceHistory).sort(
+      (a, b) => b.changedAt - a.changedAt,
+    ),
   };
 }

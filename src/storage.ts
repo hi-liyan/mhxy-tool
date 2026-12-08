@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { DB, Hotkeys, Settings } from "./types";
+import type { DB, Hotkeys, Item, ItemPriceRecord, Settings } from "./types";
 import { uid } from "./utils";
 
 const LS_KEY = "mhxy-ledger-data";
@@ -29,27 +29,94 @@ export function defaultDB(): DB {
     builtinValues: {},
     sessions: [],
     todos: [],
+    itemPriceHistory: [],
   };
+}
+
+interface LegacyPricePoint {
+  time?: unknown;
+  price?: unknown;
+}
+
+function normalizePriceRecord(raw: Partial<ItemPriceRecord>): ItemPriceRecord | null {
+  const id = typeof raw.id === "string" ? raw.id.trim() : "";
+  const itemId = typeof raw.itemId === "string" ? raw.itemId.trim() : "";
+  const itemName = typeof raw.itemName === "string" ? raw.itemName.trim() : "";
+  const newValue = typeof raw.newValue === "number" && Number.isFinite(raw.newValue) && raw.newValue >= 0 ? raw.newValue : null;
+  const changedAt = typeof raw.changedAt === "number" && Number.isFinite(raw.changedAt) && raw.changedAt > 0 ? Math.trunc(raw.changedAt) : null;
+  if (!id || !itemId || !itemName || newValue === null || changedAt === null) return null;
+
+  const rec: ItemPriceRecord = { id, itemId, itemName, newValue, changedAt };
+  if (typeof raw.oldValue === "number" && Number.isFinite(raw.oldValue) && raw.oldValue >= 0) {
+    rec.oldValue = raw.oldValue;
+  }
+  if (typeof raw.note === "string" && raw.note.trim()) {
+    rec.note = raw.note.trim().slice(0, 500);
+  }
+  return rec;
+}
+
+function migrateLegacyPriceHistory(rawItems: unknown[]): ItemPriceRecord[] {
+  const records: ItemPriceRecord[] = [];
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as Partial<Item> & { priceHistory?: unknown };
+    if (!Array.isArray(item.priceHistory) || typeof item.id !== "string" || typeof item.name !== "string") continue;
+    const itemId = item.id.trim();
+    const itemName = item.name.trim();
+    if (!itemId || !itemName) continue;
+
+    const points = (item.priceHistory as LegacyPricePoint[])
+      .filter((p) => p && typeof p.price === "number" && Number.isFinite(p.price) && p.price >= 0)
+      .map((p) => ({
+        time: typeof p.time === "number" && Number.isFinite(p.time) && p.time > 0 ? Math.trunc(p.time) : (item.createdAt && item.createdAt > 0 ? Math.trunc(item.createdAt) : 1),
+        price: p.price as number,
+      }))
+      .sort((a, b) => a.time - b.time);
+
+    let prevPrice: number | undefined;
+    points.forEach((pt, idx) => {
+      const id = `legacy-${itemId.slice(0, 44)}-${idx}`;
+      const rec: ItemPriceRecord = {
+        id,
+        itemId,
+        itemName,
+        newValue: pt.price,
+        changedAt: pt.time,
+      };
+      if (prevPrice !== undefined && prevPrice > 0) {
+        rec.oldValue = prevPrice;
+      }
+      records.push(rec);
+      prevPrice = pt.price;
+    });
+  }
+  return records.sort((a, b) => b.changedAt - a.changedAt);
 }
 
 /** 兼容旧数据 / 缺字段 */
 export function normalize(raw: Partial<DB>): DB {
   const base = defaultDB();
+  const rawItems = Array.isArray(raw.items) ? raw.items : [];
+  const items: Item[] = rawItems.map((item) => {
+    const { priceHistory: _legacy, ...rest } = item as Item & { priceHistory?: unknown };
+    return rest;
+  });
+  const itemPriceHistory = Array.isArray(raw.itemPriceHistory)
+    ? raw.itemPriceHistory.map((r) => normalizePriceRecord(r)).filter((r): r is ItemPriceRecord => r !== null)
+    : migrateLegacyPriceHistory(rawItems);
+
   return {
     version: 1,
     settings: normalizeSettings(raw.settings, base.settings),
     accounts: Array.isArray(raw.accounts) ? raw.accounts : base.accounts,
-    items: Array.isArray(raw.items)
-      ? raw.items.map((item) => ({
-          ...item,
-          priceHistory: Array.isArray(item.priceHistory) ? item.priceHistory : undefined,
-        }))
-      : [],
+    items,
     builtinValues: raw.builtinValues && typeof raw.builtinValues === "object" ? raw.builtinValues : {},
     sessions: Array.isArray(raw.sessions)
       ? raw.sessions.map((s) => ({ ...s, drops: s.drops ?? [], note: s.note ?? "", pointsOverride: s.pointsOverride ?? null }))
       : [],
     todos: Array.isArray(raw.todos) ? raw.todos : [],
+    itemPriceHistory,
   };
 }
 

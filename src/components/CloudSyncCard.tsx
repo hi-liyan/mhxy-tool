@@ -3,16 +3,6 @@ import { useStore } from "../store";
 import { DEFAULT_API_BASE, type SyncStatus } from "../cloudSync";
 import { Modal, useUi } from "./ui";
 
-const SERVER_URL_KEY = "mhxy-cloud-server-url";
-
-function loadSavedServerUrl(): string {
-  try {
-    return localStorage.getItem(SERVER_URL_KEY) || DEFAULT_API_BASE;
-  } catch {
-    return DEFAULT_API_BASE;
-  }
-}
-
 export function formatSyncStatusLabel(status: SyncStatus, revision: number, pendingCount: number): string {
   switch (status) {
     case "local":
@@ -35,25 +25,19 @@ export function formatSyncStatusLabel(status: SyncStatus, revision: number, pend
 export function CloudSyncCard() {
   const { auth, syncStatus, syncError, syncedRevision, pendingCount, login, logout, syncNow } = useStore();
   const { confirm, toast } = useUi();
-  const [serverUrl, setServerUrl] = useState(auth?.serverUrl || loadSavedServerUrl());
   const [email, setEmail] = useState(auth?.user.email || "");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!serverUrl.trim() || !email.trim() || !password) {
-      toast("请填写服务器地址、邮箱和密码", "err");
+    if (!email.trim() || !password) {
+      toast("请填写账号邮箱和密码", "err");
       return;
     }
     setBusy(true);
     try {
-      try {
-        localStorage.setItem(SERVER_URL_KEY, serverUrl.trim());
-      } catch {
-        // ignore storage errors
-      }
-      await login(serverUrl.trim(), email.trim(), password);
+      await login(DEFAULT_API_BASE, email.trim(), password);
       setPassword("");
       toast("登录成功");
     } catch (err) {
@@ -98,16 +82,6 @@ export function CloudSyncCard() {
           <p className="muted small">
             未登录时所有数据仅保存在本地 data.json；登录后将自动同步至 InMood 云端，方便在 Web 端使用 AI 助手统计分析并优化玩法。
           </p>
-          <div className="field">
-            <span>服务器地址</span>
-            <input
-              type="url"
-              value={serverUrl}
-              onChange={(e) => setServerUrl(e.target.value)}
-              placeholder="http://localhost:8080"
-              disabled={busy}
-            />
-          </div>
           <div className="row">
             <div className="field" style={{ flex: 1 }}>
               <span>账号邮箱</span>
@@ -144,7 +118,7 @@ export function CloudSyncCard() {
                 当前账号：<b>{auth.user.email}</b>
               </div>
               <div className="muted small">
-                服务器：{auth.serverUrl} · 云端版本：v{syncedRevision}
+                云端版本：v{syncedRevision}
                 {pendingCount > 0 ? ` · 待同步批次：${pendingCount}` : ""}
               </div>
             </div>

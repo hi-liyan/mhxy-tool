@@ -100,7 +100,7 @@ export function ItemDropForm({ onAdd, defaultTime }: { onAdd: (d: Drop) => void;
     }
     update((d) => {
       const item = d.items.find((entry) => entry.id === current.id);
-      if (item) applyItemPrice(item, value);
+      if (item) applyItemPrice(d, item, value);
     });
     recordItem(current, pending.qty, value, pending.note);
     setPending(null);

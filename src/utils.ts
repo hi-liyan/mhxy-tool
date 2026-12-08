@@ -1,4 +1,4 @@
-import type { Drop, Item, Session } from "./types";
+import type { DB, Drop, Item, ItemPriceRecord, Session } from "./types";
 import { accountHours, sessionDuration } from "./sessionTime";
 
 export function uid(): string {
@@ -262,16 +262,49 @@ export function resolveStart(start: number, end: number): number | null {
   return Math.min(start, end);
 }
 
-/** 更新物品单价并记录时间与价格，便于查看价格变化趋势 */
-export function applyItemPrice(item: Item, price: number, time = Date.now()) {
+/** 记录物品改价历史（系统物品与自定义物品通用） */
+export function recordItemPriceChange(
+  db: DB,
+  params: {
+    itemId: string;
+    itemName: string;
+    oldValue?: number | null;
+    newValue: number;
+    note?: string;
+    time?: number;
+  },
+) {
+  const time = params.time ?? Date.now();
+  const trimmedNote = params.note?.trim();
+  const note = trimmedNote ? trimmedNote.slice(0, 500) : undefined;
+  const prev = params.oldValue ?? 0;
+  const hasHistory = db.itemPriceHistory.some((r) => r.itemId === params.itemId);
+  // 未改价且无备注时：首次为 0 不记录，已有记录也不重复记录
+  if (prev === params.newValue && !note && (prev === 0 || hasHistory)) {
+    return;
+  }
+  const record: ItemPriceRecord = {
+    id: uid(),
+    itemId: params.itemId,
+    itemName: params.itemName,
+    newValue: params.newValue,
+    changedAt: time,
+  };
+  if (prev > 0) record.oldValue = prev;
+  if (note) record.note = note;
+  db.itemPriceHistory.unshift(record);
+}
+
+/** 更新物品单价并记录时间、价格与备注，便于查看价格变化趋势 */
+export function applyItemPrice(db: DB, item: Item, price: number, note?: string, time = Date.now()) {
   const prev = item.value;
-  const history = item.priceHistory ? [...item.priceHistory] : [];
-  if (history.length === 0 && prev > 0 && prev !== price) {
-    history.push({ time: item.createdAt || time, price: prev });
-  }
-  if (history.length === 0 ? price > 0 : history[history.length - 1].price !== price) {
-    history.push({ time, price });
-  }
   item.value = price;
-  if (history.length > 0) item.priceHistory = history;
+  recordItemPriceChange(db, {
+    itemId: item.id,
+    itemName: item.name,
+    oldValue: prev,
+    newValue: price,
+    note,
+    time,
+  });
 }
