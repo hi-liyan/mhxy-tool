@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { motion } from "motion/react";
 import { useStore } from "../store";
 import {
   GRANS,
@@ -17,6 +18,7 @@ import {
 } from "../analysis";
 import { ChartCard, Legend, LineChart, StackChart, VIZ } from "../components/charts";
 import { ItemIcon } from "../components/items";
+import { EASE_INK, NumberTicker, SPRING_MICRO, Segmented, fadeRiseItem, staggerContainer } from "../components/motion";
 import { WanInput, profitTone, useUi } from "../components/ui";
 import { fmtCoin, fmtDateTime, fmtDuration, fromWan, toWan } from "../utils";
 
@@ -29,11 +31,75 @@ function delta(cur: number | null, prev: number | null): { text: string; up: boo
   return { text: `${r >= 0 ? "+" : ""}${(r * 100).toFixed(0)}%`, up: r >= 0 };
 }
 
-function Kpi({ label, value, sub, tone, d }: { label: string; value: string; sub?: string; tone?: string; d?: ReturnType<typeof delta> }) {
+type SortDir = "asc" | "desc";
+
+function SortHeader<K extends string>({
+  label,
+  col,
+  sortKey,
+  sortDir,
+  onSort,
+  numeric = false,
+}: {
+  label: string;
+  col: K;
+  sortKey: K;
+  sortDir: SortDir;
+  onSort: (col: K) => void;
+  numeric?: boolean;
+}) {
+  const active = sortKey === col;
   return (
-    <div className="stat">
+    <th className={numeric ? "num" : undefined}>
+      <button type="button" className={`sort-th ${active ? "active" : ""} ${numeric ? "is-num" : ""}`} onClick={() => onSort(col)}>
+        <span>{label}</span>
+        <motion.span
+          className="sort-arrow"
+          animate={{ rotate: active && sortDir === "asc" ? 180 : 0, opacity: active ? 1 : 0.35 }}
+          transition={SPRING_MICRO}
+          aria-hidden="true"
+        >
+          ▾
+        </motion.span>
+      </button>
+    </th>
+  );
+}
+
+function Kpi({
+  label,
+  value,
+  numericValue,
+  format,
+  valueNote,
+  sub,
+  tone,
+  d,
+}: {
+  label: string;
+  value?: string;
+  numericValue?: number | null;
+  format?: (v: number) => string;
+  valueNote?: string;
+  sub?: string;
+  tone?: string;
+  d?: ReturnType<typeof delta>;
+}) {
+  return (
+    <motion.div className="stat stat-interactive" variants={fadeRiseItem}>
       <div className="stat-label">{label}</div>
-      <div className={`stat-value ${tone ?? ""}`}>{value}</div>
+      <div className={`stat-value ${tone ?? ""}`}>
+        {numericValue !== undefined && format ? (
+          numericValue === null ? (
+            "—"
+          ) : (
+            <NumberTicker value={numericValue} format={format} />
+          )
+        ) : (
+          value
+        )}
+        {valueNote && <span className="stat-value-note">{valueNote}</span>}
+      </div>
       <div className="stat-sub">
         {d && (
           <span className={d.up ? "gain" : "loss"}>
@@ -44,7 +110,7 @@ function Kpi({ label, value, sub, tone, d }: { label: string; value: string; sub
         {d && sub && <span> · </span>}
         {sub}
       </div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -104,20 +170,13 @@ export default function AnalysisPage() {
 
       {/* 一行筛选，作用于下方所有内容 */}
       <div className="filter-row">
-        <div className="seg">
-          {RANGES.map((r) => (
-            <button key={r.key} className={range === r.key ? "active" : ""} onClick={() => pickRange(r.key)}>
-              {r.label}
-            </button>
-          ))}
-        </div>
-        <div className="seg">
-          {(range === "7d" ? GRANS.filter((g) => g.key !== "month") : GRANS).map((g) => (
-            <button key={g.key} className={gran === g.key ? "active" : ""} onClick={() => setGran(g.key)}>
-              {g.label}
-            </button>
-          ))}
-        </div>
+        <Segmented layoutId="analysis-range" value={range} options={RANGES} onChange={pickRange} />
+        <Segmented
+          layoutId="analysis-gran"
+          value={gran}
+          options={range === "7d" ? GRANS.filter((g) => g.key !== "month") : GRANS}
+          onChange={setGran}
+        />
         <div className="threshold">
           <span className="muted small">高价值判定：单件 ≥</span>
           <WanInput value={thInput} onChange={setThInput} placeholder={Number.isFinite(auto) ? `自动 ${toWan(auto)}` : "自动"} onEnter={saveThreshold} />
@@ -133,29 +192,32 @@ export default function AnalysisPage() {
         <>
           <Insight t={t} hourly={hourly} stableHourly={stableHourly} windfallCount={a.windfalls.length} threshold={threshold} isAuto={db.settings.windfallThreshold === null} />
 
-          <div className="stats" style={{ marginBottom: 8 }}>
+          <motion.div className="stats" style={{ marginBottom: 8 }} variants={staggerContainer} initial="hidden" animate="show">
             <Kpi
               label="净收益"
-              value={fmtCoin(t.profit)}
+              numericValue={t.profit}
+              format={fmtCoin}
+              valueNote={`（${fmtCoin(t.income)}）`}
               tone={profitTone(t.profit)}
               sub={`${t.count} 场 · ${fmtDuration(t.duration)}`}
               d={delta(t.profit, p?.profit ?? null)}
             />
-            <Kpi label="实际时薪" value={hourly === null ? "—" : `${fmtCoin(hourly)}/时`} d={delta(hourly, p ? perHour(p.profit, p.duration) : null)} />
+            <Kpi label="实际时薪" numericValue={hourly} format={(v) => `${fmtCoin(v)}/时`} d={delta(hourly, p ? perHour(p.profit, p.duration) : null)} />
             <Kpi
               label="稳定时薪（剔除偶然）"
-              value={stableHourly === null ? "—" : `${fmtCoin(stableHourly)}/时`}
+              numericValue={stableHourly}
+              format={(v) => `${fmtCoin(v)}/时`}
               tone={stableHourly !== null && stableHourly < 0 ? "loss" : undefined}
               d={delta(stableHourly, p ? perHour(p.stable, p.duration) : null)}
             />
             <Kpi label="偶然收益占比" value={t.income > 0 ? pct(t.windfall / t.income) : "—"} sub={`${a.windfalls.length} 次 · ${fmtCoin(t.windfall)}`} />
-          </div>
-          <div className="stats" style={{ marginBottom: 12 }}>
-            <Kpi label="梦幻币收入" value={fmtCoin(t.coin)} sub={t.income > 0 ? `占收入 ${pct(t.coin / t.income)}` : undefined} />
-            <Kpi label="常规物品" value={fmtCoin(t.regular)} sub={t.income > 0 ? `占收入 ${pct(t.regular / t.income)}` : undefined} />
-            <Kpi label="偶然高价值物品" value={fmtCoin(t.windfall)} sub={t.income > 0 ? `占收入 ${pct(t.windfall / t.income)}` : undefined} />
-            <Kpi label="点卡成本" value={fmtCoin(t.cost)} sub={`${Math.round(t.points)} 点`} tone="loss" />
-          </div>
+          </motion.div>
+          <motion.div className="stats" style={{ marginBottom: 12 }} variants={staggerContainer} initial="hidden" animate="show">
+            <Kpi label="梦幻币收入" numericValue={t.coin} format={fmtCoin} sub={t.income > 0 ? `占收入 ${pct(t.coin / t.income)}` : undefined} />
+            <Kpi label="常规物品" numericValue={t.regular} format={fmtCoin} sub={t.income > 0 ? `占收入 ${pct(t.regular / t.income)}` : undefined} />
+            <Kpi label="偶然高价值物品" numericValue={t.windfall} format={fmtCoin} sub={t.income > 0 ? `占收入 ${pct(t.windfall / t.income)}` : undefined} />
+            <Kpi label="点卡成本" numericValue={t.cost} format={fmtCoin} sub={`${Math.round(t.points)} 点`} tone="loss" />
+          </motion.div>
 
           <ProfitTrend buckets={a.buckets} />
           <HourlyTrend buckets={a.buckets} />
@@ -218,7 +280,42 @@ function Insight({
   );
 }
 
+type ProfitSortKey = "start" | "count" | "duration" | "coin" | "regular" | "windfall" | "cost" | "profit";
+
 function ProfitTrend({ buckets }: { buckets: ReturnType<typeof buildBuckets> }) {
+  const [sortKey, setSortKey] = useState<ProfitSortKey>("start");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+
+  const handleSort = (col: ProfitSortKey) => {
+    if (sortKey === col) setSortDir((d) => (d === "desc" ? "asc" : "desc"));
+    else {
+      setSortKey(col);
+      setSortDir("desc");
+    }
+  };
+
+  const sorted = useMemo(() => {
+    const dir = sortDir === "asc" ? 1 : -1;
+    return [...buckets].sort((a, b) => (a[sortKey] - b[sortKey]) * dir);
+  }, [buckets, sortKey, sortDir]);
+
+  const totals = useMemo(
+    () =>
+      buckets.reduce(
+        (acc, b) => ({
+          count: acc.count + b.count,
+          duration: acc.duration + b.duration,
+          coin: acc.coin + b.coin,
+          regular: acc.regular + b.regular,
+          windfall: acc.windfall + b.windfall,
+          cost: acc.cost + b.cost,
+          profit: acc.profit + b.profit,
+        }),
+        { count: 0, duration: 0, coin: 0, regular: 0, windfall: 0, cost: 0, profit: 0 },
+      ),
+    [buckets],
+  );
+
   const data = buckets.map((b) => ({
     label: b.label,
     fullLabel: `${b.fullLabel} · ${b.count} 场 · ${fmtDuration(b.duration)}`,
@@ -247,42 +344,100 @@ function ProfitTrend({ buckets }: { buckets: ReturnType<typeof buildBuckets> }) 
       }
       chart={<StackChart data={data} fmt={fmtCoin} />}
       table={
-        <table className="table">
+        <table className="table viz-table">
           <thead>
             <tr>
-              <th>周期</th>
-              <th className="num">场次</th>
-              <th className="num">时长</th>
-              <th className="num">梦幻币</th>
-              <th className="num">常规物品</th>
-              <th className="num">偶然高价值</th>
-              <th className="num">点卡成本</th>
-              <th className="num">净收益</th>
+              <SortHeader label="周期" col="start" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
+              <SortHeader label="场次" col="count" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
+              <SortHeader label="时长" col="duration" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
+              <SortHeader label="梦幻币" col="coin" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
+              <SortHeader label="常规物品" col="regular" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
+              <SortHeader label="偶然高价值" col="windfall" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
+              <SortHeader label="点卡成本" col="cost" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
+              <SortHeader label="净收益" col="profit" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
             </tr>
           </thead>
           <tbody>
-            {buckets.map((b) => (
-              <tr key={b.start}>
+            {sorted.map((b) => (
+              <motion.tr key={b.start} layout="position" transition={{ duration: 0.22, ease: EASE_INK }} className={b.count === 0 ? "is-zero-row" : undefined}>
                 <td>{b.fullLabel}</td>
-                <td className="num">{b.count}</td>
-                <td className="num">{b.count ? fmtDuration(b.duration) : "—"}</td>
-                <td className="num">{fmtCoin(b.coin)}</td>
-                <td className="num">{fmtCoin(b.regular)}</td>
-                <td className="num">{fmtCoin(b.windfall)}</td>
-                <td className="num">{fmtCoin(b.cost)}</td>
-                <td className={`num strong ${b.count ? profitTone(b.profit) : ""}`}>{b.count ? fmtCoin(b.profit) : "—"}</td>
-              </tr>
+                <td className={`num ${b.count === 0 ? "is-zero" : ""}`}>{b.count}</td>
+                <td className={`num ${b.count === 0 ? "is-zero" : ""}`}>{b.count ? fmtDuration(b.duration) : "—"}</td>
+                <td className={`num ${b.coin === 0 ? "is-zero" : ""}`}>{fmtCoin(b.coin)}</td>
+                <td className={`num ${b.regular === 0 ? "is-zero" : ""}`}>{fmtCoin(b.regular)}</td>
+                <td className={`num ${b.windfall === 0 ? "is-zero" : "windfall-text"}`}>{fmtCoin(b.windfall)}</td>
+                <td className={`num ${b.cost === 0 ? "is-zero" : ""}`}>{fmtCoin(b.cost)}</td>
+                <td className={`num strong ${b.count ? profitTone(b.profit) : "is-zero"}`}>{b.count ? fmtCoin(b.profit) : "—"}</td>
+              </motion.tr>
             ))}
           </tbody>
+          <tfoot>
+            <tr>
+              <td>合计（{buckets.length} 期）</td>
+              <td className="num">{totals.count}</td>
+              <td className="num">{totals.count ? fmtDuration(totals.duration) : "—"}</td>
+              <td className="num">{fmtCoin(totals.coin)}</td>
+              <td className="num">{fmtCoin(totals.regular)}</td>
+              <td className="num">{fmtCoin(totals.windfall)}</td>
+              <td className="num">{fmtCoin(totals.cost)}</td>
+              <td className={`num strong ${totals.count ? profitTone(totals.profit) : ""}`}>{totals.count ? fmtCoin(totals.profit) : "—"}</td>
+            </tr>
+          </tfoot>
         </table>
       }
     />
   );
 }
 
+type HourlySortKey = "start" | "actual" | "stable" | "lucky";
+
 function HourlyTrend({ buckets }: { buckets: ReturnType<typeof buildBuckets> }) {
-  const actual = buckets.map((b) => perHour(b.profit, b.duration));
-  const stable = buckets.map((b) => perHour(b.stable, b.duration));
+  const [sortKey, setSortKey] = useState<HourlySortKey>("start");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+
+  const handleSort = (col: HourlySortKey) => {
+    if (sortKey === col) setSortDir((d) => (d === "desc" ? "asc" : "desc"));
+    else {
+      setSortKey(col);
+      setSortDir("desc");
+    }
+  };
+
+  const rows = useMemo(
+    () =>
+      buckets.map((b) => {
+        const a = perHour(b.profit, b.duration);
+        const s = perHour(b.stable, b.duration);
+        return {
+          start: b.start,
+          fullLabel: b.fullLabel,
+          duration: b.duration,
+          profit: b.profit,
+          stableTotal: b.stable,
+          actual: a,
+          stable: s,
+          lucky: a === null || s === null ? null : a - s,
+        };
+      }),
+    [buckets],
+  );
+
+  const sorted = useMemo(() => {
+    const dir = sortDir === "asc" ? 1 : -1;
+    return [...rows].sort((a, b) => {
+      const av = a[sortKey];
+      const bv = b[sortKey];
+      if (av === null && bv === null) return 0;
+      if (av === null) return 1;
+      if (bv === null) return -1;
+      return (av - bv) * dir;
+    });
+  }, [rows, sortKey, sortDir]);
+
+  const sumDur = rows.reduce((acc, r) => acc + r.duration, 0);
+  const avgActual = perHour(rows.reduce((acc, r) => acc + r.profit, 0), sumDur);
+  const avgStable = perHour(rows.reduce((acc, r) => acc + r.stableTotal, 0), sumDur);
+
   return (
     <ChartCard
       title="时薪趋势"
@@ -301,31 +456,39 @@ function HourlyTrend({ buckets }: { buckets: ReturnType<typeof buildBuckets> }) 
           fullLabels={buckets.map((b) => b.fullLabel)}
           fmt={fmtCoin}
           series={[
-            { label: "实际时薪", color: VIZ.context, values: actual },
-            { label: "稳定时薪", color: VIZ.regular, values: stable },
+            { label: "实际时薪", color: VIZ.context, values: rows.map((r) => r.actual) },
+            { label: "稳定时薪", color: VIZ.regular, values: rows.map((r) => r.stable) },
           ]}
         />
       }
       table={
-        <table className="table">
+        <table className="table viz-table">
           <thead>
             <tr>
-              <th>周期</th>
-              <th className="num">实际时薪</th>
-              <th className="num">稳定时薪</th>
-              <th className="num">偶然贡献</th>
+              <SortHeader label="周期" col="start" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
+              <SortHeader label="实际时薪" col="actual" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
+              <SortHeader label="稳定时薪" col="stable" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
+              <SortHeader label="偶然贡献" col="lucky" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
             </tr>
           </thead>
           <tbody>
-            {buckets.map((b, i) => (
-              <tr key={b.start}>
-                <td>{b.fullLabel}</td>
-                <td className="num">{actual[i] === null ? "—" : fmtCoin(actual[i]!)}</td>
-                <td className="num">{stable[i] === null ? "—" : fmtCoin(stable[i]!)}</td>
-                <td className="num">{actual[i] === null ? "—" : fmtCoin(actual[i]! - stable[i]!)}</td>
-              </tr>
+            {sorted.map((r) => (
+              <motion.tr key={r.start} layout="position" transition={{ duration: 0.22, ease: EASE_INK }} className={r.actual === null ? "is-zero-row" : undefined}>
+                <td>{r.fullLabel}</td>
+                <td className={`num ${r.actual === null ? "is-zero" : profitTone(r.actual)}`}>{r.actual === null ? "—" : fmtCoin(r.actual)}</td>
+                <td className={`num ${r.stable === null ? "is-zero" : ""}`}>{r.stable === null ? "—" : fmtCoin(r.stable)}</td>
+                <td className={`num ${r.lucky === null || r.lucky === 0 ? "is-zero" : "windfall-text"}`}>{r.lucky === null ? "—" : fmtCoin(r.lucky)}</td>
+              </motion.tr>
             ))}
           </tbody>
+          <tfoot>
+            <tr>
+              <td>加权平均</td>
+              <td className={`num strong ${avgActual !== null ? profitTone(avgActual) : ""}`}>{avgActual === null ? "—" : fmtCoin(avgActual)}</td>
+              <td className="num strong">{avgStable === null ? "—" : fmtCoin(avgStable)}</td>
+              <td className="num strong">{avgActual === null || avgStable === null ? "—" : fmtCoin(avgActual - avgStable)}</td>
+            </tr>
+          </tfoot>
         </table>
       }
     />
@@ -343,8 +506,14 @@ function ItemRanking({ items, sessionCount }: { items: ReturnType<typeof itemSta
         <div className="empty">这段时间没有物品收益</div>
       ) : (
         <div className="rank">
-          {items.map((it) => (
-            <div key={it.itemId} className="rank-row">
+          {items.map((it, i) => (
+            <motion.div
+              key={it.itemId}
+              className="rank-row"
+              initial={{ opacity: 0, x: -6 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.24, delay: Math.min(0.24, i * 0.025), ease: EASE_INK }}
+            >
               <ItemIcon item={catalogItems.find((x) => x.id === it.itemId)} name={it.name} size={28} />
               <div className="rank-main">
                 <div className="rank-name">
@@ -354,11 +523,16 @@ function ItemRanking({ items, sessionCount }: { items: ReturnType<typeof itemSta
                   <span className="muted small rank-rate">出现率 {pct(it.rate)}</span>
                 </div>
                 <div className="rank-bar">
-                  <i style={{ width: `${(it.value / max) * 100}%`, background: it.windfall ? VIZ.windfall : VIZ.regular }} />
+                  <motion.i
+                    style={{ width: `${(it.value / max) * 100}%`, background: it.windfall ? VIZ.windfall : VIZ.regular, transformOrigin: "left" }}
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: 1 }}
+                    transition={{ duration: 0.48, delay: Math.min(0.28, i * 0.028), ease: EASE_INK }}
+                  />
                   <b>{fmtCoin(it.value)}</b>
                 </div>
               </div>
-            </div>
+            </motion.div>
           ))}
         </div>
       )}
@@ -376,8 +550,13 @@ function WindfallList({ events, total }: { events: ReturnType<typeof windfallEve
         <div className="empty">没有偶然高价值掉落</div>
       ) : (
         <ul className="windfall-list">
-          {events.map((e) => (
-            <li key={e.drop.id}>
+          {events.map((e, i) => (
+            <motion.li
+              key={e.drop.id}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.24, delay: Math.min(0.24, i * 0.03), ease: EASE_INK }}
+            >
               <ItemIcon item={items.find((x) => x.id === e.drop.itemId)} name={e.drop.itemName} size={32} />
               <div className="wf-main">
                 <div>
@@ -390,7 +569,7 @@ function WindfallList({ events, total }: { events: ReturnType<typeof windfallEve
                 </div>
               </div>
               <b className="windfall-text">+{fmtCoin(e.value)}</b>
-            </li>
+            </motion.li>
           ))}
         </ul>
       )}

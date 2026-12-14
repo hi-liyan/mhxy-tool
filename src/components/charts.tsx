@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { EASE_EXIT, EASE_INK, Segmented, SPRING_MICRO, SPRING_SNAP, panelSwap } from "./motion";
 
 /** 图表配色（已用 dataviz validate_palette 校验：宣纸底 #fcf5e3，浅色模式，三色全部 PASS） */
 export const VIZ = {
@@ -81,7 +83,14 @@ export interface TipRow {
 function Tooltip({ x, width, title, rows }: { x: number; width: number; title: string; rows: TipRow[] }) {
   const flip = x > width - 200;
   return (
-    <div className="viz-tip" style={flip ? { right: width - x + 12 } : { left: x + 12 }}>
+    <motion.div
+      className="viz-tip"
+      style={flip ? { right: width - x + 12 } : { left: x + 12 }}
+      initial={{ opacity: 0, scale: 0.95, y: 4, filter: "blur(3px)" }}
+      animate={{ opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
+      exit={{ opacity: 0, scale: 0.96, y: 2, filter: "blur(2px)", transition: { duration: 0.12, ease: EASE_EXIT } }}
+      transition={{ duration: 0.16, ease: EASE_INK }}
+    >
       <div className="viz-tip-title">{title}</div>
       {rows.map((r) => (
         <div key={r.label} className={`viz-tip-row ${r.strong ? "strong" : ""}`}>
@@ -92,7 +101,7 @@ function Tooltip({ x, width, title, rows }: { x: number; width: number; title: s
           </span>
         </div>
       ))}
-    </div>
+    </motion.div>
   );
 }
 
@@ -149,22 +158,59 @@ export function StackChart({ data, height = 280, fmt }: { data: StackDatum[]; he
               </text>
             </g>
           ))}
-          {hover !== null && <rect x={M.l + band * hover} y={M.t} width={band} height={ph} fill="rgba(184,135,58,0.10)" />}
+          {hover !== null && (
+            <motion.rect
+              initial={false}
+              animate={{ x: M.l + band * hover, opacity: 1 }}
+              transition={SPRING_SNAP}
+              y={M.t}
+              width={band}
+              height={ph}
+              rx={4}
+              fill="rgba(184,135,58,0.11)"
+            />
+          )}
 
           {data.map((d, i) => {
             const x = cx(i) - barW / 2;
             const nonZero = d.stack.filter((s) => s.value > 0);
+            const delay = Math.min(0.28, i * 0.014);
             let cum = 0;
             return (
-              <g key={i}>
+              <g key={`${d.label}-${i}`}>
                 {nonZero.map((s, j) => {
                   const y0 = y(cum) - (j > 0 ? 2 : 0); // 段与段之间 2px 底色间隙
                   cum += s.value;
                   const y1 = y(cum);
                   if (y0 - y1 <= 0) return null;
-                  return <path key={s.key} d={barPath(x, y0, y1, barW, j === nonZero.length - 1)} fill={s.color} />;
+                  return (
+                    <motion.path
+                      key={s.key}
+                      d={barPath(x, y0, y1, barW, j === nonZero.length - 1)}
+                      fill={s.color}
+                      style={{ transformOrigin: `${cx(i)}px ${y0}px` }}
+                      initial={{ scaleY: 0, opacity: 0.5 }}
+                      animate={{ scaleY: 1, opacity: hover === null || hover === i ? 1 : 0.65 }}
+                      transition={{
+                        scaleY: { duration: 0.42, delay: delay + j * 0.03, ease: EASE_INK },
+                        opacity: { duration: 0.16, ease: EASE_INK },
+                      }}
+                    />
+                  );
                 })}
-                {d.negative.value > 0 && <path d={barPath(x, y(0) + 1, y(-d.negative.value), barW, true, -1)} fill={d.negative.color} />}
+                {d.negative.value > 0 && (
+                  <motion.path
+                    d={barPath(x, y(0) + 1, y(-d.negative.value), barW, true, -1)}
+                    fill={d.negative.color}
+                    style={{ transformOrigin: `${cx(i)}px ${y(0) + 1}px` }}
+                    initial={{ scaleY: 0, opacity: 0.5 }}
+                    animate={{ scaleY: 1, opacity: hover === null || hover === i ? 1 : 0.65 }}
+                    transition={{
+                      scaleY: { duration: 0.36, delay, ease: EASE_INK },
+                      opacity: { duration: 0.16, ease: EASE_INK },
+                    }}
+                  />
+                )}
                 {i % labelEvery === 0 && (
                   <text x={cx(i)} y={height - 10} textAnchor="middle" className="viz-tick">
                     {d.label}
@@ -174,10 +220,30 @@ export function StackChart({ data, height = 280, fmt }: { data: StackDatum[]; he
             );
           })}
 
-          <path d={linePts} fill="none" stroke={VIZ.ink} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+          <motion.path
+            d={linePts}
+            fill="none"
+            stroke={VIZ.ink}
+            strokeWidth={2}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            initial={{ pathLength: 0, opacity: 0.4 }}
+            animate={{ pathLength: 1, opacity: 1 }}
+            transition={{ duration: 0.62, delay: 0.08, ease: EASE_INK }}
+          />
           {data.map((d, i) =>
             d.line.value === null || (!showDots && hover !== i) ? null : (
-              <circle key={i} cx={cx(i)} cy={y(d.line.value)} r={4} fill={VIZ.ink} stroke={VIZ.surface} strokeWidth={2} />
+              <motion.circle
+                key={i}
+                cx={cx(i)}
+                cy={y(d.line.value)}
+                fill={VIZ.ink}
+                stroke={VIZ.surface}
+                strokeWidth={2}
+                initial={{ r: 0, opacity: 0 }}
+                animate={{ r: hover === i ? 5.5 : 3.8, opacity: 1 }}
+                transition={SPRING_MICRO}
+              />
             ),
           )}
 
@@ -199,19 +265,22 @@ export function StackChart({ data, height = 280, fmt }: { data: StackDatum[]; he
           ))}
         </svg>
       )}
-      {hover !== null && data[hover] && (
-        <Tooltip
-          x={cx(hover)}
-          width={width}
-          title={data[hover].fullLabel}
-          rows={[
-            ...(data[hover].line.value === null ? [] : [{ label: data[hover].line.label, value: fmt(data[hover].line.value!), color: VIZ.ink, strong: true }]),
-            ...data[hover].stack.map((s) => ({ label: s.label, value: fmt(s.value), color: s.color })),
-            { label: data[hover].negative.label, value: `-${fmt(data[hover].negative.value)}`, color: data[hover].negative.color },
-            ...(data[hover].extra ?? []),
-          ]}
-        />
-      )}
+      <AnimatePresence>
+        {hover !== null && data[hover] && (
+          <Tooltip
+            key="stack-tip"
+            x={cx(hover)}
+            width={width}
+            title={data[hover].fullLabel}
+            rows={[
+              ...(data[hover].line.value === null ? [] : [{ label: data[hover].line.label, value: fmt(data[hover].line.value!), color: VIZ.ink, strong: true }]),
+              ...data[hover].stack.map((s) => ({ label: s.label, value: fmt(s.value), color: s.color })),
+              { label: data[hover].negative.label, value: `-${fmt(data[hover].negative.value)}`, color: data[hover].negative.color },
+              ...(data[hover].extra ?? []),
+            ]}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -284,9 +353,19 @@ export function LineChart({
               </text>
             ) : null,
           )}
-          {hover !== null && <line x1={cx(hover)} x2={cx(hover)} y1={M.t} y2={M.t + ph} stroke={VIZ.axis} strokeWidth={1} />}
-          {series.map((s) => (
-            <path
+          {hover !== null && (
+            <motion.line
+              initial={false}
+              animate={{ x1: cx(hover), x2: cx(hover), opacity: 1 }}
+              transition={SPRING_SNAP}
+              y1={M.t}
+              y2={M.t + ph}
+              stroke={VIZ.axis}
+              strokeWidth={1}
+            />
+          )}
+          {series.map((s, idx) => (
+            <motion.path
               key={s.label}
               d={path(s.values)}
               fill="none"
@@ -295,6 +374,9 @@ export function LineChart({
               strokeDasharray={s.dashed ? "6 4" : undefined}
               strokeLinejoin="round"
               strokeLinecap="round"
+              initial={{ pathLength: 0, opacity: 0.4 }}
+              animate={{ pathLength: 1, opacity: 1 }}
+              transition={{ duration: 0.58, delay: idx * 0.08, ease: EASE_INK }}
             />
           ))}
           {/* 前后都没有数据的孤立点：线段画不出来，用小圆点表示 */}
@@ -322,7 +404,15 @@ export function LineChart({
           {hover !== null &&
             series.map((s) =>
               s.values[hover] === null ? null : (
-                <circle key={s.label} cx={cx(hover)} cy={y(s.values[hover]!)} r={4} fill={s.color} stroke={VIZ.surface} strokeWidth={2} />
+                <motion.circle
+                  key={s.label}
+                  initial={{ r: 0, opacity: 0 }}
+                  animate={{ r: 4.5, opacity: 1, cx: cx(hover), cy: y(s.values[hover]!) }}
+                  transition={SPRING_MICRO}
+                  fill={s.color}
+                  stroke={VIZ.surface}
+                  strokeWidth={2}
+                />
               ),
             )}
           {labels.map((_, i) => (
@@ -342,14 +432,17 @@ export function LineChart({
           ))}
         </svg>
       )}
-      {hover !== null && (
-        <Tooltip
-          x={cx(hover)}
-          width={width}
-          title={fullLabels[hover]}
-          rows={series.map((s) => ({ label: s.label, value: s.values[hover] === null ? "无在线" : fmt(s.values[hover]!), color: s.color }))}
-        />
-      )}
+      <AnimatePresence>
+        {hover !== null && (
+          <Tooltip
+            key="line-tip"
+            x={cx(hover)}
+            width={width}
+            title={fullLabels[hover]}
+            rows={series.map((s) => ({ label: s.label, value: s.values[hover] === null ? "无在线" : fmt(s.values[hover]!), color: s.color }))}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -358,22 +451,33 @@ export function LineChart({
 export function ChartCard({ title, desc, legend, chart, table }: { title: string; desc?: ReactNode; legend?: ReactNode; chart: ReactNode; table: ReactNode }) {
   const [asTable, setAsTable] = useState(false);
   return (
-    <section className="card">
+    <motion.section className="card" layout="position" transition={{ duration: 0.24, ease: EASE_INK }}>
       <div className="card-head">
         <h2>{title}</h2>
-        <div className="seg small-seg">
-          <button className={!asTable ? "active" : ""} onClick={() => setAsTable(false)}>
-            图表
-          </button>
-          <button className={asTable ? "active" : ""} onClick={() => setAsTable(true)}>
-            数据表
-          </button>
-        </div>
+        <Segmented
+          small
+          value={asTable ? "table" : "chart"}
+          options={[
+            { key: "chart", label: "图表" },
+            { key: "table", label: "数据表" },
+          ]}
+          onChange={(k) => setAsTable(k === "table")}
+        />
       </div>
       {desc && <p className="muted small viz-desc">{desc}</p>}
-      {!asTable && legend}
-      {asTable ? <div className="viz-table-wrap">{table}</div> : chart}
-    </section>
+      <AnimatePresence mode="wait" initial={false}>
+        {asTable ? (
+          <motion.div key="table" className="viz-table-wrap" data-tauri-drag-region="false" variants={panelSwap} initial="initial" animate="animate" exit="exit">
+            {table}
+          </motion.div>
+        ) : (
+          <motion.div key="chart" variants={panelSwap} initial="initial" animate="animate" exit="exit">
+            {legend}
+            {chart}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.section>
   );
 }
 
@@ -436,15 +540,47 @@ export function PriceTrendChart({
               </text>
             ) : null,
           )}
-          {areaPath && <path d={areaPath} fill={VIZ.coin} fillOpacity={0.08} />}
-          {n > 1 && <path d={linePath} fill="none" stroke={VIZ.coin} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />}
-          {hover !== null && <line x1={cx(hover)} x2={cx(hover)} y1={pad.t} y2={pad.t + ph} stroke={VIZ.axis} strokeWidth={1} />}
+          {areaPath && (
+            <motion.path
+              d={areaPath}
+              fill={VIZ.coin}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 0.08 }}
+              transition={{ duration: 0.45, ease: EASE_INK }}
+            />
+          )}
+          {n > 1 && (
+            <motion.path
+              d={linePath}
+              fill="none"
+              stroke={VIZ.coin}
+              strokeWidth={2}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              initial={{ pathLength: 0, opacity: 0.4 }}
+              animate={{ pathLength: 1, opacity: 1 }}
+              transition={{ duration: 0.55, ease: EASE_INK }}
+            />
+          )}
+          {hover !== null && (
+            <motion.line
+              initial={false}
+              animate={{ x1: cx(hover), x2: cx(hover), opacity: 1 }}
+              transition={SPRING_SNAP}
+              y1={pad.t}
+              y2={pad.t + ph}
+              stroke={VIZ.axis}
+              strokeWidth={1}
+            />
+          )}
           {points.map((p, i) => (
-            <circle
+            <motion.circle
               key={i}
               cx={cx(i)}
               cy={y(p.price)}
-              r={hover === i ? 5 : 3.5}
+              initial={{ r: 0, opacity: 0 }}
+              animate={{ r: hover === i ? 5.5 : 3.5, opacity: 1 }}
+              transition={SPRING_MICRO}
               fill={VIZ.coin}
               stroke={VIZ.surface}
               strokeWidth={2}
@@ -471,14 +607,17 @@ export function PriceTrendChart({
           })}
         </svg>
       )}
-      {hover !== null && points[hover] && (
-        <Tooltip
-          x={cx(hover)}
-          width={width}
-          title={points[hover].fullLabel}
-          rows={[{ label: "单价", value: fmt(points[hover].price), color: VIZ.coin, strong: true }]}
-        />
-      )}
+      <AnimatePresence>
+        {hover !== null && points[hover] && (
+          <Tooltip
+            key="price-tip"
+            x={cx(hover)}
+            width={width}
+            title={points[hover].fullLabel}
+            rows={[{ label: "单价", value: fmt(points[hover].price), color: VIZ.coin, strong: true }]}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
