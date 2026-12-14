@@ -30,9 +30,9 @@ const TOOLS: { key: ToolKey; title: string; desc: string; tag: string; ready: bo
   },
   {
     key: "cixin",
-    title: "慈心渡鬼助手",
-    desc: "周六活动 8×8 善恶棋盘推演与最佳落子推荐、射箭速算器与效率秘籍。",
-    tag: "工具",
+    title: "慈心渡鬼攻略",
+    desc: "周六活动 8×8 善恶棋盘位置图（颜色区分与图例）、四象限怪物规律、任务应对与效率秘籍。",
+    tag: "攻略",
     ready: true,
   },
   {
