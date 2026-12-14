@@ -11,14 +11,13 @@ import {
   fmtClock,
   fmtCoin,
   fmtDateTime,
-  fmtDayLabel,
   fmtDuration,
   fmtPoints,
   fmtTime,
   fromLocalInput,
+  groupSessionsByDay,
   resolveEnd,
   sessionStats,
-  startOfDay,
   startOfToday,
   sumStats,
   toLocalInput,
@@ -73,18 +72,7 @@ function StartPanel() {
       .filter((s) => s.endAt !== null)
       .sort((a, b) => b.startAt - a.startAt)
       .slice(0, 8);
-    const groups: { day: number; label: ReturnType<typeof fmtDayLabel>; sessions: Session[]; stats: ReturnType<typeof sumStats> }[] = [];
-    for (const s of list) {
-      const day = startOfDay(s.startAt);
-      let g = groups[groups.length - 1];
-      if (!g || g.day !== day) {
-        g = { day, label: fmtDayLabel(s.startAt), sessions: [], stats: sumStats([]) };
-        groups.push(g);
-      }
-      g.sessions.push(s);
-    }
-    for (const g of groups) g.stats = sumStats(g.sessions.map((s) => sessionStats(s)));
-    return groups;
+    return groupSessionsByDay(list);
   }, [db.sessions]);
 
   return (

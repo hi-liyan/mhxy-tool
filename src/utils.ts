@@ -214,6 +214,32 @@ export function sumStats(list: SessionStats[]): SessionStats {
   return acc;
 }
 
+export interface SessionDayGroup {
+  day: number;
+  label: ReturnType<typeof fmtDayLabel>;
+  sessions: Session[];
+  stats: SessionStats;
+}
+
+/** 按本地自然日将场次分组（按日期和开始时间倒序） */
+export function groupSessionsByDay(sessions: Session[], now = Date.now()): SessionDayGroup[] {
+  const sorted = [...sessions].sort((a, b) => b.startAt - a.startAt);
+  const groups: SessionDayGroup[] = [];
+  for (const s of sorted) {
+    const day = startOfDay(s.startAt);
+    let g = groups[groups.length - 1];
+    if (!g || g.day !== day) {
+      g = { day, label: fmtDayLabel(s.startAt, now), sessions: [], stats: sumStats([]) };
+      groups.push(g);
+    }
+    g.sessions.push(s);
+  }
+  for (const g of groups) {
+    g.stats = sumStats(g.sessions.map((s) => sessionStats(s, now)));
+  }
+  return groups;
+}
+
 // ---------- 图片 ----------
 
 /** 把图片缩放到 max 像素内并转成 PNG dataURL，避免数据文件过大 */
