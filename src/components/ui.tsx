@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type Ref } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { EASE_EXIT, EASE_INK, SPRING_GENTLE, SPRING_SNAP } from "./motion";
 
 // ---------- Modal ----------
 
@@ -22,8 +24,23 @@ export function Modal({
   }, [onClose]);
 
   return (
-    <div className="modal-mask" data-tauri-drag-region="false" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ width }}>
+    <motion.div
+      className="modal-mask"
+      data-tauri-drag-region="false"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.18, ease: EASE_INK }}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <motion.div
+        className="modal"
+        style={{ width }}
+        initial={{ opacity: 0, scale: 0.95, y: 12, filter: "blur(4px)" }}
+        animate={{ opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
+        exit={{ opacity: 0, scale: 0.97, y: 6, filter: "blur(2px)", transition: { duration: 0.14, ease: EASE_EXIT } }}
+        transition={SPRING_GENTLE}
+      >
         <div className="modal-head">
           <h3>{title}</h3>
           <button className="icon-btn" onClick={onClose} aria-label="关闭">
@@ -32,8 +49,8 @@ export function Modal({
         </div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -77,31 +94,44 @@ export function UiProvider({ children }: { children: ReactNode }) {
   return (
     <UiCtx.Provider value={{ confirm, toast }}>
       {children}
-      {dialog && (
-        <Modal
-          title={dialog.title ?? "确认"}
-          onClose={() => close(false)}
-          width={400}
-          footer={
-            <>
-              <button className="btn" onClick={() => close(false)}>
-                取消
-              </button>
-              <button className={dialog.danger ? "btn danger" : "btn primary"} onClick={() => close(true)} autoFocus>
-                {dialog.okText ?? "确定"}
-              </button>
-            </>
-          }
-        >
-          <div className="confirm-msg">{dialog.message}</div>
-        </Modal>
-      )}
+      <AnimatePresence>
+        {dialog && (
+          <Modal
+            key="confirm-dialog"
+            title={dialog.title ?? "确认"}
+            onClose={() => close(false)}
+            width={400}
+            footer={
+              <>
+                <button className="btn" onClick={() => close(false)}>
+                  取消
+                </button>
+                <button className={dialog.danger ? "btn danger" : "btn primary"} onClick={() => close(true)} autoFocus>
+                  {dialog.okText ?? "确定"}
+                </button>
+              </>
+            }
+          >
+            <div className="confirm-msg">{dialog.message}</div>
+          </Modal>
+        )}
+      </AnimatePresence>
       <div className="toasts">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast ${t.type}`}>
-            {t.msg}
-          </div>
-        ))}
+        <AnimatePresence initial={false} mode="popLayout">
+          {toasts.map((t) => (
+            <motion.div
+              key={t.id}
+              layout
+              className={`toast ${t.type}`}
+              initial={{ opacity: 0, y: -14, scale: 0.94, filter: "blur(4px)" }}
+              animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+              exit={{ opacity: 0, y: -8, scale: 0.96, filter: "blur(2px)", transition: { duration: 0.16, ease: EASE_EXIT } }}
+              transition={SPRING_SNAP}
+            >
+              {t.msg}
+            </motion.div>
+          ))}
+        </AnimatePresence>
       </div>
     </UiCtx.Provider>
   );

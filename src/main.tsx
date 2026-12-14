@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { MotionConfig } from "motion/react";
 import App from "./App";
 import { StoreProvider } from "./store";
 import { UiProvider } from "./components/ui";
@@ -25,10 +26,12 @@ window.addEventListener(
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <StoreProvider>
-      <UiProvider>
-        <App />
-      </UiProvider>
-    </StoreProvider>
+    <MotionConfig reducedMotion="user">
+      <StoreProvider>
+        <UiProvider>
+          <App />
+        </UiProvider>
+      </StoreProvider>
+    </MotionConfig>
   </React.StrictMode>,
 );

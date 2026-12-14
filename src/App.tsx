@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { motion } from "motion/react";
 import logo from "./assets/mhxy-logo.png";
+import { PageTransition, SPRING_SNAP } from "./components/motion";
 import { TitleBar, WindowControls } from "./components/TitleBar";
 import { customTitlebar, platform } from "./platform";
 import { useNow, useStore } from "./store";
@@ -89,11 +91,21 @@ export default function App() {
           <img className="brand-logo" src={logo} alt="梦幻西游" draggable={false} />
         </div>
         <nav>
-          {PAGES.map((p) => (
-            <button key={p.key} className={page === p.key ? "active" : ""} onClick={() => navigate(p.key)}>
-              {p.label}
-            </button>
-          ))}
+          {PAGES.map((p) => {
+            const activeNav = page === p.key;
+            return (
+              <motion.button
+                key={p.key}
+                className={activeNav ? "active" : ""}
+                onClick={() => navigate(p.key)}
+                whileTap={{ scale: 0.97 }}
+                transition={SPRING_SNAP}
+              >
+                {activeNav && <motion.span className="nav-active-pill" layoutId="sidebar-active-pill" transition={SPRING_SNAP} />}
+                <span className="nav-label">{p.label}</span>
+              </motion.button>
+            );
+          })}
         </nav>
         <div className="side-foot">
           {active ? (
@@ -129,49 +141,49 @@ export default function App() {
         {customTitlebar && <TitleBar />}
         <main className="main">
           {visited.has("session") && (
-            <div className="page-pane" hidden={page !== "session"}>
+            <PageTransition active={page === "session"}>
               <SessionPage offlineRequested={offlineRequested} onOfflineHandled={() => setOfflineRequested(false)} />
-            </div>
+            </PageTransition>
           )}
           {visited.has("history") && (
-            <div className="page-pane" hidden={page !== "history"}>
+            <PageTransition active={page === "history"}>
               <HistoryPage focusSessionId={focusSessionId} onFocusHandled={() => setFocusSessionId(null)} />
-            </div>
+            </PageTransition>
           )}
           {visited.has("calendar") && (
-            <div className="page-pane" hidden={page !== "calendar"}>
+            <PageTransition active={page === "calendar"}>
               <CalendarPage
                 onOpenSession={(id) => {
                   setFocusSessionId(id);
                   navigate("history");
                 }}
               />
-            </div>
+            </PageTransition>
           )}
           {visited.has("analysis") && (
-            <div className="page-pane" hidden={page !== "analysis"}>
+            <PageTransition active={page === "analysis"}>
               <AnalysisPage />
-            </div>
+            </PageTransition>
           )}
           {visited.has("items") && (
-            <div className="page-pane" hidden={page !== "items"}>
+            <PageTransition active={page === "items"}>
               <ItemsPage />
-            </div>
+            </PageTransition>
           )}
           {visited.has("tools") && (
-            <div className="page-pane" hidden={page !== "tools"}>
+            <PageTransition active={page === "tools"}>
               <ToolsPage />
-            </div>
+            </PageTransition>
           )}
           {visited.has("ai") && (
-            <div className="page-pane" hidden={page !== "ai"}>
+            <PageTransition active={page === "ai"}>
               <AiPage active={page === "ai"} onGoSettings={() => navigate("settings")} />
-            </div>
+            </PageTransition>
           )}
           {visited.has("settings") && (
-            <div className="page-pane" hidden={page !== "settings"}>
+            <PageTransition active={page === "settings"}>
               <SettingsPage hotkeyErrors={hotkeyErrors} />
-            </div>
+            </PageTransition>
           )}
         </main>
       </div>

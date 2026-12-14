@@ -37,8 +37,10 @@
   --shadow-float: 0 16px 40px rgba(61, 37, 20, 0.14);
   /* 动效 */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --t-fast: 0.16s;
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --t-fast: 0.15s;
   --t-norm: 0.24s;
+  --t-slow: 0.42s;
   --font-kai: "Kaiti SC", "STKaiti", "KaiTi", "BiauKai", serif;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
   font-size: 14px;
@@ -213,6 +215,7 @@ nav {
   z-index: 1;
 }
 nav button {
+  position: relative;
   text-align: left;
   border: 1px solid transparent;
   background: transparent;
@@ -225,21 +228,29 @@ nav button {
   font-family: var(--font-kai);
   font-size: 16px;
   letter-spacing: 1px;
-  transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+  transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
 }
-nav button:hover {
+nav button:hover:not(.active) {
   background: rgba(255, 220, 140, 0.12);
   color: #fff5dc;
 }
-nav button:active {
-  transform: scale(0.98);
-}
 nav button.active {
   color: var(--red-deep);
-  background: var(--gold-pale);
+  background: transparent;
   border-color: transparent;
-  box-shadow: var(--shadow-sm);
   font-weight: 700;
+}
+.nav-active-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius);
+  background: var(--gold-pale);
+  box-shadow: var(--shadow-sm);
+  z-index: 0;
+}
+.nav-label {
+  position: relative;
+  z-index: 1;
 }
 .side-foot {
   margin-top: auto;
@@ -328,15 +339,22 @@ nav button.active {
 .page-pane {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .page-pane[hidden] {
   display: none;
 }
+.page-pane-inner {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+}
 .page {
   padding: 18px 24px 28px;
   max-width: 1360px;
-  animation: pageEnter var(--t-norm) var(--ease-out);
 }
 @keyframes pageEnter {
   from {
@@ -597,13 +615,14 @@ nav button.active {
   gap: 2px;
 }
 .seg button {
+  position: relative;
   border: none;
   background: transparent;
   padding: 4px 12px;
   border-radius: var(--radius-pill);
   color: var(--muted);
   font-size: 13px;
-  transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out);
+  transition: color var(--t-fast) var(--ease-out);
 }
 .seg button:hover:not(.active) {
   color: var(--text);
@@ -612,6 +631,22 @@ nav button.active {
   background: var(--red);
   color: #fff8eb;
   box-shadow: var(--shadow-xs);
+}
+.seg button.active:has(.seg-thumb) {
+  background: transparent;
+  box-shadow: none;
+}
+.seg-thumb {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  background: var(--red);
+  box-shadow: var(--shadow-xs);
+  z-index: 0;
+}
+.seg-label {
+  position: relative;
+  z-index: 1;
 }
 
 /* ---------- 表单 ---------- */
@@ -1310,7 +1345,6 @@ nav button.active {
   display: grid;
   place-items: center;
   z-index: 50;
-  animation: fade var(--t-fast) var(--ease-out);
 }
 .modal {
   max-width: calc(100vw - 40px);
@@ -1322,7 +1356,7 @@ nav button.active {
   border-radius: var(--radius-lg);
   overflow: hidden;
   box-shadow: var(--shadow-float);
-  animation: modalPop var(--t-norm) var(--ease-out);
+  will-change: transform, opacity, filter;
 }
 .modal-head {
   display: flex;
@@ -1423,7 +1457,17 @@ nav button.active {
   padding: 8px 16px;
   border-radius: var(--radius);
   box-shadow: var(--shadow-md);
-  animation: toastIn var(--t-norm) var(--ease-out);
+  will-change: transform, opacity, filter;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 .toast.ok {
   border-left: 4px solid var(--gain);
