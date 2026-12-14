@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 
 const DATA_FILE: &str = "data.json";
+const AUTH_FILE: &str = "auth_session.json";
 const WAN: f64 = 10_000.0;
 const YI: f64 = 100_000_000.0;
 
@@ -143,7 +144,39 @@ pub struct LedgerDB {
     pub todos: Vec<TodoItem>,
 }
 
+#[derive(Debug, Deserialize)]
+struct AuthUserRef {
+    id: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct AuthSessionRef {
+    user: AuthUserRef,
+}
+
+#[derive(Debug, Deserialize)]
+struct CloudStateSnapshot {
+    snapshot: LedgerDB,
+}
+
 pub fn load_ledger(data_dir: &Path) -> Result<LedgerDB, String> {
+    // 登录云同步后，前端只把最新账本写入 cloud_state_<userId>.json 的 snapshot，不更新旧的 data.json
+    let auth_path = data_dir.join(AUTH_FILE);
+    if auth_path.exists() {
+        if let Ok(auth_text) = fs::read_to_string(&auth_path) {
+            if let Ok(auth) = serde_json::from_str::<AuthSessionRef>(&auth_text) {
+                let cloud_path = data_dir.join(format!("cloud_state_{}.json", auth.user.id));
+                if cloud_path.exists() {
+                    let text = fs::read_to_string(&cloud_path)
+                        .map_err(|e| format!("读取云同步账本缓存失败: {e}"))?;
+                    let state: CloudStateSnapshot = serde_json::from_str(&text)
+                        .map_err(|e| format!("解析云同步账本缓存失败: {e}"))?;
+                    return Ok(state.snapshot);
+                }
+            }
+        }
+    }
+
     let path = data_dir.join(DATA_FILE);
     if !path.exists() {
         return Ok(LedgerDB::default());
@@ -562,5 +595,36 @@ mod tests {
     fn date_roundtrip_utc8() {
         let ms = parse_date_start_ms("2026-12-02", 480).unwrap();
         assert_eq!(fmt_local_datetime(ms, 480), "2026-12-02 00:00");
+    }
+
+    #[test]
+    fn load_ledger_prefers_cloud_state_when_logged_in() {
+        let dir = std::env::temp_dir().join(format!("mhxy-ledger-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        fs::write(
+            dir.join(DATA_FILE),
+            r#"{"version":1,"sessions":[{"id":"local-old","startAt":1000,"endAt":2000,"note":"旧本地"}]}"#,
+        )
+        .unwrap();
+        fs::write(dir.join(AUTH_FILE), r#"{"user":{"id":42}}"#).unwrap();
+        fs::write(
+            dir.join("cloud_state_42.json"),
+            r#"{"userId":42,"syncedRevision":157,"snapshot":{"version":1,"sessions":[{"id":"cloud-new","startAt":3000,"endAt":4000,"note":"乌鸡国 + 抓鬼31对"}]},"pendingBatches":[]}"#,
+        )
+        .unwrap();
+
+        let db = load_ledger(&dir).unwrap();
+        assert_eq!(db.sessions.len(), 1);
+        assert_eq!(db.sessions[0].id, "cloud-new");
+        assert_eq!(db.sessions[0].note, "乌鸡国 + 抓鬼31对");
+
+        // 未登录时回退到 data.json
+        fs::remove_file(dir.join(AUTH_FILE)).unwrap();
+        let local_db = load_ledger(&dir).unwrap();
+        assert_eq!(local_db.sessions[0].id, "local-old");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
