@@ -1,9 +1,136 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { NoteEditor } from "../components/NoteEditor";
-import { useUi } from "../components/ui";
+import { Modal, useUi } from "../components/ui";
 import { notes as notesApi } from "../storage";
 import type { Note, NoteCategory } from "../types";
 import { fmtDateTime } from "../utils";
+
+interface NoteTemplate {
+  key: string;
+  label: string;
+  desc: string;
+  category: NoteCategory;
+  tags: string[];
+  title: string;
+  content: string;
+}
+
+const NOTE_TEMPLATES: NoteTemplate[] = [
+  {
+    key: "character-upgrade",
+    label: "角色提升清单",
+    desc: "门派面板、修炼进度与下一步配装待办",
+    category: "character",
+    tags: ["提升"],
+    title: "角色提升清单",
+    content: [
+      "# 角色提升清单",
+      "",
+      "## 基本信息",
+      "",
+      "- **角色 / 门派**：",
+      "- **等级**：",
+      "- **当前面板**：气血 / 防御 / 速度 / 固伤或法伤",
+      "",
+      "## 修炼与辅助",
+      "",
+      "| 项目 | 当前 | 目标 | 备注 |",
+      "| :--- | :--- | :--- | :--- |",
+      "| 攻修 / 法修 | | | |",
+      "| 防修 / 抗法 | | | |",
+      "| 强身 / 神速 | | | |",
+      "",
+      "## 提升待办",
+      "",
+      "- [ ] 更换关键装备",
+      "- [ ] 补齐灵饰 / 星辉石",
+      "- [ ] 更新召唤兽配置",
+    ].join("\n"),
+  },
+  {
+    key: "dungeon-guide",
+    label: "副本速刷攻略",
+    desc: "阵容配置、点卡消耗、关键节点与收益记录",
+    category: "guide",
+    tags: ["攻略"],
+    title: "副本速刷攻略",
+    content: [
+      "# 副本速刷攻略",
+      "",
+      "## 副本概览",
+      "",
+      "- **推荐阵容**：",
+      "- **预计耗时**：",
+      "- **点卡成本**：",
+      "",
+      "## 流程要点",
+      "",
+      "1. 开场准备：",
+      "2. 关键战斗 / 分支：",
+      "3. 提速技巧：",
+      "",
+      "## 收益备注",
+      "",
+      "- 常规掉落：",
+      "- 高价值出货：",
+    ].join("\n"),
+  },
+  {
+    key: "gear-compare",
+    label: "配装 / 召唤兽对比",
+    desc: "横向对比候选方案、价格与最终结论",
+    category: "economy",
+    tags: ["配装", "对比"],
+    title: "配装对比表",
+    content: [
+      "# 配装对比表",
+      "",
+      "## 候选对比",
+      "",
+      "| 方案 | 核心属性 | 价格 | 优缺点 |",
+      "| :--- | :--- | :--- | :--- |",
+      "| 方案 A | | | |",
+      "| 方案 B | | | |",
+      "| 方案 C | | | |",
+      "",
+      "## 结论",
+      "",
+      "> 综合性价比推荐：",
+    ].join("\n"),
+  },
+];
+
+function stripMdLine(line: string): string {
+  return line
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^>\s*/, "")
+    .replace(/^[-*+]\s+\[[ xX]\]\s+/, "")
+    .replace(/^[-*+]\s+/, "")
+    .replace(/^\d+\.\s+/, "")
+    .replace(/[*_`~]/g, "")
+    .trim();
+}
+
+function deriveNoteTitle(content: string): { title: string; hasH1: boolean } {
+  const lines = content.split(/\r?\n/);
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    const h1 = trimmed.match(/^#\s+(.+)$/);
+    if (h1) {
+      const text = stripMdLine(h1[1]);
+      if (text) {
+        return { title: text.length > 48 ? `${text.slice(0, 48)}…` : text, hasH1: true };
+      }
+    }
+  }
+  for (const raw of lines) {
+    const text = stripMdLine(raw.trim());
+    if (text && !/^[-|:\s]+$/.test(text)) {
+      return { title: text.length > 28 ? `${text.slice(0, 28)}…` : text, hasH1: false };
+    }
+  }
+  return { title: "未命名笔记", hasH1: false };
+}
 
 const CATEGORIES: { key: "all" | NoteCategory; label: string }[] = [
   { key: "all", label: "全部" },
@@ -24,12 +151,6 @@ const CATEGORY_LABEL: Record<NoteCategory, string> = {
 
 type ViewMode = "wysiwyg" | "source";
 
-function makeSnippet(content: string): string {
-  const compact = content.replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim();
-  if (!compact) return "暂无正文";
-  return compact.length > 52 ? `${compact.slice(0, 52)}…` : compact;
-}
-
 export default function NotesPage({ active }: { active: boolean }) {
   const { confirm, toast } = useUi();
   const [list, setList] = useState<Note[]>([]);
@@ -41,9 +162,9 @@ export default function NotesPage({ active }: { active: boolean }) {
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("wysiwyg");
   const [tagDraft, setTagDraft] = useState("");
+  const [showTemplates, setShowTemplates] = useState(false);
 
   // 当前编辑区草稿
-  const [title, setTitle] = useState("");
   const [category, setCategory] = useState<NoteCategory>("memo");
   const [tags, setTags] = useState<string[]>([]);
   const [content, setContent] = useState("");
@@ -60,14 +181,12 @@ export default function NotesPage({ active }: { active: boolean }) {
     setSaveState("saved");
     setTagDraft("");
     if (!note) {
-      setTitle("");
       setCategory("memo");
       setTags([]);
       setContent("");
       setPinned(false);
       return;
     }
-    setTitle(note.title);
     setCategory(note.category);
     setTags(note.tags);
     setContent(note.content);
@@ -118,18 +237,14 @@ export default function NotesPage({ active }: { active: boolean }) {
   const flushSave = useCallback(
     async (
       id: string,
-      draft: { title: string; category: NoteCategory; tags: string[]; content: string; pinned: boolean },
+      draft: { category: NoteCategory; tags: string[]; content: string; pinned: boolean },
     ) => {
-      const cleanTitle = draft.title.trim();
-      if (!cleanTitle) {
-        setSaveState("error");
-        return;
-      }
+      const { title: derivedTitle } = deriveNoteTitle(draft.content);
       setSaveState("saving");
       try {
         const updated = await notesApi.update({
           id,
-          title: cleanTitle,
+          title: derivedTitle,
           category: draft.category,
           tags: draft.tags,
           content: draft.content,
@@ -155,7 +270,7 @@ export default function NotesPage({ active }: { active: boolean }) {
   );
 
   const scheduleSave = useCallback(
-    (next: { title: string; category: NoteCategory; tags: string[]; content: string; pinned: boolean }) => {
+    (next: { category: NoteCategory; tags: string[]; content: string; pinned: boolean }) => {
       const id = selectedIdRef.current;
       if (!id) return;
       dirtyRef.current = true;
@@ -179,8 +294,7 @@ export default function NotesPage({ active }: { active: boolean }) {
     };
   }, []);
 
-  const currentDraft = (overrides?: Partial<{ title: string; category: NoteCategory; tags: string[]; content: string; pinned: boolean }>) => ({
-    title: overrides?.title ?? title,
+  const currentDraft = (overrides?: Partial<{ category: NoteCategory; tags: string[]; content: string; pinned: boolean }>) => ({
     category: overrides?.category ?? category,
     tags: overrides?.tags ?? tags,
     content: overrides?.content ?? content,
@@ -197,14 +311,15 @@ export default function NotesPage({ active }: { active: boolean }) {
     hydrateDraft(note);
   };
 
-  const handleCreateNote = async () => {
-    const defaultCat: NoteCategory = categoryFilter === "all" ? "memo" : categoryFilter;
+  const handleCreateNote = async (tpl?: NoteTemplate) => {
+    const defaultCat: NoteCategory = tpl ? tpl.category : categoryFilter === "all" ? "memo" : categoryFilter;
+    const baseTags = tpl ? tpl.tags : tagFilter ? [tagFilter] : [];
     try {
       const created = await notesApi.create({
-        title: "新笔记",
+        title: tpl ? tpl.title : "未命名笔记",
         category: defaultCat,
-        tags: tagFilter ? [tagFilter] : [],
-        content: "",
+        tags: baseTags,
+        content: tpl ? tpl.content : "",
         pinned: false,
       });
       setList((prev) =>
@@ -212,6 +327,7 @@ export default function NotesPage({ active }: { active: boolean }) {
       );
       setSelectedId(created.id);
       hydrateDraft(created);
+      setShowTemplates(false);
     } catch (e) {
       toast(String(e), "err");
     }
@@ -296,19 +412,10 @@ export default function NotesPage({ active }: { active: boolean }) {
   }, [list, categoryFilter, tagFilter, search]);
 
   const selectedNote = list.find((n) => n.id === selectedId) ?? null;
+  const titleInfo = useMemo(() => deriveNoteTitle(content), [content]);
 
   return (
     <div className="page notes-page">
-      <div className="notes-header">
-        <div>
-          <h1>笔记</h1>
-          <div className="muted small">记录备忘录、角色提升与游戏攻略；AI 助手可直接检索，修改/删除前会弹卡片确认。</div>
-        </div>
-        <button type="button" className="btn primary" onClick={handleCreateNote}>
-          + 新建笔记
-        </button>
-      </div>
-
       {loadError && (
         <div className="card notes-error">
           读取笔记失败：{loadError}（为避免覆盖已有数据，未自动清空）
@@ -317,6 +424,18 @@ export default function NotesPage({ active }: { active: boolean }) {
 
       <div className="notes-shell" data-tauri-drag-region="false">
         <aside className="card notes-sidebar">
+          <div className="notes-sidebar-head">
+            <span className="ai-sidebar-title">笔记列表</span>
+            <div className="notes-sidebar-actions">
+              <button type="button" className="btn small" onClick={() => setShowTemplates(true)}>
+                模板
+              </button>
+              <button type="button" className="btn primary small" onClick={() => handleCreateNote()}>
+                ＋ 新建
+              </button>
+            </div>
+          </div>
+
           <input
             type="search"
             className="notes-search"
@@ -383,7 +502,6 @@ export default function NotesPage({ active }: { active: boolean }) {
                     </span>
                     <span className="notes-item-cat">{CATEGORY_LABEL[n.category]}</span>
                   </div>
-                  <div className="notes-item-snippet">{makeSnippet(n.content)}</div>
                   <div className="notes-item-meta">
                     <span>{fmtDateTime(n.updatedAt)}</span>
                     {n.tags.length > 0 && (
@@ -402,52 +520,13 @@ export default function NotesPage({ active }: { active: boolean }) {
           {!selectedNote ? (
             <div className="notes-editor-empty">
               <div className="muted">选择左侧笔记开始编辑，或新建一条笔记。</div>
-              <button type="button" className="btn primary" onClick={handleCreateNote}>
+              <button type="button" className="btn primary" onClick={() => handleCreateNote()}>
                 新建第一条笔记
               </button>
             </div>
           ) : (
             <>
-              <div className="notes-editor-head">
-                <input
-                  type="text"
-                  className="notes-title-input"
-                  placeholder="笔记标题"
-                  value={title}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setTitle(v);
-                    scheduleSave(currentDraft({ title: v }));
-                  }}
-                />
-                <div className="notes-editor-actions">
-                  <span className={`notes-save-state ${saveState}`}>
-                    {saveState === "saving"
-                      ? "保存中…"
-                      : saveState === "dirty"
-                        ? "待保存"
-                        : saveState === "error"
-                          ? "标题不能为空"
-                          : "已保存"}
-                  </span>
-                  <button
-                    type="button"
-                    className={`btn small${pinned ? " primary" : ""}`}
-                    onClick={() => {
-                      const nextPinned = !pinned;
-                      setPinned(nextPinned);
-                      scheduleSave(currentDraft({ pinned: nextPinned }));
-                    }}
-                  >
-                    {pinned ? "已置顶" : "置顶"}
-                  </button>
-                  <button type="button" className="btn small danger" onClick={handleDeleteNote}>
-                    删除
-                  </button>
-                </div>
-              </div>
-
-              <div className="notes-meta-row">
+              <div className="notes-meta-row notes-topbar">
                 <select
                   className="notes-cat-select"
                   value={category}
@@ -487,17 +566,50 @@ export default function NotesPage({ active }: { active: boolean }) {
                   />
                 </div>
 
-                <div className="notes-view-switch">
-                  {(["wysiwyg", "source"] as ViewMode[]).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      className={viewMode === m ? "active" : ""}
-                      onClick={() => setViewMode(m)}
+                <div className="notes-editor-actions">
+                  {content.trim() && !titleInfo.hasH1 && (
+                    <span
+                      className="notes-title-hint"
+                      title="正文中未检测到 # 一级标题，已自动使用内容摘要作为标题"
                     >
-                      {m === "wysiwyg" ? "所见即所得" : "源码"}
-                    </button>
-                  ))}
+                      未设 # 标题，已用摘要
+                    </span>
+                  )}
+                  <span className={`notes-save-state ${saveState}`}>
+                    {saveState === "saving"
+                      ? "保存中…"
+                      : saveState === "dirty"
+                        ? "待保存"
+                        : saveState === "error"
+                          ? "保存失败"
+                          : "已保存"}
+                  </span>
+                  <div className="notes-view-switch">
+                    {(["wysiwyg", "source"] as ViewMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={viewMode === m ? "active" : ""}
+                        onClick={() => setViewMode(m)}
+                      >
+                        {m === "wysiwyg" ? "所见即所得" : "源码"}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className={`btn small${pinned ? " primary" : ""}`}
+                    onClick={() => {
+                      const nextPinned = !pinned;
+                      setPinned(nextPinned);
+                      scheduleSave(currentDraft({ pinned: nextPinned }));
+                    }}
+                  >
+                    {pinned ? "已置顶" : "置顶"}
+                  </button>
+                  <button type="button" className="btn small danger ghost" onClick={handleDeleteNote}>
+                    删除
+                  </button>
                 </div>
               </div>
 
@@ -528,6 +640,27 @@ export default function NotesPage({ active }: { active: boolean }) {
           )}
         </section>
       </div>
+
+      {showTemplates && (
+        <Modal title="从模板新建笔记" onClose={() => setShowTemplates(false)} width={520}>
+          <div className="notes-tpl-grid">
+            {NOTE_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.key}
+                type="button"
+                className="notes-tpl-card"
+                onClick={() => handleCreateNote(tpl)}
+              >
+                <div className="notes-tpl-top">
+                  <strong>{tpl.label}</strong>
+                  <span className="notes-item-cat">{CATEGORY_LABEL[tpl.category]}</span>
+                </div>
+                <div className="muted small">{tpl.desc}</div>
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

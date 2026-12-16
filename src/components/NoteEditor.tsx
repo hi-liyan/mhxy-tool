@@ -37,7 +37,7 @@ export function NoteEditor({ noteKey, value, onChange }: NoteEditorProps) {
         table: { resizable: false },
       }),
       Placeholder.configure({
-        placeholder: "输入正文… 支持 Markdown 快捷键（# 标题、- 列表、- [ ] 待办、> 引用、``` 代码块）",
+        placeholder: "输入 # 标题 开始书写…（未写 # 标题时将自动使用内容摘要作为标题）",
       }),
     ],
     content: value,
@@ -198,7 +198,7 @@ export function NoteEditor({ noteKey, value, onChange }: NoteEditorProps) {
           title="行内代码"
           onClick={run(() => editor.chain().focus().toggleCode().run())}
         >
-          代码
+          {"</>"}
         </button>
 
         <span className="note-tb-sep" />
@@ -252,7 +252,7 @@ export function NoteEditor({ noteKey, value, onChange }: NoteEditorProps) {
           title="分割线"
           onClick={run(() => editor.chain().focus().setHorizontalRule().run())}
         >
-          分割线
+          —
         </button>
         <button
           type="button"
@@ -263,6 +263,35 @@ export function NoteEditor({ noteKey, value, onChange }: NoteEditorProps) {
           表格
         </button>
       </div>
+
+      {activeState?.inTable && (
+        <div className="note-tiptap-tablebar" role="toolbar" aria-label="表格操作">
+          <span className="note-tb-label">表格</span>
+          <button type="button" className="note-tb-btn" onClick={run(() => editor.chain().focus().addRowBefore().run())}>
+            上方插行
+          </button>
+          <button type="button" className="note-tb-btn" onClick={run(() => editor.chain().focus().addRowAfter().run())}>
+            下方插行
+          </button>
+          <button type="button" className="note-tb-btn" onClick={run(() => editor.chain().focus().deleteRow().run())}>
+            删行
+          </button>
+          <span className="note-tb-sep" />
+          <button type="button" className="note-tb-btn" onClick={run(() => editor.chain().focus().addColumnBefore().run())}>
+            左侧插列
+          </button>
+          <button type="button" className="note-tb-btn" onClick={run(() => editor.chain().focus().addColumnAfter().run())}>
+            右侧插列
+          </button>
+          <button type="button" className="note-tb-btn" onClick={run(() => editor.chain().focus().deleteColumn().run())}>
+            删列
+          </button>
+          <span className="note-tb-sep" />
+          <button type="button" className="note-tb-btn danger" onClick={run(() => editor.chain().focus().deleteTable().run())}>
+            删除表格
+          </button>
+        </div>
+      )}
 
       <div className="note-tiptap-scroll">
         <EditorContent editor={editor} />

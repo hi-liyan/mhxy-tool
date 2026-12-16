@@ -740,6 +740,27 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
                   onCopy={(content) => {
                     navigator.clipboard?.writeText(content).then(() => toast("已复制回复")).catch(() => {});
                   }}
+                  onSaveNote={async (content) => {
+                    const firstLine = content
+                      .split(/\r?\n/)
+                      .map((l) => l.replace(/^#+\s*/, "").replace(/[*_`>]/g, "").trim())
+                      .find(Boolean);
+                    const rawTitle = firstLine || session.title || "AI 回复笔记";
+                    const title = rawTitle.length > 28 ? `${rawTitle.slice(0, 28)}…` : rawTitle;
+                    try {
+                      await notesApi.create({
+                        title,
+                        category: "memo",
+                        tags: ["AI"],
+                        content,
+                        pinned: false,
+                      });
+                      notesApi.notifyUpdated();
+                      toast(`已存为笔记：「${title}」`);
+                    } catch (e) {
+                      toast(String(e), "err");
+                    }
+                  }}
                   onRegenerate={() => regenerateMessage(m.id)}
                 />
               </Fragment>
@@ -876,6 +897,7 @@ function MessageBubble({
   pendingConfirm,
   onConfirm,
   onCopy,
+  onSaveNote,
   onRegenerate,
   onPreviewImage,
 }: {
@@ -885,6 +907,7 @@ function MessageBubble({
   pendingConfirm?: PendingConfirm;
   onConfirm?: (approved: boolean) => void;
   onCopy?: (content: string) => void;
+  onSaveNote?: (content: string) => void;
   onRegenerate?: () => void;
   onPreviewImage: (img: AiImage) => void;
 }) {
@@ -941,6 +964,11 @@ function MessageBubble({
           {msg.content && onCopy && (
             <button type="button" className="ai-msg-act" onClick={() => onCopy(msg.content)}>
               复制
+            </button>
+          )}
+          {msg.content && onSaveNote && (
+            <button type="button" className="ai-msg-act" onClick={() => onSaveNote(msg.content)}>
+              存为笔记
             </button>
           )}
           {canRegenerate && onRegenerate && (
