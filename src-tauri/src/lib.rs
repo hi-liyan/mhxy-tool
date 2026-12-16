@@ -8,6 +8,7 @@ mod cbg;
 mod data_path;
 #[cfg(desktop)]
 mod desktop;
+mod notes;
 
 const DATA_FILE: &str = "data.json";
 const REPORT_DIR: &str = "梦幻记账";
@@ -251,6 +252,11 @@ pub fn run() {
             ai::ai_regenerate,
             ai::ai_tool_confirm,
             ai::ai_running_sessions,
+            notes::notes_list,
+            notes::notes_get,
+            notes::notes_create,
+            notes::notes_update,
+            notes::notes_delete,
             desktop::tray_update,
             desktop::main_show,
             desktop::main_toggle
@@ -287,7 +293,12 @@ pub fn run() {
         ai::ai_chat_cancel,
         ai::ai_regenerate,
         ai::ai_tool_confirm,
-        ai::ai_running_sessions
+        ai::ai_running_sessions,
+        notes::notes_list,
+        notes::notes_get,
+        notes::notes_create,
+        notes::notes_update,
+        notes::notes_delete
     ]);
 
     builder

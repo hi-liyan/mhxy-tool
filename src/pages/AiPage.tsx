@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { BUILTIN_CATALOG } from "../itemCatalog";
-import { ai, type AiConfigView, type AiImage, type AiMessage, type AiSession, type AiSessionSummary, type AiStreamEvent, type AiToolCallLog } from "../storage";
+import { ai, notes as notesApi, type AiConfigView, type AiImage, type AiMessage, type AiSession, type AiSessionSummary, type AiStreamEvent, type AiToolCallLog } from "../storage";
 import { useStore } from "../store";
+import type { NoteCategory } from "../types";
 import { applyItemPrice, fmtCoin, fmtDateTime, fromWan, recordItemPriceChange, uid } from "../utils";
 import { applyGold } from "../components/gold";
 import { Modal, useUi } from "../components/ui";
@@ -22,6 +23,11 @@ const TOOL_LABELS: Record<string, string> = {
   add_todo: "添加日历待办",
   set_item_value: "设置物品估值",
   record_gold_price: "更新金价设置",
+  search_notes: "检索笔记",
+  get_note: "读取笔记详情",
+  create_note: "新建笔记",
+  update_note: "更新笔记",
+  delete_note: "删除笔记",
 };
 
 const QUICK_PROMPTS = [
@@ -511,6 +517,35 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
         update((d) => applyGold(d.settings, coins, source));
         resultObj = { ok: true, goldPrice: coins, display: `1 元 = ${fmtCoin(coins)}` };
         toast(`已更新金价：1 元 = ${fmtCoin(coins)}`);
+      } else if (pending.name === "create_note") {
+        const created = await notesApi.create({
+          title: String(args.title ?? "").trim(),
+          content: String(args.content ?? ""),
+          category: typeof args.category === "string" ? (args.category as NoteCategory) : undefined,
+          tags: Array.isArray(args.tags) ? args.tags.map((t) => String(t)) : undefined,
+          pinned: Boolean(args.pinned),
+        });
+        notesApi.notifyUpdated();
+        resultObj = { ok: true, id: created.id, title: created.title, category: created.category };
+        toast(`已新建笔记：「${created.title}」`);
+      } else if (pending.name === "update_note") {
+        const updated = await notesApi.update({
+          id: String(args.note_id ?? "").trim(),
+          title: typeof args.title === "string" ? args.title : undefined,
+          category: typeof args.category === "string" ? (args.category as NoteCategory) : undefined,
+          tags: Array.isArray(args.tags) ? args.tags.map((t) => String(t)) : undefined,
+          content: typeof args.content === "string" ? args.content : undefined,
+          appendContent: typeof args.append_content === "string" ? args.append_content : undefined,
+          pinned: typeof args.pinned === "boolean" ? args.pinned : undefined,
+        });
+        notesApi.notifyUpdated();
+        resultObj = { ok: true, id: updated.id, title: updated.title, updatedAt: updated.updatedAt };
+        toast(`已更新笔记：「${updated.title}」`);
+      } else if (pending.name === "delete_note") {
+        const removed = await notesApi.remove(String(args.note_id ?? "").trim());
+        notesApi.notifyUpdated();
+        resultObj = { ok: true, id: removed.id, title: removed.title };
+        toast(`已删除笔记：「${removed.title}」`);
       }
       await ai.toolConfirm(pending.callId, true, JSON.stringify(resultObj));
     } catch (e) {

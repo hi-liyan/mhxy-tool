@@ -3,6 +3,10 @@ use super::ledger::{
     fmt_local_datetime, is_windfall, load_ledger, local_day_start_ms, next_bucket,
     parse_date_start_ms, resolve_windfall_threshold, session_stats, Drop, LedgerDB, Session,
 };
+use crate::notes::{
+    category_label, get_note as load_note_by_id, normalize_category,
+    search_notes as query_notes_store, NoteSearchQuery,
+};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -184,6 +188,104 @@ impl ToolRegistry {
                     }),
                     access: ToolAccess::ConfirmRequired,
                 },
+                ToolDefinition {
+                    name: "search_notes",
+                    description: "检索用户本地笔记（备忘录、角色提升、游戏攻略、经商物价等）。返回匹配笔记的标题、分类、标签、更新时间和正文命中片段，不返回全文；需要全文时请再调用 get_note。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "keyword": { "type": "string", "description": "关键词（支持空格分隔多个词）" },
+                            "category": {
+                                "type": "string",
+                                "enum": ["memo", "character", "guide", "economy", "other"],
+                                "description": "按分类筛选：memo(备忘录)/character(角色提升)/guide(游戏攻略)/economy(经商物价)/other(其他)"
+                            },
+                            "tag": { "type": "string", "description": "按标签精确筛选" },
+                            "pinned_only": { "type": "boolean", "description": "是否仅返回置顶笔记" },
+                            "limit": { "type": "integer", "description": "返回条数上限，默认 15，最大 30" }
+                        },
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ReadOnly,
+                },
+                ToolDefinition {
+                    name: "get_note",
+                    description: "根据 note_id 获取单篇笔记的完整 Markdown 正文与元信息。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "note_id": { "type": "string", "description": "笔记 ID" }
+                        },
+                        "required": ["note_id"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ReadOnly,
+                },
+                ToolDefinition {
+                    name: "create_note",
+                    description: "新建一条本地笔记（执行前会弹出确认卡片由用户确认）。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "title": { "type": "string", "description": "笔记标题" },
+                            "content": { "type": "string", "description": "笔记正文（支持 Markdown）" },
+                            "category": {
+                                "type": "string",
+                                "enum": ["memo", "character", "guide", "economy", "other"],
+                                "description": "分类，默认 memo"
+                            },
+                            "tags": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": "标签列表"
+                            },
+                            "pinned": { "type": "boolean", "description": "是否置顶，默认 false" }
+                        },
+                        "required": ["title", "content"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ConfirmRequired,
+                },
+                ToolDefinition {
+                    name: "update_note",
+                    description: "更新已有笔记（执行前会弹出确认卡片由用户确认）。支持替换全文（content）或在末尾追加内容（append_content）。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "note_id": { "type": "string", "description": "要修改的笔记 ID" },
+                            "title": { "type": "string", "description": "新标题（不修改可省略）" },
+                            "category": {
+                                "type": "string",
+                                "enum": ["memo", "character", "guide", "economy", "other"],
+                                "description": "新分类（不修改可省略）"
+                            },
+                            "tags": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": "新的完整标签列表（不修改可省略）"
+                            },
+                            "content": { "type": "string", "description": "替换后的完整 Markdown 正文（与 append_content 二选一）" },
+                            "append_content": { "type": "string", "description": "追加到笔记末尾的内容（记录进度时推荐使用）" },
+                            "pinned": { "type": "boolean", "description": "是否置顶（不修改可省略）" }
+                        },
+                        "required": ["note_id"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ConfirmRequired,
+                },
+                ToolDefinition {
+                    name: "delete_note",
+                    description: "删除一条本地笔记（执行前会弹出确认卡片由用户确认）。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "note_id": { "type": "string", "description": "要删除的笔记 ID" }
+                        },
+                        "required": ["note_id"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ConfirmRequired,
+                },
             ],
         }
     }
@@ -208,6 +310,12 @@ impl ToolRegistry {
         };
         if spec.access != ToolAccess::ReadOnly {
             return Err("该写操作工具需要用户确认后才能执行".into());
+        }
+        if name == "search_notes" {
+            return exec_search_notes(ctx, args);
+        }
+        if name == "get_note" {
+            return exec_get_note(ctx, args);
         }
         let db = load_ledger(ctx.data_dir)?;
         match name {
@@ -238,6 +346,7 @@ impl ToolRegistry {
 }
 
 pub fn describe_confirm_action(
+    data_dir: &Path,
     name: &str,
     args: &Value,
     builtin_names: &HashMap<String, String>,
@@ -286,6 +395,53 @@ pub fn describe_confirm_action(
                 "更新金价为 1 元 = {}（约 {:.4} 元/万）",
                 coin_display(coins),
                 unit
+            ))
+        }
+        "create_note" => {
+            let title = args
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("缺少笔记标题")?;
+            let cat = args
+                .get("category")
+                .and_then(|v| v.as_str())
+                .map(normalize_category)
+                .unwrap_or_else(|| "memo".into());
+            Ok(format!("新建{}笔记：「{title}」", category_label(&cat)))
+        }
+        "update_note" => {
+            let note_id = args
+                .get("note_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("缺少笔记 ID")?;
+            let existing = load_note_by_id(data_dir, note_id)?;
+            let action = if args
+                .get("append_content")
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
+            {
+                "追加内容到"
+            } else {
+                "修改"
+            };
+            Ok(format!("{action}笔记：「{}」", existing.title))
+        }
+        "delete_note" => {
+            let note_id = args
+                .get("note_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("缺少笔记 ID")?;
+            let existing = load_note_by_id(data_dir, note_id)?;
+            Ok(format!(
+                "删除笔记：「{}」（删除后不可恢复）",
+                existing.title
             ))
         }
         _ => Err(format!("未知确认工具: {name}")),
@@ -871,6 +1027,69 @@ fn exec_query_todos_and_gold(
     Ok(json!({
         "todos": todos,
         "goldHistory": gold_history,
+    }))
+}
+
+fn exec_search_notes(ctx: &ToolContext<'_>, args: &Value) -> Result<Value, String> {
+    let query = NoteSearchQuery {
+        keyword: args
+            .get("keyword")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        category: args
+            .get("category")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        tag: args.get("tag").and_then(|v| v.as_str()).map(str::to_string),
+        pinned_only: args
+            .get("pinned_only")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        limit: args
+            .get("limit")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(15)
+            .clamp(1, 30) as usize,
+    };
+    let (total, hits) = query_notes_store(ctx.data_dir, &query)?;
+    let notes: Vec<Value> = hits
+        .into_iter()
+        .map(|h| {
+            json!({
+                "id": h.id,
+                "title": h.title,
+                "category": h.category,
+                "categoryLabel": h.category_label,
+                "tags": h.tags,
+                "pinned": h.pinned,
+                "snippet": h.snippet,
+                "updatedAt": fmt_local_datetime(h.updated_at, ctx.tz_offset_min),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "totalMatched": total,
+        "returned": notes.len(),
+        "notes": notes,
+    }))
+}
+
+fn exec_get_note(ctx: &ToolContext<'_>, args: &Value) -> Result<Value, String> {
+    let note_id = args
+        .get("note_id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "缺少 note_id".to_string())?;
+    let note = load_note_by_id(ctx.data_dir, note_id)?;
+    Ok(json!({
+        "id": note.id,
+        "title": note.title,
+        "category": note.category,
+        "categoryLabel": category_label(&note.category),
+        "tags": note.tags,
+        "pinned": note.pinned,
+        "content": note.content,
+        "createdAt": fmt_local_datetime(note.created_at, ctx.tz_offset_min),
+        "updatedAt": fmt_local_datetime(note.updated_at, ctx.tz_offset_min),
     }))
 }
 

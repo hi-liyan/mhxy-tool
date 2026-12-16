@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { DB, Hotkeys, Item, ItemPriceRecord, Settings } from "./types";
+import type { DB, Hotkeys, Item, ItemPriceRecord, Note, NoteCategory, NoteCreateInput, NoteUpdateInput, Settings } from "./types";
 import { uid } from "./utils";
 
 const LS_KEY = "mhxy-ledger-data";
@@ -389,5 +389,104 @@ export const auxStorage = {
     } else {
       localStorage.removeItem(AUX_LS_PREFIX + name);
     }
+  },
+};
+
+// ---------- 笔记（独立存储于 notes.json，不进入 data.json 备份） ----------
+
+const NOTES_LS_KEY = "mhxy-notes-data";
+const VALID_NOTE_CATEGORIES = new Set<NoteCategory>(["memo", "character", "guide", "economy", "other"]);
+
+function normNoteCategory(raw?: string): NoteCategory {
+  if (raw && VALID_NOTE_CATEGORIES.has(raw as NoteCategory)) return raw as NoteCategory;
+  return "memo";
+}
+
+function readLocalNotes(): Note[] {
+  try {
+    const raw = localStorage.getItem(NOTES_LS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalNotes(list: Note[]): void {
+  localStorage.setItem(NOTES_LS_KEY, JSON.stringify(list));
+}
+
+function sortNotes(list: Note[]): Note[] {
+  return [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
+}
+
+export const notes = {
+  EVENT: "mhxy-notes-updated",
+  notifyUpdated() {
+    window.dispatchEvent(new CustomEvent("mhxy-notes-updated"));
+  },
+  async list(): Promise<Note[]> {
+    if (inTauri) return invoke<Note[]>("notes_list");
+    return sortNotes(readLocalNotes());
+  },
+  async get(id: string): Promise<Note> {
+    if (inTauri) return invoke<Note>("notes_get", { id });
+    const found = readLocalNotes().find((n) => n.id === id);
+    if (!found) throw new Error(`找不到笔记: ${id}`);
+    return found;
+  },
+  async create(input: NoteCreateInput): Promise<Note> {
+    if (inTauri) return invoke<Note>("notes_create", { input });
+    const title = input.title.trim();
+    if (!title) throw new Error("笔记标题不能为空");
+    const now = Date.now();
+    const note: Note = {
+      id: `note-${uid()}`,
+      title,
+      category: normNoteCategory(input.category),
+      tags: Array.from(new Set((input.tags ?? []).map((t) => t.trim()).filter(Boolean))),
+      content: input.content ?? "",
+      pinned: Boolean(input.pinned),
+      createdAt: now,
+      updatedAt: now,
+    };
+    const next = [note, ...readLocalNotes()];
+    writeLocalNotes(next);
+    return note;
+  },
+  async update(input: NoteUpdateInput): Promise<Note> {
+    if (inTauri) return invoke<Note>("notes_update", { input });
+    const list = readLocalNotes();
+    const idx = list.findIndex((n) => n.id === input.id);
+    if (idx < 0) throw new Error(`找不到笔记: ${input.id}`);
+    const cur = { ...list[idx] };
+    if (input.title !== undefined) {
+      const title = input.title.trim();
+      if (!title) throw new Error("笔记标题不能为空");
+      cur.title = title;
+    }
+    if (input.category !== undefined) cur.category = normNoteCategory(input.category);
+    if (input.tags !== undefined) cur.tags = Array.from(new Set(input.tags.map((t) => t.trim()).filter(Boolean)));
+    if (input.content !== undefined) {
+      cur.content = input.content;
+    } else if (input.appendContent && input.appendContent.trim()) {
+      const add = input.appendContent.trim();
+      cur.content = cur.content.trim() ? `${cur.content.trimEnd()}\n\n${add}` : add;
+    }
+    if (input.pinned !== undefined) cur.pinned = input.pinned;
+    cur.updatedAt = Date.now();
+    list[idx] = cur;
+    writeLocalNotes(list);
+    return cur;
+  },
+  async remove(id: string): Promise<Note> {
+    if (inTauri) return invoke<Note>("notes_delete", { id });
+    const list = readLocalNotes();
+    const idx = list.findIndex((n) => n.id === id);
+    if (idx < 0) throw new Error(`找不到笔记: ${id}`);
+    const [removed] = list.splice(idx, 1);
+    writeLocalNotes(list);
+    return removed;
   },
 };

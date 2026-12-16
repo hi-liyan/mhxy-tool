@@ -160,3 +160,34 @@ export interface DB {
   todos: TodoItem[];
   itemPriceHistory: ItemPriceRecord[];
 }
+
+export type NoteCategory = "memo" | "character" | "guide" | "economy" | "other";
+
+export interface Note {
+  id: string;
+  title: string;
+  category: NoteCategory;
+  tags: string[];
+  content: string;
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NoteCreateInput {
+  title: string;
+  category?: NoteCategory;
+  tags?: string[];
+  content: string;
+  pinned?: boolean;
+}
+
+export interface NoteUpdateInput {
+  id: string;
+  title?: string;
+  category?: NoteCategory;
+  tags?: string[];
+  content?: string;
+  appendContent?: string;
+  pinned?: boolean;
+}

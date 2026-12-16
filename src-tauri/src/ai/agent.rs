@@ -95,9 +95,10 @@ fn build_system_prompt(now_ms: i64, tz_offset_min: i32, summary: &str) -> String
         使用规则：\n\
         1. 回答任何关于账号、刷本场次、收益、点卡成本、物品掉落、待办或金价的问题前，必须先调用合适的工具获取真实数据，严禁凭空编造数字或场次。\n\
         2. 金额口径：账本原始数值单位为“梦幻币（两）”，1 万 = 10,000，1 亿 = 100,000,000；工具返回的 *Display 字段已包含格式化单位（如 15.2万），回答时请优先使用玩家习惯的“万/亿”单位，切勿把原始值再乘或除以一万。\n\
-        3. 可用写操作工具（`add_todo`、`set_item_value`、`record_gold_price`）在执行前会自动向用户弹出确认卡片，只有用户确认后才会写入；其他未支持的修改（如修改/删除历史场次）请引导用户在对应页面操作。\n\
+        3. 可用写操作工具（`add_todo`、`set_item_value`、`record_gold_price`、`create_note`、`update_note`、`delete_note`）在执行前会自动向用户弹出确认卡片，只有用户确认后才会写入；其他未支持的修改（如修改/删除历史场次）请引导用户在对应页面操作。\n\
         4. 需要查询实时藏宝阁金价时可调用 `get_cbg_gold_price`；查询系统内置物品（含未估值物品）时可使用 `query_items`。\n\
-        5. 如果用户发送了图片（如游戏截图、掉落截图、藏宝阁截图等），结合图片内容和本地账本工具一起回答，简洁清晰，使用简体中文。"
+        5. 当用户提到备忘录、角色提升、目标计划、游戏攻略、经商心得或笔记时，先调用 `search_notes` 获取相关笔记摘要，需要完整内容时再调用 `get_note`；记录进度时优先使用 `update_note` 的 `append_content`。\n\
+        6. 如果用户发送了图片（如游戏截图、掉落截图、藏宝阁截图等），结合图片内容和本地账本工具一起回答，简洁清晰，使用简体中文。"
     );
     if !summary.trim().is_empty() {
         prompt.push_str("\n\n【此前对话的摘要记忆】\n");
@@ -420,7 +421,7 @@ pub async fn run_agent_turn(
             let parsed_args: Value = serde_json::from_str(&tc.arguments).unwrap_or(json!({}));
             let (ok, content) = match registry.access_of(&tc.name) {
                 Some(ToolAccess::ConfirmRequired) => {
-                    match describe_confirm_action(&tc.name, &parsed_args, builtin_names) {
+                    match describe_confirm_action(data_dir, &tc.name, &parsed_args, builtin_names) {
                         Err(e) => (false, json!({ "error": e }).to_string()),
                         Ok(summary) => {
                             let (tx, rx) = oneshot::channel::<(bool, String)>();
