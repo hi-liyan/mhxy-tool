@@ -12,7 +12,7 @@ import { CloudSyncCard } from "../components/CloudSyncCard";
 import type { HotkeyErrors } from "../useDesktop";
 
 type GoldInputMode = "ratio" | "unit";
-type SettingsTab = "cloud" | "rates" | "accounts" | "cbg" | "ai" | "hotkeys" | "data";
+export type SettingsTab = "cloud" | "rates" | "accounts" | "cbg" | "ai" | "hotkeys" | "data";
 
 const GOLD_MODE_KEY = "mhxy-gold-input-mode";
 const SETTINGS_TAB_KEY = "mhxy-settings-tab";
@@ -45,10 +45,29 @@ function loadSettingsTab(): SettingsTab {
   return "rates";
 }
 
-export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErrors }) {
+export default function SettingsPage({
+  hotkeyErrors,
+  focusTab,
+  onFocusTabHandled,
+}: {
+  hotkeyErrors: HotkeyErrors;
+  focusTab?: SettingsTab | null;
+  onFocusTabHandled?: () => void;
+}) {
   const { db, update, auth, syncStatus } = useStore();
   const { confirm, toast } = useUi();
-  const [tab, setTab] = useState<SettingsTab>(loadSettingsTab);
+  const [tab, setTab] = useState<SettingsTab>(focusTab ?? loadSettingsTab);
+
+  useEffect(() => {
+    if (!focusTab) return;
+    setTab(focusTab);
+    try {
+      localStorage.setItem(SETTINGS_TAB_KEY, focusTab);
+    } catch {
+      // ignore storage errors
+    }
+    onFocusTabHandled?.();
+  }, [focusTab, onFocusTabHandled]);
   const [goldMode, setGoldMode] = useState<GoldInputMode>(loadGoldMode);
   const [gold, setGold] = useState(toWan(db.settings.goldPrice));
   const [unitPrice, setUnitPrice] = useState(toUnitPrice(db.settings.goldPrice));

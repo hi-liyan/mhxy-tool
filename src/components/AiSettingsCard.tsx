@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ai, type AiConfigView, type AiProviderKind, type ThinkingEffort } from "../storage";
 import { useUi } from "./ui";
 
@@ -42,8 +42,28 @@ export function AiSettingsCard() {
   const [contextTokens, setContextTokens] = useState("128000");
   const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort>("default");
   const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [busy, setBusy] = useState(false);
+  const comboRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!modelDropdownOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (comboRef.current && !comboRef.current.contains(e.target as Node)) {
+        setModelDropdownOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [modelDropdownOpen]);
+
+  const filteredModels = useMemo(() => {
+    const q = model.trim().toLowerCase();
+    if (!q || availableModels.includes(model)) return availableModels;
+    const matched = availableModels.filter((m) => m.toLowerCase().includes(q));
+    return matched.length > 0 ? matched : availableModels;
+  }, [availableModels, model]);
 
   useEffect(() => {
     if (!ai.available) return;
@@ -122,6 +142,7 @@ export function AiSettingsCard() {
       if (list.length > 0 && !model.trim()) {
         setModel(list[0]);
       }
+      setModelDropdownOpen(list.length > 0);
       toast(`已获取 ${list.length} 个可用模型`);
     } catch (e) {
       toast(String(e), "err");
@@ -171,44 +192,6 @@ export function AiSettingsCard() {
 
         <div className="field">
           <label>
-            模型名称 <span className="muted">（发送图片需选视觉模型）</span>
-          </label>
-          <div className="row">
-            <input
-              list="ai-models-datalist"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              placeholder="gpt-4o-mini / deepseek-chat"
-            />
-            <button type="button" className="btn" disabled={fetchingModels || busy} onClick={fetchModels}>
-              {fetchingModels ? "获取中…" : "获取模型"}
-            </button>
-          </div>
-          <datalist id="ai-models-datalist">
-            {availableModels.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
-          {availableModels.length > 0 && (
-            <select
-              className="ai-model-select"
-              value={availableModels.includes(model) ? model : ""}
-              onChange={(e) => {
-                if (e.target.value) setModel(e.target.value);
-              }}
-            >
-              <option value="">从已获取的 {availableModels.length} 个模型中选择…</option>
-              {availableModels.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        <div className="field">
-          <label>
             API Key{" "}
             {view?.has_api_key && !clearKey && <span className="muted">（已配置：{view.api_key_masked}，留空不变）</span>}
           </label>
@@ -234,6 +217,62 @@ export function AiSettingsCard() {
                 {clearKey ? "恢复保留" : "清空"}
               </button>
             )}
+          </div>
+        </div>
+
+        <div className="field">
+          <label>
+            模型名称 <span className="muted">（发送图片需选视觉模型）</span>
+          </label>
+          <div className="row">
+            <div className="ai-model-combo" ref={comboRef}>
+              <input
+                value={model}
+                onFocus={() => {
+                  if (availableModels.length > 0) setModelDropdownOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setModelDropdownOpen(false);
+                }}
+                onChange={(e) => {
+                  setModel(e.target.value);
+                  if (availableModels.length > 0) setModelDropdownOpen(true);
+                }}
+                placeholder="gpt-4o-mini / deepseek-chat"
+              />
+              {availableModels.length > 0 && (
+                <button
+                  type="button"
+                  className="ai-model-combo-btn"
+                  title={`选择模型（共 ${availableModels.length} 个）`}
+                  aria-label="展开模型列表"
+                  onClick={() => setModelDropdownOpen((v) => !v)}
+                >
+                  ▾
+                </button>
+              )}
+              {modelDropdownOpen && filteredModels.length > 0 && (
+                <div className="ai-model-menu" data-tauri-drag-region="false">
+                  {filteredModels.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`ai-model-opt${m === model ? " active" : ""}`}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setModel(m);
+                        setModelDropdownOpen(false);
+                      }}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <button type="button" className="btn" disabled={fetchingModels || busy} onClick={fetchModels}>
+              {fetchingModels ? "获取中…" : "获取模型"}
+            </button>
           </div>
         </div>
 

@@ -1349,8 +1349,84 @@ nav button.active {
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 12px 16px;
 }
-.ai-model-select {
-  margin-top: 6px;
+.settings-form-grid > .field {
+  min-width: 0;
+}
+.settings-form-grid > .field .row {
+  min-width: 0;
+}
+.settings-form-grid > .field .row > input {
+  flex: 1;
+  min-width: 0;
+}
+.ai-model-combo {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.ai-model-combo input {
+  padding-right: 30px;
+}
+.ai-model-combo-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--gold);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+}
+.ai-model-combo-btn:hover {
+  background: var(--gold-pale);
+  color: var(--red-deep);
+}
+.ai-model-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  max-height: 220px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--panel);
+  border: var(--border-hover);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ai-model-opt {
+  text-align: left;
+  width: 100%;
+  flex-shrink: 0;
+  padding: 6px 9px;
+  font-size: 13px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-model-opt:hover {
+  background: var(--panel-2);
+}
+.ai-model-opt.active {
+  background: var(--gold-pale);
+  color: var(--red-deep);
+  font-weight: 600;
 }
 .ai-ctx-meta {
   display: flex;
@@ -1492,6 +1568,8 @@ nav button.active {
   background: var(--panel-2);
   color: var(--muted);
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .notes-tag-chip.active {
   background: var(--gold-pale);
@@ -4524,6 +4602,48 @@ nav button.active {
 }
 
 /* ---------- AI 助手 ---------- */
+@keyframes aiBlink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0.15;
+  }
+}
+@keyframes aiPulse {
+  0%, 100% {
+    transform: scale(0.85);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 1;
+  }
+}
+.ai-stream-cursor {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 2px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: var(--red);
+  animation: aiBlink 0.9s ease-in-out infinite;
+  vertical-align: middle;
+}
+.ai-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+}
+.ai-thinking-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gold);
+  animation: aiPulse 1.2s ease-in-out infinite;
+}
 .page.ai-page {
   height: 100%;
   padding: 10px 14px;

@@ -132,6 +132,9 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
   activeIdRef.current = activeId;
   const showScrollBottomRef = useRef(showScrollBottom);
   showScrollBottomRef.current = showScrollBottom;
+  // 60fps 流式缓冲：把突发 chunk 平滑拆分输出，避免块状跳变和频繁重渲染
+  const streamBufRef = useRef<Map<string, { assistantMsgId: string; pending: string }>>(new Map());
+  const streamRafRef = useRef<number | null>(null);
 
   const builtinNames = useMemo(() => {
     const map: Record<string, string> = {};
@@ -226,19 +229,72 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
 
   useEffect(() => {
     if (!ai.available) return;
+
+    const tickStream = () => {
+      streamRafRef.current = null;
+      const buf = streamBufRef.current;
+      if (buf.size === 0) return;
+
+      const patches: { sessionId: string; assistantMsgId: string; chunk: string }[] = [];
+      for (const [sid, entry] of buf.entries()) {
+        if (!entry.pending) {
+          buf.delete(sid);
+          continue;
+        }
+        const chars = Array.from(entry.pending);
+        const take =
+          chars.length <= 12
+            ? Math.min(chars.length, 2)
+            : Math.min(chars.length, Math.max(3, Math.ceil(chars.length / 6)));
+        const chunk = chars.slice(0, take).join("");
+        const rest = chars.slice(take).join("");
+        if (rest) entry.pending = rest;
+        else buf.delete(sid);
+        patches.push({ sessionId: sid, assistantMsgId: entry.assistantMsgId, chunk });
+      }
+
+      if (patches.length > 0) {
+        setLiveBySession((prev) => {
+          const next = { ...prev };
+          for (const p of patches) {
+            const cur = next[p.sessionId] ?? { assistantMsgId: p.assistantMsgId, content: "", toolCalls: [] };
+            next[p.sessionId] = { ...cur, content: cur.content + p.chunk };
+          }
+          return next;
+        });
+      }
+
+      if (buf.size > 0) {
+        streamRafRef.current = window.requestAnimationFrame(tickStream);
+      }
+    };
+
+    const scheduleTick = () => {
+      if (streamRafRef.current === null) {
+        streamRafRef.current = window.requestAnimationFrame(tickStream);
+      }
+    };
+
     const unlistenPromise = listen<AiStreamEvent>(ai.EVENT, (ev) => {
       const p = ev.payload;
       if (p.type === "started") {
+        streamBufRef.current.delete(p.session_id);
         setLiveBySession((prev) => ({
           ...prev,
           [p.session_id]: { assistantMsgId: p.assistant_msg_id, content: "", toolCalls: [] },
         }));
         ai.listSessions().then(setSessions).catch(() => {});
       } else if (p.type === "delta") {
-        setLiveBySession((prev) => {
-          const cur = prev[p.session_id] ?? { assistantMsgId: p.assistant_msg_id, content: "", toolCalls: [] };
-          return { ...prev, [p.session_id]: { ...cur, content: cur.content + p.chunk } };
-        });
+        const cur = streamBufRef.current.get(p.session_id);
+        if (cur) {
+          cur.pending += p.chunk;
+        } else {
+          streamBufRef.current.set(p.session_id, {
+            assistantMsgId: p.assistant_msg_id,
+            pending: p.chunk,
+          });
+        }
+        scheduleTick();
       } else if (p.type === "tool_start") {
         setLiveBySession((prev) => {
           const cur = prev[p.session_id] ?? { assistantMsgId: p.assistant_msg_id, content: "", toolCalls: [] };
@@ -295,6 +351,7 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
         ai.listSessions().then(setSessions).catch(() => {});
         toast("上下文较长，已自动摘要压缩");
       } else if (p.type === "done" || p.type === "error") {
+        streamBufRef.current.delete(p.session_id);
         setLiveBySession((prev) => {
           const next = { ...prev };
           delete next[p.session_id];
@@ -310,6 +367,10 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
       }
     });
     return () => {
+      if (streamRafRef.current !== null) {
+        window.cancelAnimationFrame(streamRafRef.current);
+        streamRafRef.current = null;
+      }
       unlistenPromise.then((u) => u());
     };
   }, [toast]);
@@ -329,7 +390,13 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
   }, []);
 
   useEffect(() => {
-    if (!showScrollBottomRef.current) {
+    if (showScrollBottomRef.current) return;
+    const el = messagesRef.current;
+    if (!el) return;
+    // 流式输出时直接贴底，避免连续调用 smooth scroll 互相打断造成抖动
+    if (live?.content) {
+      el.scrollTop = el.scrollHeight;
+    } else {
       chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
   }, [session?.id, session?.messages.length, live?.content, live?.toolCalls.length]);
@@ -954,9 +1021,15 @@ function MessageBubble({
         {isUser ? (
           msg.content
         ) : msg.content ? (
-          <Markdown text={msg.content} />
+          <>
+            <Markdown text={msg.content} />
+            {streaming && <span className="ai-stream-cursor" aria-hidden="true" />}
+          </>
         ) : streaming ? (
-          <span className="muted">{pendingConfirm ? "等待确认…" : "思考中…"}</span>
+          <span className="ai-thinking">
+            <span className="ai-thinking-dot" />
+            {pendingConfirm ? "等待确认…" : "思考中…"}
+          </span>
         ) : null}
       </div>
       {!isUser && !streaming && (msg.content || canRegenerate) && (

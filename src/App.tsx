@@ -15,7 +15,7 @@ import ItemsPage from "./pages/ItemsPage";
 import NotesPage from "./pages/NotesPage";
 import ToolsPage from "./pages/ToolsPage";
 import AiPage from "./pages/AiPage";
-import SettingsPage from "./pages/SettingsPage";
+import SettingsPage, { type SettingsTab } from "./pages/SettingsPage";
 import { useDesktop } from "./useDesktop";
 import { desktop } from "./storage";
 import { FirstLoginMergeModal, formatSyncStatusLabel } from "./components/CloudSyncCard";
@@ -50,6 +50,7 @@ export default function App() {
   const now = useNow(1000);
   const active = db.sessions.find((s) => s.endAt === null);
   const [focusSessionId, setFocusSessionId] = useState<string | null>(null);
+  const [focusSettingsTab, setFocusSettingsTab] = useState<SettingsTab | null>(null);
   // 进入程序时提醒今日及 2 天内临近的未完成待办
   const remindedRef = useRef(false);
   useEffect(() => {
@@ -184,12 +185,22 @@ export default function App() {
           )}
           {visited.has("ai") && (
             <PageTransition active={page === "ai"}>
-              <AiPage active={page === "ai"} onGoSettings={() => navigate("settings")} />
+              <AiPage
+                active={page === "ai"}
+                onGoSettings={() => {
+                  setFocusSettingsTab("ai");
+                  navigate("settings");
+                }}
+              />
             </PageTransition>
           )}
           {visited.has("settings") && (
             <PageTransition active={page === "settings"}>
-              <SettingsPage hotkeyErrors={hotkeyErrors} />
+              <SettingsPage
+                hotkeyErrors={hotkeyErrors}
+                focusTab={focusSettingsTab}
+                onFocusTabHandled={() => setFocusSettingsTab(null)}
+              />
             </PageTransition>
           )}
         </main>
