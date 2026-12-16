@@ -344,10 +344,17 @@ function SessionAccounts({ session }: { session: Session }) {
           const on = isAccountOnline(a);
           const at = changedAt(a);
           return (
-            <button key={a.id} className={`account ${on ? "on" : ""}`} onClick={() => toggle(a)} title={on ? "点击让这个号下线" : "点击让这个号重新上线"}>
+            <button
+              key={a.id}
+              className={`account account-slot ${on ? "on" : ""}`}
+              onClick={() => toggle(a)}
+              title={on ? "点击让这个号下线" : "点击让这个号重新上线"}
+            >
               <span className="check">{on ? "✓" : ""}</span>
-              {a.name}
-              {at && <span className="account-at">{at}</span>}
+              <span className="account-meta">
+                <span className="account-name">{a.name}</span>
+                <span className="account-at">{at ?? (on ? "在线中" : "已下线")}</span>
+              </span>
             </button>
           );
         })}

@@ -3718,9 +3718,28 @@ nav button.active {
 }
 
 /* ---------- 场次中途上下线 ---------- */
+.account-slot {
+  min-width: 112px;
+  padding: 6px 14px;
+  border-radius: var(--radius);
+  justify-content: flex-start;
+  flex-shrink: 0;
+}
+.account-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.25;
+}
+.account-name {
+  white-space: nowrap;
+}
 .account-at {
-  font-size: 12px;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 11px;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .add-accounts {
   margin-top: 10px;
