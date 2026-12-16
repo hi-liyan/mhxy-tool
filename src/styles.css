@@ -1224,6 +1224,133 @@ nav button.active {
 }
 
 /* ---------- 笔记页 ---------- */
+.page.settings-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  max-width: none;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 12px 18px 14px;
+}
+.settings-shell {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 10px;
+  margin-bottom: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.settings-nav-title {
+  padding: 2px 6px 4px;
+}
+.settings-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+.settings-nav-item {
+  text-align: left;
+  width: 100%;
+  flex-shrink: 0;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out);
+}
+.settings-nav-item:hover:not(.active) {
+  background: rgba(255, 251, 241, 0.7);
+  border-color: rgba(184, 135, 58, 0.24);
+}
+.settings-nav-item.active {
+  background: var(--gold-pale);
+  border-color: var(--red);
+}
+.settings-nav-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.settings-nav-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--red-deep);
+}
+.settings-nav-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.settings-nav-badge.muted {
+  color: var(--muted);
+  background: var(--panel-2);
+}
+.settings-nav-badge.ok {
+  color: var(--gain);
+  background: rgba(46, 125, 75, 0.1);
+}
+.settings-nav-badge.warn {
+  color: var(--loss);
+  background: rgba(192, 57, 43, 0.1);
+}
+.settings-nav-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.settings-nav-desc {
+  font-size: 11px;
+  color: var(--muted);
+}
+.settings-content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+.settings-content-inner {
+  max-width: 860px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.settings-content-inner > .card {
+  margin-bottom: 0;
+}
+@media (max-width: 860px) {
+  .settings-shell {
+    grid-template-columns: 180px minmax(0, 1fr);
+    gap: 10px;
+  }
+}
+
 .page.notes-page {
   display: flex;
   flex-direction: column;

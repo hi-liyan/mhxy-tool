@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
 import { WanInput, useUi } from "../components/ui";
-import { backupDB, getDataDir, openDataDir } from "../storage";
+import { ai, backupDB, cbg, getDataDir, openDataDir } from "../storage";
 import { fmtCoin, fmtDateTime, fmtPoints, fromUnitPrice, fromWan, stampNow, toUnitPrice, toWan, uid } from "../utils";
 import { CbgPanel } from "../components/CbgPanel";
 import { applyGold, useGoldRefresh } from "../components/gold";
@@ -12,8 +12,20 @@ import { CloudSyncCard } from "../components/CloudSyncCard";
 import type { HotkeyErrors } from "../useDesktop";
 
 type GoldInputMode = "ratio" | "unit";
+type SettingsTab = "cloud" | "rates" | "accounts" | "cbg" | "ai" | "hotkeys" | "data";
 
 const GOLD_MODE_KEY = "mhxy-gold-input-mode";
+const SETTINGS_TAB_KEY = "mhxy-settings-tab";
+
+const SETTINGS_TABS: { key: SettingsTab; label: string; desc: string }[] = [
+  { key: "cloud", label: "云同步与账号", desc: "登录状态与云端同步" },
+  { key: "rates", label: "金价与点卡", desc: "梦幻币汇率与点卡消耗" },
+  { key: "accounts", label: "账号管理", desc: "多开角色列表与排序" },
+  { key: "cbg", label: "藏宝阁", desc: "区服绑定与登录会话" },
+  { key: "ai", label: "AI 助手", desc: "模型协议、密钥与阈值" },
+  { key: "hotkeys", label: "全局快捷键", desc: "唤出小窗与显示隐藏" },
+  { key: "data", label: "数据与备份", desc: "本地目录与手动备份" },
+];
 
 function loadGoldMode(): GoldInputMode {
   try {
@@ -23,19 +35,83 @@ function loadGoldMode(): GoldInputMode {
   }
 }
 
+function loadSettingsTab(): SettingsTab {
+  try {
+    const raw = localStorage.getItem(SETTINGS_TAB_KEY) as SettingsTab | null;
+    if (raw && SETTINGS_TABS.some((t) => t.key === raw)) return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return "rates";
+}
+
 export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErrors }) {
-  const { db, update } = useStore();
+  const { db, update, auth, syncStatus } = useStore();
   const { confirm, toast } = useUi();
+  const [tab, setTab] = useState<SettingsTab>(loadSettingsTab);
   const [goldMode, setGoldMode] = useState<GoldInputMode>(loadGoldMode);
   const [gold, setGold] = useState(toWan(db.settings.goldPrice));
   const [unitPrice, setUnitPrice] = useState(toUnitPrice(db.settings.goldPrice));
   const [pointsPerYuan, setPointsPerYuan] = useState(String(db.settings.pointsPerYuan));
   const [pointsPerHour, setPointsPerHour] = useState(String(db.settings.pointsPerHour));
   const [dataDir, setDataDir] = useState("");
+  const [cbgLoggedIn, setCbgLoggedIn] = useState<boolean | null>(null);
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
 
   useEffect(() => {
     getDataDir().then(setDataDir).catch((e) => setDataDir(String(e)));
   }, []);
+
+  useEffect(() => {
+    if (!cbg.available) return;
+    cbg.status().then((st) => setCbgLoggedIn(st.logged_in)).catch(() => setCbgLoggedIn(false));
+  }, [tab]);
+
+  useEffect(() => {
+    if (!ai.available) return;
+    const refreshAi = () => {
+      ai.getConfig()
+        .then((c) => {
+          setAiConfigured(c.provider === "ollama" ? Boolean(c.base_url && c.model) : c.has_api_key && Boolean(c.base_url && c.model));
+        })
+        .catch(() => setAiConfigured(false));
+    };
+    refreshAi();
+    window.addEventListener("mhxy-ai-config-updated", refreshAi);
+    return () => window.removeEventListener("mhxy-ai-config-updated", refreshAi);
+  }, [tab]);
+
+  const tabStatus = (key: SettingsTab): { label: string; tone: "ok" | "warn" | "muted" } | null => {
+    if (key === "cloud") {
+      if (!auth) return { label: "未登录", tone: "muted" };
+      if (syncStatus === "auth_expired" || syncStatus === "conflict") return { label: "需处理", tone: "warn" };
+      if (syncStatus === "offline" || syncStatus === "pending") return { label: "待同步", tone: "warn" };
+      return { label: "已登录", tone: "ok" };
+    }
+    if (key === "cbg") {
+      if (!cbg.available) return { label: "桌面端", tone: "muted" };
+      if (cbgLoggedIn === null) return null;
+      return cbgLoggedIn ? { label: "已登录", tone: "ok" } : { label: "未登录", tone: "warn" };
+    }
+    if (key === "ai") {
+      if (!ai.available) return { label: "桌面端", tone: "muted" };
+      if (aiConfigured === null) return null;
+      return aiConfigured ? { label: "已配置", tone: "ok" } : { label: "未配置", tone: "muted" };
+    }
+    if (key === "accounts") {
+      return { label: `${db.accounts.length}个`, tone: "muted" };
+    }
+    return null;
+  };
+
+  const selectTab = (next: SettingsTab) => {
+    setTab(next);
+    try {
+      localStorage.setItem(SETTINGS_TAB_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const setMode = (mode: GoldInputMode) => {
     setGoldMode(mode);
@@ -104,12 +180,42 @@ export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErr
     });
 
   return (
-    <div className="page">
-      <h1>设置</h1>
+    <div className="page settings-page">
+      <div className="settings-shell">
+        <aside className="card settings-nav" data-tauri-drag-region="false">
+          <div className="ai-sidebar-title settings-nav-title">设置</div>
+          <div className="settings-nav-list">
+            {SETTINGS_TABS.map((item) => {
+              const badge = tabStatus(item.key);
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={`settings-nav-item${tab === item.key ? " active" : ""}`}
+                  onClick={() => selectTab(item.key)}
+                >
+                  <div className="settings-nav-top">
+                    <span className="settings-nav-label">{item.label}</span>
+                    {badge && (
+                      <span className={`settings-nav-badge ${badge.tone}`}>
+                        {badge.tone !== "muted" && <span className="settings-nav-dot" />}
+                        {badge.label}
+                      </span>
+                    )}
+                  </div>
+                  <span className="settings-nav-desc">{item.desc}</span>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
 
-      <div className="settings-grid">
-        <CloudSyncCard />
-        <section className="card span-2">
+        <div className="settings-content" data-tauri-drag-region="false">
+          <div className="settings-content-inner">
+            {tab === "cloud" && <CloudSyncCard />}
+
+            {tab === "rates" && (
+              <section className="card">
         <div className="card-head">
           <h2>金价与点卡</h2>
           <div className="seg small-seg" role="group" aria-label="金价输入方式">
@@ -217,20 +323,26 @@ export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErr
           </div>
         )}
       </section>
+            )}
 
-      <section className="card">
-        <h2>藏宝阁</h2>
-        <CbgPanel />
-      </section>
+            {tab === "cbg" && (
+              <section className="card">
+                <h2>藏宝阁</h2>
+                <CbgPanel />
+              </section>
+            )}
 
-      <section className="card">
-        <h2>全局快捷键</h2>
-        <HotkeySettings errors={hotkeyErrors} />
-      </section>
+            {tab === "hotkeys" && (
+              <section className="card">
+                <h2>全局快捷键</h2>
+                <HotkeySettings errors={hotkeyErrors} />
+              </section>
+            )}
 
-      <AiSettingsCard />
+            {tab === "ai" && <AiSettingsCard />}
 
-      <section className="card">
+            {tab === "accounts" && (
+              <section className="card">
         <div className="card-head">
           <h2>账号</h2>
           <button
@@ -283,8 +395,10 @@ export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErr
           ))}
         </div>
       </section>
+            )}
 
-      <section className="card">
+            {tab === "data" && (
+              <section className="card">
         <h2>数据</h2>
         <p className="muted small">所有数据保存在本地目录（data.json），备份在其中的 backups 文件夹：</p>
         <code className="path" data-tauri-drag-region="false">{dataDir}</code>
@@ -304,6 +418,9 @@ export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErr
           </button>
         </div>
       </section>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );
