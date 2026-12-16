@@ -92,12 +92,6 @@ jobs:
           } | Set-Content -Encoding utf8 .release/SHA256SUMS.txt
           Move-Item .release/SHA256SUMS.txt .release/assets/
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-x86_64-${{ steps.version.outputs.version }}
-          path: .release/assets/*
-          if-no-files-found: error
-
       - name: Commit versions and push release tag
         env:
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
