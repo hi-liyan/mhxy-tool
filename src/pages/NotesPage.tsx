@@ -543,7 +543,17 @@ export default function NotesPage({ active }: { active: boolean }) {
                   ))}
                 </select>
 
-                <div className="notes-tags-editor">
+                <div
+                  className="notes-tags-editor"
+                  onWheel={(e) => {
+                    const el = e.currentTarget;
+                    if (el.scrollWidth <= el.clientWidth) return;
+                    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                      e.preventDefault();
+                      el.scrollLeft += e.deltaY;
+                    }
+                  }}
+                >
                   {tags.map((t) => (
                     <button
                       key={t}

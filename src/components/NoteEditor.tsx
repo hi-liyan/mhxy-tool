@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type WheelEvent } from "react";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
@@ -117,9 +117,23 @@ export function NoteEditor({ noteKey, value, onChange }: NoteEditorProps) {
     fn();
   };
 
+  const handleHorizontalWheel = (e: WheelEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (el.scrollWidth <= el.clientWidth) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    }
+  };
+
   return (
     <div className="note-tiptap-wrap" data-tauri-drag-region="false">
-      <div className="note-tiptap-toolbar" role="toolbar" aria-label="Markdown 格式工具栏">
+      <div
+        className="note-tiptap-toolbar"
+        role="toolbar"
+        aria-label="Markdown 格式工具栏"
+        onWheel={handleHorizontalWheel}
+      >
         <button
           type="button"
           className="note-tb-btn"
@@ -265,7 +279,12 @@ export function NoteEditor({ noteKey, value, onChange }: NoteEditorProps) {
       </div>
 
       {activeState?.inTable && (
-        <div className="note-tiptap-tablebar" role="toolbar" aria-label="表格操作">
+        <div
+          className="note-tiptap-tablebar"
+          role="toolbar"
+          aria-label="表格操作"
+          onWheel={handleHorizontalWheel}
+        >
           <span className="note-tb-label">表格</span>
           <button type="button" className="note-tb-btn" onClick={run(() => editor.chain().focus().addRowBefore().run())}>
             上方插行

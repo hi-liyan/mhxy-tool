@@ -1,4 +1,4 @@
-use super::config::{AiConfig, AiProviderKind};
+use super::config::{AiConfig, AiProviderKind, ThinkingEffort};
 use super::sessions::AiImage;
 use super::tools::ToolDefinition;
 use reqwest::Client;
@@ -66,6 +66,144 @@ fn parse_data_url(data_url: &str) -> Option<(String, String)> {
         return None;
     }
     Some((media_type.to_string(), data.to_string()))
+}
+
+fn openai_models_endpoint(cfg: &AiConfig) -> String {
+    let base = cfg
+        .base_url
+        .trim()
+        .trim_end_matches('/')
+        .trim_end_matches("/chat/completions");
+    if cfg.provider == AiProviderKind::Ollama && !base.ends_with("/v1") {
+        format!("{base}/v1/models")
+    } else {
+        format!("{base}/models")
+    }
+}
+
+fn anthropic_models_endpoint(cfg: &AiConfig) -> String {
+    let base = cfg
+        .base_url
+        .trim()
+        .trim_end_matches('/')
+        .trim_end_matches("/messages");
+    if base.ends_with("/v1") {
+        format!("{base}/models")
+    } else {
+        format!("{base}/v1/models")
+    }
+}
+
+pub async fn list_models(client: &Client, cfg: &AiConfig) -> Result<Vec<String>, String> {
+    let base = cfg.base_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("请先填写 Base URL".into());
+    }
+    if cfg.provider != AiProviderKind::Ollama && cfg.api_key.trim().is_empty() {
+        return Err("请先填写 API Key".into());
+    }
+
+    let mut models: Vec<String> = Vec::new();
+    match cfg.provider {
+        AiProviderKind::Anthropic => {
+            let url = anthropic_models_endpoint(cfg);
+            let resp = client
+                .get(&url)
+                .header("x-api-key", cfg.api_key.trim())
+                .header("anthropic-version", "2023-06-01")
+                .send()
+                .await
+                .map_err(|e| format!("获取模型列表失败: {e}"))?;
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                return Err(format!("获取模型列表失败（HTTP {status}）: {text}"));
+            }
+            let val: Value =
+                serde_json::from_str(&text).map_err(|e| format!("解析模型列表响应失败: {e}"))?;
+            if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                        let clean = id.trim();
+                        if !clean.is_empty() {
+                            models.push(clean.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        AiProviderKind::Openai | AiProviderKind::Ollama => {
+            let url = openai_models_endpoint(cfg);
+            let mut req = client.get(&url);
+            if !cfg.api_key.trim().is_empty() {
+                req = req.bearer_auth(cfg.api_key.trim());
+            }
+            let resp = req.send().await;
+            let mut fetched = false;
+            if let Ok(r) = resp {
+                let status = r.status();
+                let text = r.text().await.unwrap_or_default();
+                if status.is_success() {
+                    if let Ok(val) = serde_json::from_str::<Value>(&text) {
+                        if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+                            for item in arr {
+                                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                                    let clean = id.trim();
+                                    if !clean.is_empty() {
+                                        models.push(clean.to_string());
+                                    }
+                                }
+                            }
+                            fetched = true;
+                        }
+                    }
+                } else if cfg.provider == AiProviderKind::Openai {
+                    return Err(format!("获取模型列表失败（HTTP {status}）: {text}"));
+                }
+            } else if let Err(e) = resp {
+                if cfg.provider == AiProviderKind::Openai {
+                    return Err(format!("获取模型列表失败: {e}"));
+                }
+            }
+
+            // Ollama 回退原生 /api/tags
+            if !fetched && cfg.provider == AiProviderKind::Ollama {
+                let root = base
+                    .trim_end_matches("/v1")
+                    .trim_end_matches("/chat/completions");
+                let tags_url = format!("{root}/api/tags");
+                let resp = client
+                    .get(&tags_url)
+                    .send()
+                    .await
+                    .map_err(|e| format!("获取 Ollama 模型列表失败: {e}"))?;
+                let status = resp.status();
+                let text = resp.text().await.unwrap_or_default();
+                if !status.is_success() {
+                    return Err(format!("获取 Ollama 模型列表失败（HTTP {status}）: {text}"));
+                }
+                let val: Value = serde_json::from_str(&text)
+                    .map_err(|e| format!("解析 Ollama 模型列表失败: {e}"))?;
+                if let Some(arr) = val.get("models").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                            let clean = name.trim();
+                            if !clean.is_empty() {
+                                models.push(clean.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    models.sort();
+    models.dedup();
+    if models.is_empty() {
+        return Err("接口未返回可用模型，请手动输入模型名称".into());
+    }
+    Ok(models)
 }
 
 pub async fn test_connection(client: &Client, cfg: &AiConfig) -> Result<String, String> {
@@ -219,6 +357,12 @@ where
         "messages": api_msgs,
         "stream": true
     });
+    match cfg.thinking_effort {
+        ThinkingEffort::Default => {}
+        ThinkingEffort::Low => body["reasoning_effort"] = json!("low"),
+        ThinkingEffort::Medium => body["reasoning_effort"] = json!("medium"),
+        ThinkingEffort::High => body["reasoning_effort"] = json!("high"),
+    }
     if !tools.is_empty() {
         body["tools"] = Value::Array(
             tools
@@ -428,6 +572,19 @@ where
         "messages": api_msgs,
         "stream": true
     });
+    let budget = match cfg.thinking_effort {
+        ThinkingEffort::Default => None,
+        ThinkingEffort::Low => Some(2_048),
+        ThinkingEffort::Medium => Some(8_192),
+        ThinkingEffort::High => Some(16_384),
+    };
+    if let Some(budget_tokens) = budget {
+        body["thinking"] = json!({
+            "type": "enabled",
+            "budget_tokens": budget_tokens
+        });
+        body["max_tokens"] = json!(budget_tokens + 4_096);
+    }
     if !tools.is_empty() {
         body["tools"] = Value::Array(
             tools

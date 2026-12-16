@@ -1336,13 +1336,38 @@ nav button.active {
   padding-right: 4px;
 }
 .settings-content-inner {
-  max-width: 860px;
+  max-width: 1080px;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 .settings-content-inner > .card {
   margin-bottom: 0;
+}
+.settings-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px 16px;
+}
+.ai-model-select {
+  margin-top: 6px;
+}
+.ai-ctx-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.ai-ctx-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.ai-ctx-chips .chip.active {
+  background: var(--gold-pale);
+  border-color: var(--line-strong);
+  color: var(--red-deep);
+  font-weight: 600;
 }
 @media (max-width: 860px) {
   .settings-shell {
@@ -1717,11 +1742,17 @@ nav button.active {
   flex-wrap: nowrap;
   overflow-x: auto;
   overflow-y: hidden;
+  scrollbar-width: none;
   gap: 2px;
   padding: 5px 10px;
   background: var(--panel-2);
   border-bottom: var(--border-soft);
   flex-shrink: 0;
+}
+.note-tiptap-toolbar::-webkit-scrollbar,
+.note-tiptap-tablebar::-webkit-scrollbar,
+.notes-tags-editor::-webkit-scrollbar {
+  display: none;
 }
 .note-tb-btn {
   padding: 2px 7px;

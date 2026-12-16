@@ -227,7 +227,7 @@ export default function SettingsPage({ hotkeyErrors }: { hotkeyErrors: HotkeyErr
             </button>
           </div>
         </div>
-        <div className="grid-3">
+        <div className="settings-form-grid">
           {goldMode === "ratio" ? (
             <div className="field">
               <label>金价：1 元 = 多少梦幻币</label>

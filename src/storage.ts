@@ -252,6 +252,7 @@ export async function openReportDir(): Promise<void> {
 // ---------- AI 助手 ----------
 
 export type AiProviderKind = "openai" | "anthropic" | "ollama";
+export type ThinkingEffort = "default" | "low" | "medium" | "high";
 
 export interface AiConfigView {
   provider: AiProviderKind;
@@ -259,6 +260,8 @@ export interface AiConfigView {
   model: string;
   has_api_key: boolean;
   api_key_masked: string;
+  context_window_tokens: number;
+  thinking_effort: ThinkingEffort;
   compact_threshold_chars: number;
 }
 
@@ -267,6 +270,8 @@ export interface AiConfigInput {
   base_url: string;
   api_key: string | null;
   model: string;
+  context_window_tokens?: number;
+  thinking_effort?: ThinkingEffort;
   compact_threshold_chars?: number;
 }
 
@@ -333,6 +338,8 @@ export const ai = {
   saveConfig: async (input: AiConfigInput) => (requireTauri(AI_LABEL), invoke<AiConfigView>("ai_save_config", { input })),
   testConnection: async (input?: AiConfigInput) =>
     (requireTauri(AI_LABEL), invoke<string>("ai_test_connection", { input: input ?? null })),
+  listModels: async (input?: AiConfigInput) =>
+    (requireTauri(AI_LABEL), invoke<string[]>("ai_list_models", { input: input ?? null })),
   listSessions: async () => (requireTauri(AI_LABEL), invoke<AiSessionSummary[]>("ai_list_sessions")),
   getSession: async (sessionId: string) => (requireTauri(AI_LABEL), invoke<AiSession>("ai_get_session", { sessionId })),
   createSession: async (title?: string) => (requireTauri(AI_LABEL), invoke<AiSession>("ai_create_session", { title: title ?? null })),

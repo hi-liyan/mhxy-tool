@@ -6,7 +6,9 @@ mod sessions;
 mod tools;
 
 use crate::data_dir;
-use config::{load_config, save_config, AiConfig, AiConfigInput, AiConfigView};
+use config::{
+    derive_compact_threshold_chars, load_config, save_config, AiConfig, AiConfigInput, AiConfigView,
+};
 use reqwest::Client;
 use sessions::{
     create_session, delete_session, get_session, list_sessions, pop_for_regenerate, rename_session,
@@ -61,21 +63,57 @@ pub async fn ai_test_connection(
     let dir = data_dir(&app)?;
     let saved = load_config(&dir)?;
     let cfg = match input {
-        Some(inp) => AiConfig {
-            provider: inp.provider,
-            base_url: inp.base_url.trim().trim_end_matches('/').to_string(),
-            api_key: inp
-                .api_key
-                .map(|k| k.trim().to_string())
-                .unwrap_or(saved.api_key),
-            model: inp.model.trim().to_string(),
-            compact_threshold_chars: inp
-                .compact_threshold_chars
-                .unwrap_or(saved.compact_threshold_chars),
-        },
+        Some(inp) => {
+            let context_window_tokens = inp
+                .context_window_tokens
+                .unwrap_or(saved.context_window_tokens);
+            AiConfig {
+                provider: inp.provider,
+                base_url: inp.base_url.trim().trim_end_matches('/').to_string(),
+                api_key: inp
+                    .api_key
+                    .map(|k| k.trim().to_string())
+                    .unwrap_or(saved.api_key),
+                model: inp.model.trim().to_string(),
+                context_window_tokens,
+                thinking_effort: inp.thinking_effort.unwrap_or(saved.thinking_effort),
+                compact_threshold_chars: derive_compact_threshold_chars(context_window_tokens),
+            }
+        }
         None => saved,
     };
     provider::test_connection(&state.client, &cfg).await
+}
+
+#[tauri::command]
+pub async fn ai_list_models(
+    app: AppHandle,
+    state: State<'_, AiState>,
+    input: Option<AiConfigInput>,
+) -> Result<Vec<String>, String> {
+    let dir = data_dir(&app)?;
+    let saved = load_config(&dir)?;
+    let cfg = match input {
+        Some(inp) => {
+            let context_window_tokens = inp
+                .context_window_tokens
+                .unwrap_or(saved.context_window_tokens);
+            AiConfig {
+                provider: inp.provider,
+                base_url: inp.base_url.trim().trim_end_matches('/').to_string(),
+                api_key: inp
+                    .api_key
+                    .map(|k| k.trim().to_string())
+                    .unwrap_or(saved.api_key),
+                model: inp.model.trim().to_string(),
+                context_window_tokens,
+                thinking_effort: inp.thinking_effort.unwrap_or(saved.thinking_effort),
+                compact_threshold_chars: derive_compact_threshold_chars(context_window_tokens),
+            }
+        }
+        None => saved,
+    };
+    provider::list_models(&state.client, &cfg).await
 }
 
 #[tauri::command]
