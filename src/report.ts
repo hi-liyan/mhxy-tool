@@ -1,19 +1,46 @@
 /**
- * 战报分享图：汇总场次数据并用 Canvas 绘制成 PNG。
- * 颜色取自 styles.css 的 CSS 变量，高价值掉落沿用图表配色 VIZ.windfall。
+ * 战报海报：汇总场次数据并用 Canvas 绘制成高信息密度、去卡片化的 PNG。
+ * Logo 与品牌头尾为固定模板，其余数据模块支持按需勾选显示。
  */
 import type { Item, Session } from "./types";
 import { itemStats, perHour } from "./analysis";
 import { accountHours } from "./sessionTime";
 import { VIZ } from "./components/charts";
 import { fmtCoin, fmtDateTime, fmtDuration, fmtPoints, sessionStats, sumStats } from "./utils";
+import mhxyLogo from "./assets/mhxy-logo.png";
 
 export interface ReportOptions {
-  /** 显示账号名（单场战报） */
+  /** 人民币折算（按当前金价） */
+  showYuan: boolean;
+  /** 时均净收益 */
+  showHourly: boolean;
+  /** 基础数据：时长 / 场次 / 号·小时 */
+  showBasic: boolean;
+  /** 收支明细：点卡 / 梦幻币 / 物品估值 */
+  showFinance: boolean;
+  /** 收入构成比例条 */
+  showBreakdown: boolean;
+  /** 参与角色（单场/多场去重汇总） */
   showAccounts: boolean;
-  /** 显示出货明细 */
+  /** 出货明细（多列高密度网格） */
   showItems: boolean;
+  /** 页脚金价快照 */
+  showGoldPrice: boolean;
+  /** 页眉区服名（若已绑定藏宝阁区服） */
+  showServer: boolean;
 }
+
+export const DEFAULT_REPORT_OPTIONS: ReportOptions = {
+  showYuan: true,
+  showHourly: true,
+  showBasic: true,
+  showFinance: true,
+  showBreakdown: true,
+  showAccounts: true,
+  showItems: true,
+  showGoldPrice: true,
+  showServer: true,
+};
 
 export interface ReportItem {
   name: string;
@@ -26,6 +53,8 @@ export interface ReportItem {
 export interface ReportData {
   title: string;
   rangeText: string;
+  serverName: string | null;
+  goldPrice: number;
   profit: number;
   hourly: number | null;
   duration: number;
@@ -33,25 +62,64 @@ export interface ReportData {
   accountHours: number;
   cost: number;
   coinIncome: number;
+  regularIncome: number;
+  windfallIncome: number;
   itemIncome: number;
-  accounts: string[] | null;
+  accounts: string[];
   items: ReportItem[];
+  totalItemKinds: number;
   moreItems: number;
+  moreItemsValue: number;
+  opts: ReportOptions;
 }
 
-const MAX_ITEMS = 6;
+const MAX_ITEMS = 18;
 
 export function buildReport(
-  { title, rangeText, sessions, single }: { title: string; rangeText: string; sessions: Session[]; single: boolean },
+  {
+    title,
+    rangeText,
+    sessions,
+    serverName = null,
+    goldPrice = 0,
+  }: {
+    title: string;
+    rangeText: string;
+    sessions: Session[];
+    single: boolean;
+    serverName?: string | null;
+    goldPrice?: number;
+  },
   items: Item[],
   threshold: number,
   opts: ReportOptions,
 ): ReportData {
   const total = sumStats(sessions.map((s) => sessionStats(s)));
-  const stats = opts.showItems ? itemStats(sessions, threshold) : [];
+  const allStats = itemStats(sessions, threshold);
+
+  let regularIncome = 0;
+  let windfallIncome = 0;
+  for (const it of allStats) {
+    if (it.windfall) windfallIncome += it.value;
+    else regularIncome += it.value;
+  }
+
+  const accSet = new Set<string>();
+  for (const s of sessions) {
+    for (const a of s.accounts) {
+      const n = a.name.trim();
+      if (n) accSet.add(n);
+    }
+  }
+
+  const shownStats = opts.showItems ? allStats.slice(0, MAX_ITEMS) : [];
+  const restStats = opts.showItems ? allStats.slice(MAX_ITEMS) : [];
+
   return {
     title,
     rangeText,
+    serverName,
+    goldPrice,
     profit: total.profit,
     hourly: perHour(total.profit, total.duration),
     duration: total.duration,
@@ -59,23 +127,30 @@ export function buildReport(
     accountHours: sessions.reduce((sum, s) => sum + accountHours(s), 0),
     cost: total.cost,
     coinIncome: total.coinIncome,
+    regularIncome,
+    windfallIncome,
     itemIncome: total.itemIncome,
-    accounts: single && opts.showAccounts ? sessions[0].accounts.map((a) => a.name) : null,
-    items: stats.slice(0, MAX_ITEMS).map((it) => ({
+    accounts: Array.from(accSet),
+    items: shownStats.map((it) => ({
       name: it.name,
       qty: it.qty,
       value: it.value,
       image: items.find((x) => x.id === it.itemId)?.image,
       windfall: it.windfall,
     })),
-    moreItems: Math.max(0, stats.length - MAX_ITEMS),
+    totalItemKinds: allStats.length,
+    moreItems: restStats.length,
+    moreItemsValue: restStats.reduce((sum, it) => sum + it.value, 0),
+    opts,
   };
 }
 
 // ---------- 绘制 ----------
 
 const W = 750;
-const PAD = 32;
+const INNER_PAD = 28;
+const CONTENT_W = W - INNER_PAD * 2 - 28; // 左右留出外边框间距
+const CONTENT_X = (W - CONTENT_W) / 2;
 const SCALE = 2;
 
 function palette() {
@@ -92,6 +167,7 @@ function palette() {
     goldPale: v("--gold-pale"),
     red: v("--red"),
     redDark: v("--red-dark"),
+    redDeep: v("--red-deep"),
     text: v("--text"),
     muted: v("--muted"),
     gain: v("--gain"),
@@ -117,203 +193,446 @@ function ellipsis(ctx: CanvasRenderingContext2D, text: string, max: number): str
   return s + "…";
 }
 
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
 const signed = (n: number) => (n > 0 ? "+" : "") + fmtCoin(n);
 
-export async function renderReport(data: ReportData): Promise<Blob> {
-  const c = palette();
-  await document.fonts.ready;
-  const icons = await Promise.all(data.items.map((it) => (it.image ? loadImage(it.image) : Promise.resolve(null))));
+function fmtYuan(coins: number, goldPrice: number): string | null {
+  if (!goldPrice || goldPrice <= 0 || !Number.isFinite(coins)) return null;
+  const yuan = coins / goldPrice;
+  const sign = yuan > 0 ? "+" : yuan < 0 ? "-" : "";
+  return `${sign}¥${Math.abs(yuan).toFixed(2)}`;
+}
 
-  const HEADER = 112;
-  const HERO = 132;
-  const TILE_H = 76;
-  const GRID = TILE_H * 2 + 12;
-  const ACCOUNTS = data.accounts ? 40 : 0;
-  const ROW = 52;
-  const itemsH = data.items.length ? 48 + data.items.length * ROW + (data.moreItems ? 28 : 0) : 0;
-  const FOOT = 56;
-  const H = PAD + HEADER + HERO + GRID + ACCOUNTS + (itemsH ? 20 + itemsH : 0) + FOOT + PAD;
+function drawDivider(ctx: CanvasRenderingContext2D, y: number, color: string, dashed = false) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  if (dashed) ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(CONTENT_X, y);
+  ctx.lineTo(CONTENT_X + CONTENT_W, y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawDiamond(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, color: string) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - size);
+  ctx.lineTo(cx + size, cy);
+  ctx.lineTo(cx, cy + size);
+  ctx.lineTo(cx - size, cy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+interface MetricCell {
+  label: string;
+  value: string;
+  color: string;
+}
+
+export async function renderReport(data: ReportData): Promise<Blob> {
+  const p = palette();
+  const { opts } = data;
+
+  const [logoImg, ...iconImgs] = await Promise.all([
+    loadImage(mhxyLogo),
+    ...data.items.map((it) => (it.image ? loadImage(it.image) : Promise.resolve(null))),
+  ]);
+
+  // 动态构建紧凑指标带（无卡片）
+  const metrics: MetricCell[] = [];
+  if (opts.showBasic) {
+    metrics.push({ label: "在线时长", value: fmtDuration(data.duration), color: p.text });
+    metrics.push({ label: "场次", value: `${data.count} 场`, color: p.text });
+    metrics.push({ label: "号·小时", value: fmtPoints(data.accountHours), color: p.text });
+  }
+  if (opts.showFinance) {
+    metrics.push({
+      label: "点卡消耗",
+      value: data.cost > 0 ? `-${fmtCoin(data.cost)}` : "0",
+      color: data.cost > 0 ? p.loss : p.muted,
+    });
+    metrics.push({ label: "梦幻币", value: fmtCoin(data.coinIncome), color: p.text });
+    metrics.push({ label: "物品估值", value: fmtCoin(data.itemIncome), color: p.gold });
+  }
+
+  const totalIncome = data.coinIncome + data.regularIncome + data.windfallIncome;
+  const showBar = opts.showBreakdown && totalIncome > 0;
+  const showAcc = opts.showAccounts && data.accounts.length > 0;
+  const showItemsSection = opts.showItems && data.items.length > 0;
+
+  // 多列网格：<= 6 件用 2 列舒展，> 6 件用 3 列紧凑
+  const cols = data.items.length > 6 ? 3 : 2;
+  const rowH = cols === 3 ? 42 : 44;
+  const itemRows = showItemsSection ? Math.ceil(data.items.length / cols) : 0;
+
+  // 预计算总高度
+  const headerH = 92;
+  const heroH = 74;
+  const metricsH = metrics.length > 0 ? 54 : 0;
+  const barH = showBar ? 48 : 0;
+  const accH = showAcc ? 34 : 0;
+  const itemsH = showItemsSection
+    ? 34 + itemRows * rowH + (data.moreItems > 0 ? 26 : 0) + 10
+    : 0;
+  const footerH = 44;
+  const H = 14 + headerH + heroH + metricsH + barH + accH + itemsH + footerH + 14;
 
   const canvas = document.createElement("canvas");
   canvas.width = W * SCALE;
   canvas.height = H * SCALE;
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("无法生成图片");
+  if (!ctx) throw new Error("浏览器不支持 Canvas 绘图");
   ctx.scale(SCALE, SCALE);
-  ctx.textBaseline = "alphabetic";
 
-  // 宣纸底 + 描金边框
-  ctx.fillStyle = c.bg;
+  // ① 外框宣纸底 + 描金双线（海报骨架）
+  ctx.fillStyle = p.bg;
   ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = c.panel;
-  ctx.strokeStyle = c.lineStrong;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(PAD / 2, PAD / 2, W - PAD, H - PAD, 16);
+
+  roundRect(ctx, 14, 14, W - 28, H - 28, 16);
+  ctx.fillStyle = p.panel;
   ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = p.lineStrong;
   ctx.stroke();
 
-  const x0 = PAD;
-  const inner = W - PAD * 2;
-  let y = PAD;
+  roundRect(ctx, 20, 20, W - 40, H - 40, 12);
+  ctx.lineWidth = 0.8;
+  ctx.strokeStyle = p.line;
+  ctx.stroke();
 
-  // 朱红标题栏
-  const grad = ctx.createLinearGradient(0, y, 0, y + HEADER - 16);
-  grad.addColorStop(0, c.red);
-  grad.addColorStop(1, c.redDark);
+  // ② 固定品牌页眉（朱红漆木横幅 + 梦幻西游 Logo + 梦幻记账）
+  const hdrX = 20;
+  const hdrY = 20;
+  const hdrW = W - 40;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(hdrX + 12, hdrY);
+  ctx.arcTo(hdrX + hdrW, hdrY, hdrX + hdrW, hdrY + headerH, 12);
+  ctx.lineTo(hdrX + hdrW, hdrY + headerH);
+  ctx.lineTo(hdrX, hdrY + headerH);
+  ctx.arcTo(hdrX, hdrY, hdrX + hdrW, hdrY, 12);
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(hdrX, hdrY, hdrX + hdrW, hdrY + headerH);
+  grad.addColorStop(0, p.redDark);
+  grad.addColorStop(0.55, p.red);
+  grad.addColorStop(1, p.redDark);
   ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.roundRect(x0, y, inner, HEADER - 16, 12);
   ctx.fill();
-  ctx.strokeStyle = c.goldLight;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(x0 + 5, y + 5, inner - 10, HEADER - 26, 9);
-  ctx.stroke();
-  ctx.fillStyle = c.goldLight;
-  ctx.font = `700 34px ${c.kai}`;
-  ctx.textAlign = "left";
-  ctx.fillText(data.title, x0 + 28, y + 52);
-  ctx.fillStyle = c.goldPale;
-  ctx.font = `15px ${c.sans}`;
-  ctx.fillText(data.rangeText, x0 + 28, y + 80);
-  ctx.textAlign = "right";
-  ctx.font = `700 18px ${c.kai}`;
-  ctx.fillText("梦幻记账", x0 + inner - 28, y + 52);
-  ctx.textAlign = "left";
-  y += HEADER;
+  ctx.restore();
 
-  // 净收益
-  ctx.fillStyle = c.muted;
-  ctx.font = `16px ${c.sans}`;
-  ctx.fillText("净收益", x0 + 8, y + 26);
-  ctx.fillStyle = data.profit >= 0 ? c.gain : c.loss;
-  ctx.font = `700 56px ${c.sans}`;
-  ctx.fillText(signed(data.profit), x0 + 4, y + 92);
-  ctx.textAlign = "right";
-  ctx.fillStyle = c.muted;
-  ctx.font = `16px ${c.sans}`;
-  ctx.fillText("平均每小时", x0 + inner - 8, y + 50);
-  ctx.fillStyle = data.hourly !== null && data.hourly < 0 ? c.loss : c.text;
-  ctx.font = `700 26px ${c.sans}`;
-  ctx.fillText(data.hourly === null ? "—" : signed(data.hourly), x0 + inner - 8, y + 88);
-  ctx.textAlign = "left";
-  y += HERO;
+  // 页眉底部描金线
+  ctx.fillStyle = p.goldLight;
+  ctx.fillRect(hdrX, hdrY + headerH - 2, hdrW, 2);
 
-  // 指标格
-  const tiles: [string, string, string?][] = [
-    ["在线时长", fmtDuration(data.duration)],
-    ["场次", `${data.count} 场`],
-    ["号·小时", fmtPoints(data.accountHours)],
-    ["点卡消耗", `-${fmtCoin(data.cost)}`, c.loss],
-    ["梦幻币收入", fmtCoin(data.coinIncome), c.gold],
-    ["物品价值", fmtCoin(data.itemIncome), c.gold],
-  ];
-  const tw = (inner - 24) / 3;
-  tiles.forEach(([label, value, color], i) => {
-    const tx = x0 + (i % 3) * (tw + 12);
-    const ty = y + Math.floor(i / 3) * (TILE_H + 12);
-    ctx.fillStyle = c.panel2;
-    ctx.strokeStyle = c.line;
-    ctx.beginPath();
-    ctx.roundRect(tx, ty, tw, TILE_H, 10);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = c.muted;
-    ctx.font = `14px ${c.sans}`;
-    ctx.fillText(label, tx + 16, ty + 28);
-    ctx.fillStyle = color ?? c.text;
-    ctx.font = `700 22px ${c.sans}`;
-    ctx.fillText(ellipsis(ctx, value, tw - 32), tx + 16, ty + 58);
-  });
-  y += GRID;
-
-  if (data.accounts) {
-    ctx.fillStyle = c.muted;
-    ctx.font = `15px ${c.sans}`;
-    ctx.fillText(ellipsis(ctx, `上线的号：${data.accounts.join("、")}`, inner - 16), x0 + 8, y + 28);
-    y += ACCOUNTS;
+  // 梦幻西游 Logo + 产品名称
+  let textLeftX = CONTENT_X;
+  if (logoImg) {
+    const logoH = 54;
+    const logoW = Math.round((logoImg.width / Math.max(1, logoImg.height)) * logoH);
+    ctx.drawImage(logoImg, CONTENT_X, hdrY + (headerH - logoH) / 2 - 1, logoW, logoH);
+    textLeftX = CONTENT_X + logoW + 14;
   }
 
-  // 出货
-  if (data.items.length) {
-    y += 20;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.fillStyle = p.goldPale;
+  ctx.font = `700 22px ${p.kai}`;
+  ctx.fillText("梦幻记账", textLeftX, hdrY + 34);
+
+  const subBrand =
+    opts.showServer && data.serverName ? `${data.serverName} · 刷本战报` : "多开刷本 · 战报海报";
+  ctx.fillStyle = "rgba(255, 240, 194, 0.82)";
+  ctx.font = `400 12px ${p.sans}`;
+  ctx.fillText(subBrand, textLeftX, hdrY + 58);
+
+  // 右侧：战报标题 + 范围与场次
+  ctx.textAlign = "right";
+  ctx.fillStyle = p.goldLight;
+  ctx.font = `700 25px ${p.kai}`;
+  ctx.fillText(ellipsis(ctx, data.title, 260), CONTENT_X + CONTENT_W, hdrY + 36);
+
+  ctx.fillStyle = "rgba(255, 240, 194, 0.86)";
+  ctx.font = `400 12.5px ${p.sans}`;
+  ctx.fillText(`${data.rangeText} · 共 ${data.count} 场`, CONTENT_X + CONTENT_W, hdrY + 61);
+
+  let y = hdrY + headerH;
+
+  // ③ 核心净收益行（紧凑去留白）
+  const profitColor = data.profit > 0 ? p.gain : data.profit < 0 ? p.loss : p.text;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = p.muted;
+  ctx.font = `500 12px ${p.sans}`;
+  ctx.fillText("净收益", CONTENT_X, y + 23);
+
+  const profitText = signed(data.profit);
+  ctx.fillStyle = profitColor;
+  ctx.font = `800 38px ${p.sans}`;
+  ctx.fillText(profitText, CONTENT_X, y + 60);
+  const profitW = ctx.measureText(profitText).width;
+
+  // 人民币折算胶囊
+  const yuanText = opts.showYuan ? fmtYuan(data.profit, data.goldPrice) : null;
+  if (yuanText) {
+    ctx.font = `600 13px ${p.sans}`;
+    const pillW = ctx.measureText(yuanText).width + 18;
+    const pillX = CONTENT_X + profitW + 12;
+    const pillY = y + 36;
+    roundRect(ctx, pillX, pillY, pillW, 24, 12);
+    ctx.fillStyle = p.goldPale;
+    ctx.fill();
+    ctx.strokeStyle = p.lineStrong;
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    ctx.fillStyle = data.profit < 0 ? p.loss : p.redDeep;
+    ctx.textBaseline = "middle";
+    ctx.fillText(yuanText, pillX + 9, pillY + 12.5);
+    ctx.textBaseline = "alphabetic";
+  }
+
+  // 右侧：时均净收益
+  if (opts.showHourly && data.hourly !== null) {
+    ctx.textAlign = "right";
+    ctx.fillStyle = p.muted;
+    ctx.font = `500 12px ${p.sans}`;
+    ctx.fillText("平均每小时", CONTENT_X + CONTENT_W, y + 26);
+
+    ctx.fillStyle = data.hourly > 0 ? p.gain : data.hourly < 0 ? p.loss : p.text;
+    ctx.font = `700 22px ${p.sans}`;
+    ctx.fillText(`${signed(data.hourly)}/时`, CONTENT_X + CONTENT_W, y + 56);
+  }
+
+  y += heroH;
+
+  // ④ 高密度指标带（无卡片，细竖线分隔）
+  if (metrics.length > 0) {
+    drawDivider(ctx, y, p.line);
+    const cellW = CONTENT_W / metrics.length;
+    ctx.textAlign = "center";
+    metrics.forEach((m, idx) => {
+      const cx = CONTENT_X + cellW * idx + cellW / 2;
+      if (idx > 0) {
+        ctx.strokeStyle = p.line;
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(CONTENT_X + cellW * idx, y + 12);
+        ctx.lineTo(CONTENT_X + cellW * idx, y + metricsH - 12);
+        ctx.stroke();
+      }
+      ctx.fillStyle = p.muted;
+      ctx.font = `400 11px ${p.sans}`;
+      ctx.fillText(m.label, cx, y + 20);
+      ctx.fillStyle = m.color;
+      ctx.font = `700 15px ${p.sans}`;
+      ctx.fillText(ellipsis(ctx, m.value, cellW - 10), cx, y + 41);
+    });
+    y += metricsH;
+  }
+
+  // ⑤ 收入构成细条
+  if (showBar) {
+    drawDivider(ctx, y, p.line);
+    const segs = [
+      { label: "梦幻币", value: data.coinIncome, color: VIZ.coin },
+      { label: "常规物品", value: data.regularIncome, color: VIZ.regular },
+      { label: "高价值", value: data.windfallIncome, color: VIZ.windfall },
+    ].filter((s) => s.value > 0);
+
+    const barX = CONTENT_X;
+    const barY = y + 12;
+    const barW = CONTENT_W;
+    const barHeight = 9;
+
     ctx.save();
-    ctx.translate(x0 + 12, y + 18);
-    ctx.rotate(Math.PI / 4);
-    ctx.fillStyle = c.gold;
-    ctx.fillRect(-5, -5, 10, 10);
+    roundRect(ctx, barX, barY, barW, barHeight, 4.5);
+    ctx.clip();
+    let bx = barX;
+    segs.forEach((s, i) => {
+      const w = i === segs.length - 1 ? barX + barW - bx : (s.value / totalIncome) * barW;
+      ctx.fillStyle = s.color;
+      ctx.fillRect(bx, barY, w, barHeight);
+      bx += w;
+    });
     ctx.restore();
-    ctx.fillStyle = c.redDark;
-    ctx.font = `700 21px ${c.kai}`;
-    ctx.fillText("出货", x0 + 28, y + 25);
-    y += 48;
-    data.items.forEach((it, i) => {
-      const ry = y + i * ROW;
-      if (it.windfall) {
-        ctx.fillStyle = c.goldPale;
-        ctx.fillRect(x0, ry + 2, inner, ROW - 4);
-        ctx.fillStyle = VIZ.windfall;
-        ctx.fillRect(x0, ry + 2, 4, ROW - 4);
+
+    // 图例行
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    let lx = CONTENT_X;
+    const ly = barY + 23;
+    for (const s of segs) {
+      const pct = Math.round((s.value / totalIncome) * 100);
+      ctx.fillStyle = s.color;
+      roundRect(ctx, lx, ly - 4, 8, 8, 2);
+      ctx.fill();
+      lx += 13;
+      const txt = `${s.label} ${pct}% (${fmtCoin(s.value)})`;
+      ctx.fillStyle = p.muted;
+      ctx.font = `400 11px ${p.sans}`;
+      ctx.fillText(txt, lx, ly);
+      lx += ctx.measureText(txt).width + 16;
+    }
+    ctx.textBaseline = "alphabetic";
+    y += barH;
+  }
+
+  // ⑥ 参与角色单行（单场/多场通用）
+  if (showAcc) {
+    drawDivider(ctx, y, p.line);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = p.gold;
+    ctx.font = `600 12px ${p.sans}`;
+    ctx.fillText("角色", CONTENT_X, y + accH / 2);
+
+    ctx.fillStyle = p.text;
+    ctx.font = `400 12.5px ${p.sans}`;
+    const accStr = ellipsis(ctx, data.accounts.join(" · "), CONTENT_W - 44);
+    ctx.fillText(accStr, CONTENT_X + 38, y + accH / 2);
+    ctx.textBaseline = "alphabetic";
+    y += accH;
+  }
+
+  // ⑦ 多列高密度出货网格（无卡片）
+  if (showItemsSection) {
+    drawDivider(ctx, y, p.lineStrong);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    drawDiamond(ctx, CONTENT_X + 5, y + 18, 4.5, p.gold);
+    ctx.fillStyle = p.redDark;
+    ctx.font = `700 14.5px ${p.kai}`;
+    ctx.fillText("出货明细", CONTENT_X + 16, y + 18);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = p.muted;
+    ctx.font = `400 11.5px ${p.sans}`;
+    ctx.fillText(
+      `共 ${data.totalItemKinds} 种 · 合计 ${fmtCoin(data.itemIncome)}`,
+      CONTENT_X + CONTENT_W,
+      y + 18,
+    );
+    y += 34;
+
+    const colGap = 16;
+    const colW = (CONTENT_W - colGap * (cols - 1)) / cols;
+    const iconSize = cols === 3 ? 24 : 28;
+
+    data.items.forEach((it, idx) => {
+      const r = Math.floor(idx / cols);
+      const c = idx % cols;
+      const gx = CONTENT_X + c * (colW + colGap);
+      const gy = y + r * rowH;
+
+      // 细底线分隔（非最后一行）
+      if (r < itemRows - 1) {
+        ctx.strokeStyle = p.panel2;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(gx, gy + rowH - 2);
+        ctx.lineTo(gx + colW, gy + rowH - 2);
+        ctx.stroke();
       }
-      const icon = icons[i];
-      const ix = x0 + 14;
-      const iy = ry + 8;
-      if (icon) {
-        ctx.drawImage(icon, ix, iy, 36, 36);
+
+      // 物品图标
+      const img = iconImgs[idx];
+      const iconY = gy + (rowH - iconSize) / 2 - 1;
+      if (img) {
+        ctx.save();
+        roundRect(ctx, gx, iconY, iconSize, iconSize, 5);
+        ctx.clip();
+        ctx.drawImage(img, gx, iconY, iconSize, iconSize);
+        ctx.restore();
       } else {
-        ctx.fillStyle = c.goldPale;
-        ctx.strokeStyle = c.lineStrong;
-        ctx.beginPath();
-        ctx.roundRect(ix, iy, 36, 36, 6);
+        roundRect(ctx, gx, iconY, iconSize, iconSize, 5);
+        ctx.fillStyle = p.panel2;
         ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = c.redDark;
-        ctx.font = `700 18px ${c.kai}`;
-        ctx.textAlign = "center";
-        ctx.fillText(it.name.slice(0, 1), ix + 18, iy + 25);
-        ctx.textAlign = "left";
+        drawDiamond(ctx, gx + iconSize / 2, iconY + iconSize / 2, 4, p.lineStrong);
       }
-      ctx.fillStyle = c.text;
-      ctx.font = `17px ${c.sans}`;
-      const name = ellipsis(ctx, it.name, inner - 300);
-      ctx.fillText(name, x0 + 64, ry + 32);
-      const nameW = ctx.measureText(name).width;
-      ctx.fillStyle = c.muted;
-      ctx.font = `700 16px ${c.sans}`;
-      ctx.fillText(`×${it.qty}`, x0 + 72 + nameW, ry + 32);
-      if (it.windfall) {
-        ctx.fillStyle = VIZ.windfall;
-        ctx.font = `13px ${c.sans}`;
-        ctx.fillText("高价值", x0 + inner - 150, ry + 31);
-      }
+
+      // 估值（右对齐）
+      const valText = fmtCoin(it.value);
       ctx.textAlign = "right";
-      ctx.fillStyle = c.gold;
-      ctx.font = `700 17px ${c.sans}`;
-      ctx.fillText(fmtCoin(it.value), x0 + inner - 14, ry + 32);
+      ctx.font = `700 ${cols === 3 ? 12 : 13}px ${p.sans}`;
+      ctx.fillStyle = it.windfall ? VIZ.windfall : p.gold;
+      ctx.fillText(valText, gx + colW, gy + rowH / 2 - 1);
+      const valW = ctx.measureText(valText).width;
+
+      // 名称 + 数量
+      const nameX = gx + iconSize + 8;
+      const nameMaxW = colW - iconSize - valW - 14 - (it.windfall ? 18 : 0);
       ctx.textAlign = "left";
-      if (i < data.items.length - 1) {
-        ctx.strokeStyle = c.line;
-        ctx.beginPath();
-        ctx.moveTo(x0 + 64, ry + ROW);
-        ctx.lineTo(x0 + inner, ry + ROW);
-        ctx.stroke();
+      ctx.fillStyle = p.text;
+      ctx.font = `500 ${cols === 3 ? 12 : 13}px ${p.sans}`;
+      const label = `${it.name} ×${Number.isInteger(it.qty) ? it.qty : it.qty.toFixed(1)}`;
+      const trimmed = ellipsis(ctx, label, Math.max(30, nameMaxW));
+      ctx.fillText(trimmed, nameX, gy + rowH / 2 - 1);
+
+      // 高价值小角标
+      if (it.windfall) {
+        const badgeX = nameX + ctx.measureText(trimmed).width + 4;
+        const badgeY = gy + rowH / 2 - 8;
+        roundRect(ctx, badgeX, badgeY, 14, 14, 3);
+        ctx.fillStyle = VIZ.windfall;
+        ctx.fill();
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#fff8eb";
+        ctx.font = `700 9px ${p.sans}`;
+        ctx.fillText("高", badgeX + 7, badgeY + 7.5);
       }
     });
-    y += data.items.length * ROW;
-    if (data.moreItems) {
-      ctx.fillStyle = c.muted;
-      ctx.font = `14px ${c.sans}`;
-      ctx.fillText(`另有 ${data.moreItems} 种物品`, x0 + 64, y + 22);
-      y += 28;
+
+    y += itemRows * rowH;
+
+    if (data.moreItems > 0) {
+      ctx.textAlign = "right";
+      ctx.fillStyle = p.muted;
+      ctx.font = `400 11.5px ${p.sans}`;
+      ctx.fillText(
+        `另有 ${data.moreItems} 种物品，合计 ${fmtCoin(data.moreItemsValue)}`,
+        CONTENT_X + CONTENT_W,
+        y + 13,
+      );
+      y += 26;
     }
+    y += 10;
   }
 
-  // 页脚
-  ctx.textAlign = "center";
-  ctx.fillStyle = c.muted;
-  ctx.font = `13px ${c.sans}`;
-  ctx.fillText(`梦幻记账 · 生成于 ${fmtDateTime(Date.now())}`, W / 2, H - PAD - 18);
+  // ⑧ 固定页脚（品牌署名 + 可选金价快照 + 生成时间）
+  drawDivider(ctx, y, p.line, true);
+  const footParts = ["梦幻记账"];
+  if (opts.showGoldPrice && data.goldPrice > 0) {
+    footParts.push(`金价 1元=${fmtCoin(data.goldPrice)}`);
+  }
+  footParts.push(`生成于 ${fmtDateTime(Date.now())}`);
 
-  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("生成图片失败"))), "image/png"));
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = p.muted;
+  ctx.font = `400 11px ${p.sans}`;
+  ctx.fillText(footParts.join(" · "), W / 2, y + footerH / 2 + 1);
+
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("生成图片失败"))), "image/png");
+  });
 }

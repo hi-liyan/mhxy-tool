@@ -2,12 +2,42 @@ import { useEffect, useMemo, useState } from "react";
 import type { Session } from "../types";
 import { useStore } from "../store";
 import { autoThreshold } from "../analysis";
-import { buildReport, renderReport } from "../report";
+import {
+  DEFAULT_REPORT_OPTIONS,
+  buildReport,
+  renderReport,
+  type ReportOptions,
+} from "../report";
 import { desktop, openReportDir, saveReportImage } from "../storage";
 import { stampNow } from "../utils";
 import { Modal, useUi } from "./ui";
 
-/** 战报分享图预览：复制到剪贴板或保存为图片 */
+const REPORT_OPTS_KEY = "mhxy-report-options";
+
+const OPTION_ITEMS: { key: keyof ReportOptions; label: string }[] = [
+  { key: "showServer", label: "区服名" },
+  { key: "showYuan", label: "人民币折算" },
+  { key: "showHourly", label: "时均收益" },
+  { key: "showBasic", label: "基础数据" },
+  { key: "showFinance", label: "收支明细" },
+  { key: "showBreakdown", label: "收入构成条" },
+  { key: "showAccounts", label: "参与角色" },
+  { key: "showItems", label: "出货明细" },
+  { key: "showGoldPrice", label: "金价快照" },
+];
+
+function loadReportOptions(): ReportOptions {
+  try {
+    const raw = localStorage.getItem(REPORT_OPTS_KEY);
+    if (!raw) return { ...DEFAULT_REPORT_OPTIONS };
+    const parsed = JSON.parse(raw) as Partial<ReportOptions>;
+    return { ...DEFAULT_REPORT_OPTIONS, ...parsed };
+  } catch {
+    return { ...DEFAULT_REPORT_OPTIONS };
+  }
+}
+
+/** 战报海报预览：复制到剪贴板或保存为图片 */
 export function ReportModal({
   title,
   rangeText,
@@ -23,28 +53,47 @@ export function ReportModal({
 }) {
   const { db, items } = useStore();
   const { toast } = useUi();
-  const [showAccounts, setShowAccounts] = useState(false);
-  const [showItems, setShowItems] = useState(true);
+  const [opts, setOpts] = useState<ReportOptions>(loadReportOptions);
   const [png, setPng] = useState<Blob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const toggle = (key: keyof ReportOptions) => {
+    setOpts((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem(REPORT_OPTS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const threshold = useMemo(
     () => db.settings.windfallThreshold ?? autoThreshold(db.sessions.filter((s) => s.endAt !== null)),
     [db.settings.windfallThreshold, db.sessions],
   );
 
+  const serverName = db.settings.cbgServer?.name ?? null;
+  const goldPrice = db.settings.goldPrice;
+
   useEffect(() => {
     let alive = true;
     setError(null);
-    const data = buildReport({ title, rangeText, sessions, single }, items, threshold, { showAccounts, showItems });
+    const data = buildReport(
+      { title, rangeText, sessions, single, serverName, goldPrice },
+      items,
+      threshold,
+      opts,
+    );
     renderReport(data)
       .then((b) => alive && setPng(b))
       .catch((e) => alive && setError(String(e)));
     return () => {
       alive = false;
     };
-  }, [title, rangeText, sessions, single, items, threshold, showAccounts, showItems]);
+  }, [title, rangeText, sessions, single, serverName, goldPrice, items, threshold, opts]);
 
   const url = useMemo(() => (png ? URL.createObjectURL(png) : null), [png]);
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
@@ -76,7 +125,7 @@ export function ReportModal({
     <Modal
       title="生成战报"
       onClose={onClose}
-      width={560}
+      width={620}
       footer={
         <>
           {desktop.available && (
@@ -94,14 +143,16 @@ export function ReportModal({
       }
     >
       <div className="report-options">
-        <label>
-          <input type="checkbox" checked={showItems} onChange={(e) => setShowItems(e.target.checked)} /> 显示出货明细
-        </label>
-        {single && (
-          <label>
-            <input type="checkbox" checked={showAccounts} onChange={(e) => setShowAccounts(e.target.checked)} /> 显示账号名
+        {OPTION_ITEMS.map((item) => (
+          <label key={item.key}>
+            <input
+              type="checkbox"
+              checked={opts[item.key]}
+              onChange={() => toggle(item.key)}
+            />
+            {item.label}
           </label>
-        )}
+        ))}
       </div>
       <div className="report-preview" data-tauri-drag-region="false">
         {error ? <div className="loss">{error}</div> : url ? <img src={url} alt={title} /> : <div className="muted">正在生成…</div>}
