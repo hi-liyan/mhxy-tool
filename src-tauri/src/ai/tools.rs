@@ -286,6 +286,64 @@ impl ToolRegistry {
                     }),
                     access: ToolAccess::ConfirmRequired,
                 },
+                ToolDefinition {
+                    name: "calc_character_xiulian",
+                    description: "计算《梦幻西游》电脑版人物修炼从当前等级升到目标等级的逐级明细与总计消耗（修炼经验、点修次数、角色等级要求、需达帮贡、消耗资材、消耗金钱）。用户询问人物点修消耗时必须调用此工具，勿自行估算。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "xiulian_type": {
+                                "type": "string",
+                                "enum": ["attack", "spell", "defense", "anti_spell", "hunting"],
+                                "description": "人物修炼类型：attack(攻击修炼)/spell(法术修炼)/defense(防御修炼)/anti_spell(抗法修炼)/hunting(猎术修炼)"
+                            },
+                            "current_level": {
+                                "type": "integer",
+                                "description": "当前修炼等级（0~24）"
+                            },
+                            "target_level": {
+                                "type": "integer",
+                                "description": "目标修炼等级（1~25，须大于当前等级）"
+                            }
+                        },
+                        "required": ["xiulian_type", "current_level", "target_level"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ReadOnly,
+                },
+                ToolDefinition {
+                    name: "calc_pet_xiulian",
+                    description: "计算《梦幻西游》电脑版召唤兽修炼（宠修）从当前等级升到目标等级的逐级明细与总计消耗（所需经验、角色等级要求、修炼果数量与天数），并支持按修炼果单价折算梦幻币及人民币价格（未传金价时自动使用账本当前设置的金价）。用户询问宠修或修炼果花费时必须调用此工具，勿自行估算。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "xiulian_type": {
+                                "type": "string",
+                                "enum": ["attack", "defense", "spell", "anti_spell"],
+                                "description": "召唤兽修炼类型：attack(攻击控制力)/defense(防御控制力)/spell(法术控制力)/anti_spell(抗法控制力)"
+                            },
+                            "current_level": {
+                                "type": "integer",
+                                "description": "当前修炼等级（0~24）"
+                            },
+                            "target_level": {
+                                "type": "integer",
+                                "description": "目标修炼等级（1~25，须大于当前等级）"
+                            },
+                            "fruit_price_wan": {
+                                "type": "number",
+                                "description": "可选，修炼果单价（单位：万梦幻币，例如 75 表示 75 万）；传入后会折算所需梦幻币和人民币"
+                            },
+                            "gold_price": {
+                                "type": "number",
+                                "description": "可选，1 元可买多少梦幻币（原值，例如 150000 表示 15 万）；不传则自动读取账本当前金价设置"
+                            }
+                        },
+                        "required": ["xiulian_type", "current_level", "target_level"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ReadOnly,
+                },
             ],
         }
     }
@@ -316,6 +374,12 @@ impl ToolRegistry {
         }
         if name == "get_note" {
             return exec_get_note(ctx, args);
+        }
+        if name == "calc_character_xiulian" {
+            return exec_calc_character_xiulian(args);
+        }
+        if name == "calc_pet_xiulian" {
+            return exec_calc_pet_xiulian(ctx, args);
         }
         let db = load_ledger(ctx.data_dir)?;
         match name {
@@ -1093,6 +1157,51 @@ fn exec_get_note(ctx: &ToolContext<'_>, args: &Value) -> Result<Value, String> {
     }))
 }
 
+fn exec_calc_character_xiulian(args: &Value) -> Result<Value, String> {
+    let xiulian_type = args
+        .get("xiulian_type")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "缺少 xiulian_type".to_string())?;
+    let current_level = args
+        .get("current_level")
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| "缺少 current_level".to_string())?;
+    let target_level = args
+        .get("target_level")
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| "缺少 target_level".to_string())?;
+    super::xiulian::calc_character_xiulian(xiulian_type, current_level, target_level)
+}
+
+fn exec_calc_pet_xiulian(ctx: &ToolContext<'_>, args: &Value) -> Result<Value, String> {
+    let xiulian_type = args
+        .get("xiulian_type")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "缺少 xiulian_type".to_string())?;
+    let current_level = args
+        .get("current_level")
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| "缺少 current_level".to_string())?;
+    let target_level = args
+        .get("target_level")
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| "缺少 target_level".to_string())?;
+    let fruit_price_wan = args.get("fruit_price_wan").and_then(|v| v.as_f64());
+    let gold_price = match args.get("gold_price").and_then(|v| v.as_f64()) {
+        Some(g) if g.is_finite() && g > 0.0 => g,
+        _ => load_ledger(ctx.data_dir)
+            .map(|db| db.settings.gold_price)
+            .unwrap_or(0.0),
+    };
+    super::xiulian::calc_pet_xiulian(
+        xiulian_type,
+        current_level,
+        target_level,
+        fruit_price_wan,
+        gold_price,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1118,6 +1227,33 @@ mod tests {
         };
         let res = reg.execute(&ctx, "get_overview", &json!({})).unwrap();
         assert_eq!(res["totals"]["sessionsCount"], 0);
+
+        let char_res = reg
+            .execute(
+                &ctx,
+                "calc_character_xiulian",
+                &json!({ "xiulian_type": "attack", "current_level": 0, "target_level": 20 }),
+            )
+            .unwrap();
+        assert_eq!(char_res["total"]["exp"], 37_200);
+        assert_eq!(char_res["total"]["costCoin"], 111_600_000);
+
+        let pet_res = reg
+            .execute(
+                &ctx,
+                "calc_pet_xiulian",
+                &json!({
+                    "xiulian_type": "attack",
+                    "current_level": 0,
+                    "target_level": 20,
+                    "fruit_price_wan": 75,
+                    "gold_price": 150000
+                }),
+            )
+            .unwrap();
+        assert_eq!(pet_res["total"]["fruits"], 248);
+        assert_eq!(pet_res["total"]["costRmb"], 1240.0);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

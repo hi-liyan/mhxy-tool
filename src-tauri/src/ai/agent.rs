@@ -98,7 +98,8 @@ fn build_system_prompt(now_ms: i64, tz_offset_min: i32, summary: &str) -> String
         3. 可用写操作工具（`add_todo`、`set_item_value`、`record_gold_price`、`create_note`、`update_note`、`delete_note`）在执行前会自动向用户弹出确认卡片，只有用户确认后才会写入；其他未支持的修改（如修改/删除历史场次）请引导用户在对应页面操作。\n\
         4. 需要查询实时藏宝阁金价时可调用 `get_cbg_gold_price`；查询系统内置物品（含未估值物品）时可使用 `query_items`。\n\
         5. 当用户提到备忘录、角色提升、目标计划、游戏攻略、经商心得或笔记时，先调用 `search_notes` 获取相关笔记摘要，需要完整内容时再调用 `get_note`；记录进度时优先使用 `update_note` 的 `append_content`。\n\
-        6. 如果用户发送了图片（如游戏截图、掉落截图、藏宝阁截图等），结合图片内容和本地账本工具一起回答，简洁清晰，使用简体中文。"
+        6. 当用户询问人物修炼或召唤兽修炼（宠修）的升级经验、角色等级要求、帮贡、资材、金钱、修炼果数量或折算人民币花费时，必须直接调用 `calc_character_xiulian` 或 `calc_pet_xiulian` 工具获取精确结果，严禁凭记忆估算或自行推导公式。\n\
+        7. 如果用户发送了图片（如游戏截图、掉落截图、藏宝阁截图等），结合图片内容和本地账本工具一起回答，简洁清晰，使用简体中文。"
     );
     if !summary.trim().is_empty() {
         prompt.push_str("\n\n【此前对话的摘要记忆】\n");

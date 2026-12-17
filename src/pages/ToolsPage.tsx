@@ -3,14 +3,30 @@ import { FixedDamageTool } from "../components/FixedDamageTool";
 import { FixedDamageGuide } from "../components/FixedDamageGuide";
 import { SectRushGuide } from "../components/SectRushGuide";
 import { CixinTool } from "../components/CixinTool";
+import { CharacterXiulianTool } from "../components/CharacterXiulianTool";
+import { PetXiulianTool } from "../components/PetXiulianTool";
 
-type ToolKey = "damage" | "guide" | "sectRush" | "cixin" | "price";
+type ToolKey = "damage" | "characterXiulian" | "petXiulian" | "guide" | "sectRush" | "cixin" | "price";
 
 const TOOLS: { key: ToolKey; title: string; desc: string; tag: string; ready: boolean }[] = [
   {
     key: "damage",
     title: "固伤计算器",
     desc: "地府、普陀、无底洞、女儿村对 NPC 的固伤；装备对比、提升收益排序。",
+    tag: "计算",
+    ready: true,
+  },
+  {
+    key: "characterXiulian",
+    title: "人物修炼计算",
+    desc: "计算攻击、法术、防御、抗法、猎术修炼的逐级与总计经验、角色等级、帮贡、资材与金钱。",
+    tag: "计算",
+    ready: true,
+  },
+  {
+    key: "petXiulian",
+    title: "召唤兽修炼计算",
+    desc: "计算攻、防、法、抗法控制力升级所需经验、角色等级要求、修炼果数量，并折算梦幻币与人民币。",
     tag: "计算",
     ready: true,
   },
@@ -59,6 +75,8 @@ export default function ToolsPage() {
           </button>
         </div>
         {current.key === "damage" && <FixedDamageTool />}
+        {current.key === "characterXiulian" && <CharacterXiulianTool />}
+        {current.key === "petXiulian" && <PetXiulianTool />}
         {current.key === "guide" && <FixedDamageGuide onOpenCalculator={() => setTool("damage")} />}
         {current.key === "sectRush" && <SectRushGuide />}
         {current.key === "cixin" && <CixinTool />}

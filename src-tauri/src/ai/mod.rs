@@ -4,6 +4,7 @@ mod ledger;
 mod provider;
 mod sessions;
 mod tools;
+mod xiulian;
 
 use crate::data_dir;
 use config::{
