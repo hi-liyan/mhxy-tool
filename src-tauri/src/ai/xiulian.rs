@@ -57,6 +57,7 @@ pub fn calc_character_xiulian(
     xiulian_type: &str,
     current_level: i64,
     target_level: i64,
+    gold_price: f64,
 ) -> Result<Value, String> {
     let (cur, tgt) = parse_level_range(current_level, target_level)?;
     let (type_label, cost_per_click) = match xiulian_type {
@@ -71,6 +72,11 @@ pub fn calc_character_xiulian(
             ))
         }
     };
+    let valid_gold = if gold_price.is_finite() && gold_price > 0.0 {
+        Some(gold_price)
+    } else {
+        None
+    };
 
     let mut levels = Vec::new();
     let mut total_exp = 0_i64;
@@ -83,6 +89,7 @@ pub fn calc_character_xiulian(
         let clicks = exp / EXP_PER_CLICK;
         let zicai = clicks * ZICAI_PER_CLICK;
         let cost_coin = clicks * cost_per_click;
+        let cost_rmb = valid_gold.map(|g| round2(cost_coin as f64 / g));
         let player_level = char_required_player_level(lv);
         let banggong_required = lv * BANGGONG_PER_LEVEL;
 
@@ -96,6 +103,7 @@ pub fn calc_character_xiulian(
             "zicai": zicai,
             "costCoin": cost_coin,
             "costDisplay": coin_display(cost_coin as f64),
+            "costRmb": cost_rmb,
         }));
 
         total_exp += exp;
@@ -129,6 +137,8 @@ pub fn calc_character_xiulian(
         "costPerClickDisplay": coin_display(cost_per_click as f64),
         "currentLevel": cur,
         "targetLevel": tgt,
+        "goldPriceUsed": valid_gold,
+        "goldPriceDisplay": valid_gold.map(coin_display),
         "levels": levels,
         "total": {
             "exp": total_exp,
@@ -138,6 +148,7 @@ pub fn calc_character_xiulian(
             "zicai": total_zicai,
             "costCoin": total_cost_coin,
             "costDisplay": coin_display(total_cost_coin as f64),
+            "costRmb": valid_gold.map(|g| round2(total_cost_coin as f64 / g)),
         },
         "notes": notes,
     }))
@@ -252,19 +263,21 @@ mod tests {
 
     #[test]
     fn character_xiulian_0_to_20_matches_official_values() {
-        let atk = calc_character_xiulian("attack", 0, 20).unwrap();
+        let atk = calc_character_xiulian("attack", 0, 20, 150_000.0).unwrap();
         assert_eq!(atk["total"]["exp"], 37_200);
         assert_eq!(atk["total"]["clicks"], 3_720);
         assert_eq!(atk["total"]["zicai"], 18_600);
         assert_eq!(atk["total"]["costCoin"], 111_600_000);
+        assert_eq!(atk["total"]["costRmb"], 744.0);
         assert_eq!(atk["total"]["playerLevel"], 120);
         assert_eq!(atk["total"]["banggongRequired"], 3_000);
         assert_eq!(atk["levels"].as_array().unwrap().len(), 20);
         assert_eq!(atk["levels"][0]["exp"], 150);
         assert_eq!(atk["levels"][19]["exp"], 4_710);
 
-        let def = calc_character_xiulian("defense", 0, 20).unwrap();
+        let def = calc_character_xiulian("defense", 0, 20, 150_000.0).unwrap();
         assert_eq!(def["total"]["costCoin"], 74_400_000);
+        assert_eq!(def["total"]["costRmb"], 496.0);
     }
 
     #[test]

@@ -5,8 +5,9 @@ import { SectRushGuide } from "../components/SectRushGuide";
 import { CixinTool } from "../components/CixinTool";
 import { CharacterXiulianTool } from "../components/CharacterXiulianTool";
 import { PetXiulianTool } from "../components/PetXiulianTool";
+import { GangSkillTool } from "../components/GangSkillTool";
 
-type ToolKey = "damage" | "characterXiulian" | "petXiulian" | "guide" | "sectRush" | "cixin" | "price";
+type ToolKey = "damage" | "characterXiulian" | "petXiulian" | "gangSkill" | "guide" | "sectRush" | "cixin" | "price";
 
 const TOOLS: { key: ToolKey; title: string; desc: string; tag: string; ready: boolean }[] = [
   {
@@ -27,6 +28,13 @@ const TOOLS: { key: ToolKey; title: string; desc: string; tag: string; ready: bo
     key: "petXiulian",
     title: "召唤兽修炼计算",
     desc: "计算攻、防、法、抗法控制力升级所需经验、角色等级要求、修炼果数量，并折算梦幻币与人民币。",
+    tag: "计算",
+    ready: true,
+  },
+  {
+    key: "gangSkill",
+    title: "帮派技能计算",
+    desc: "计算强身、冥想、强壮、神速、烹饪、炼药、打造等高频帮派技能的帮贡、经验、资材、金钱与人民币折算。",
     tag: "计算",
     ready: true,
   },
@@ -77,6 +85,7 @@ export default function ToolsPage() {
         {current.key === "damage" && <FixedDamageTool />}
         {current.key === "characterXiulian" && <CharacterXiulianTool />}
         {current.key === "petXiulian" && <PetXiulianTool />}
+        {current.key === "gangSkill" && <GangSkillTool />}
         {current.key === "guide" && <FixedDamageGuide onOpenCalculator={() => setTool("damage")} />}
         {current.key === "sectRush" && <SectRushGuide />}
         {current.key === "cixin" && <CixinTool />}

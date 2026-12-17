@@ -64,6 +64,7 @@ export interface CharacterLevelRow {
   banggongRequired: number;
   zicai: number;
   costCoin: number;
+  costRmb: number | null;
 }
 
 export interface CharacterXiulianResult {
@@ -72,6 +73,7 @@ export interface CharacterXiulianResult {
   costPerClick: number;
   currentLevel: number;
   targetLevel: number;
+  goldPrice: number;
   levels: CharacterLevelRow[];
   total: {
     exp: number;
@@ -80,6 +82,7 @@ export interface CharacterXiulianResult {
     banggongRequired: number;
     zicai: number;
     costCoin: number;
+    costRmb: number | null;
   };
   notes: string[];
 }
@@ -88,10 +91,12 @@ export function calcCharacterXiulian(
   type: CharacterXiulianType,
   currentLevel: number,
   targetLevel: number,
+  goldPrice = 0,
 ): CharacterXiulianResult {
   const meta = CHARACTER_XIULIAN_TYPES.find((t) => t.key === type) ?? CHARACTER_XIULIAN_TYPES[0];
   const cur = Math.max(0, Math.min(MAX_XIULIAN_LEVEL - 1, Math.floor(currentLevel)));
   const tgt = Math.max(cur + 1, Math.min(MAX_XIULIAN_LEVEL, Math.floor(targetLevel)));
+  const gold = Number.isFinite(goldPrice) && goldPrice > 0 ? goldPrice : 0;
 
   const levels: CharacterLevelRow[] = [];
   let totalExp = 0;
@@ -104,6 +109,7 @@ export function calcCharacterXiulian(
     const clicks = exp / EXP_PER_CLICK;
     const zicai = clicks * ZICAI_PER_CLICK;
     const costCoin = clicks * meta.costPerClick;
+    const costRmb = gold > 0 ? costCoin / gold : null;
     const playerLevel = charRequiredPlayerLevel(lv);
     const banggongRequired = lv * BANGGONG_PER_LEVEL;
 
@@ -116,6 +122,7 @@ export function calcCharacterXiulian(
       banggongRequired,
       zicai,
       costCoin,
+      costRmb,
     });
 
     totalExp += exp;
@@ -138,6 +145,7 @@ export function calcCharacterXiulian(
     costPerClick: meta.costPerClick,
     currentLevel: cur,
     targetLevel: tgt,
+    goldPrice: gold,
     levels,
     total: {
       exp: totalExp,
@@ -146,6 +154,7 @@ export function calcCharacterXiulian(
       banggongRequired: tgt * BANGGONG_PER_LEVEL,
       zicai: totalZicai,
       costCoin: totalCostCoin,
+      costRmb: gold > 0 ? totalCostCoin / gold : null,
     },
     notes,
   };

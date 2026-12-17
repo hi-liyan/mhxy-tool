@@ -99,7 +99,7 @@ fn build_system_prompt(now_ms: i64, tz_offset_min: i32, summary: &str) -> String
         4. 需要查询实时藏宝阁金价时可调用 `get_cbg_gold_price`；查询系统内置物品（含未估值物品）时可使用 `query_items`。\n\
         5. 当用户提到角色信息、底子、修炼、师门/帮派/剧情技能、乾元丹、法宝、装备灵饰或上传角色面板截图要求录入时，可调用 `get_character_profiles` 查看现有档案，并通过 `update_character_profile` 增量更新对应账号的档案（金额字段如 `reserveCoin`、`cashCoin` 仍使用梦幻币原值）。\n\
         6. 当用户提到备忘录、角色提升、目标计划、游戏攻略、经商心得或笔记时，先调用 `search_notes` 获取相关笔记摘要，需要完整内容时再调用 `get_note`；记录进度时优先使用 `update_note` 的 `append_content`。\n\
-        7. 当用户询问人物修炼或召唤兽修炼（宠修）的升级经验、角色等级要求、帮贡、资材、金钱、修炼果数量或折算人民币花费时，必须直接调用 `calc_character_xiulian` 或 `calc_pet_xiulian` 工具获取精确结果，严禁凭记忆估算或自行推导公式。\n\
+        7. 当用户询问人物修炼、召唤兽修炼（宠修）或帮派技能（强身、强壮、神速、冥想、烹饪、炼药、打造等）的升级经验、角色等级要求、帮贡、资材、金钱、修炼果数量或折算人民币花费时，必须直接调用 `calc_character_xiulian`、`calc_pet_xiulian` 或 `calc_gang_skill` 工具获取精确结果，严禁凭记忆估算或自行推导公式。\n\
         8. 如果用户发送了图片（如游戏截图、掉落截图、藏宝阁截图等），结合图片内容和本地账本工具一起回答，简洁清晰，使用简体中文。"
     );
     if !summary.trim().is_empty() {

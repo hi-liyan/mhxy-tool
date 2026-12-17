@@ -1,5 +1,6 @@
 mod agent;
 mod config;
+mod gang_skill;
 mod ledger;
 mod provider;
 mod sessions;

@@ -288,7 +288,7 @@ impl ToolRegistry {
                 },
                 ToolDefinition {
                     name: "calc_character_xiulian",
-                    description: "计算《梦幻西游》电脑版人物修炼从当前等级升到目标等级的逐级明细与总计消耗（修炼经验、点修次数、角色等级要求、需达帮贡、消耗资材、消耗金钱）。用户询问人物点修消耗时必须调用此工具，勿自行估算。",
+                    description: "计算《梦幻西游》电脑版人物修炼从当前等级升到目标等级的逐级明细与总计消耗（修炼经验、点修次数、角色等级要求、需达帮贡、消耗资材、消耗金钱及按当前金价折算的人民币）。用户询问人物点修消耗时必须调用此工具，勿自行估算。",
                     parameters: json!({
                         "type": "object",
                         "properties": {
@@ -304,6 +304,10 @@ impl ToolRegistry {
                             "target_level": {
                                 "type": "integer",
                                 "description": "目标修炼等级（1~25，须大于当前等级）"
+                            },
+                            "gold_price": {
+                                "type": "number",
+                                "description": "可选，1 元可买多少梦幻币（原值，例如 150000 表示 15 万）；不传则自动读取账本当前金价设置"
                             }
                         },
                         "required": ["xiulian_type", "current_level", "target_level"],
@@ -340,6 +344,39 @@ impl ToolRegistry {
                             }
                         },
                         "required": ["xiulian_type", "current_level", "target_level"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ReadOnly,
+                },
+                ToolDefinition {
+                    name: "calc_gang_skill",
+                    description: "计算《梦幻西游》电脑版高频帮派技能（强身术、冥想、强壮、神速、烹饪、炼药、打造、裁缝、炼金、灵石技巧、暗器、巧匠、养生、健身）从当前等级升到目标等级的逐级明细与总计消耗（经验、帮贡、帮贡门槛、角色等级要求、资材、金钱及按当前金价折算的人民币），支持调整帮派学费指数（5~20，默认 10）。用户询问帮派技能升级消耗时必须调用此工具，勿自行估算。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "skill_key": {
+                                "type": "string",
+                                "enum": ["qiangshen", "mingxiang", "qiangzhuang", "shensu", "pengren", "zhongyao", "dazao", "caifeng", "lianjin", "lingshi", "anqi", "qiaojiang", "yangsheng", "jianshen"],
+                                "description": "帮派技能标识：qiangshen(强身术)/mingxiang(冥想)/qiangzhuang(强壮)/shensu(神速)/pengren(烹饪技巧)/zhongyao(中药医理)/dazao(打造技巧)/caifeng(裁缝技巧)/lianjin(炼金术)/lingshi(灵石技巧)/anqi(暗器技巧)/qiaojiang(巧匠之术)/yangsheng(养生之道)/jianshen(健身术)"
+                            },
+                            "current_level": {
+                                "type": "integer",
+                                "description": "当前技能等级"
+                            },
+                            "target_level": {
+                                "type": "integer",
+                                "description": "目标技能等级（须大于当前等级）"
+                            },
+                            "fee_index": {
+                                "type": "integer",
+                                "description": "可选，帮派学费指数（5~20），默认 10"
+                            },
+                            "gold_price": {
+                                "type": "number",
+                                "description": "可选，1 元可买多少梦幻币（原值，例如 150000 表示 15 万）；不传则自动读取账本当前金价设置"
+                            }
+                        },
+                        "required": ["skill_key", "current_level", "target_level"],
                         "additionalProperties": false
                     }),
                     access: ToolAccess::ReadOnly,
@@ -407,10 +444,13 @@ impl ToolRegistry {
             return exec_get_note(ctx, args);
         }
         if name == "calc_character_xiulian" {
-            return exec_calc_character_xiulian(args);
+            return exec_calc_character_xiulian(ctx, args);
         }
         if name == "calc_pet_xiulian" {
             return exec_calc_pet_xiulian(ctx, args);
+        }
+        if name == "calc_gang_skill" {
+            return exec_calc_gang_skill(ctx, args);
         }
         let db = load_ledger(ctx.data_dir)?;
         match name {
@@ -1290,7 +1330,16 @@ fn exec_get_note(ctx: &ToolContext<'_>, args: &Value) -> Result<Value, String> {
     }))
 }
 
-fn exec_calc_character_xiulian(args: &Value) -> Result<Value, String> {
+fn resolve_gold_price(ctx: &ToolContext<'_>, args: &Value) -> f64 {
+    match args.get("gold_price").and_then(|v| v.as_f64()) {
+        Some(g) if g.is_finite() && g > 0.0 => g,
+        _ => load_ledger(ctx.data_dir)
+            .map(|db| db.settings.gold_price)
+            .unwrap_or(0.0),
+    }
+}
+
+fn exec_calc_character_xiulian(ctx: &ToolContext<'_>, args: &Value) -> Result<Value, String> {
     let xiulian_type = args
         .get("xiulian_type")
         .and_then(|v| v.as_str())
@@ -1303,7 +1352,8 @@ fn exec_calc_character_xiulian(args: &Value) -> Result<Value, String> {
         .get("target_level")
         .and_then(|v| v.as_i64())
         .ok_or_else(|| "缺少 target_level".to_string())?;
-    super::xiulian::calc_character_xiulian(xiulian_type, current_level, target_level)
+    let gold_price = resolve_gold_price(ctx, args);
+    super::xiulian::calc_character_xiulian(xiulian_type, current_level, target_level, gold_price)
 }
 
 fn exec_calc_pet_xiulian(ctx: &ToolContext<'_>, args: &Value) -> Result<Value, String> {
@@ -1320,17 +1370,36 @@ fn exec_calc_pet_xiulian(ctx: &ToolContext<'_>, args: &Value) -> Result<Value, S
         .and_then(|v| v.as_i64())
         .ok_or_else(|| "缺少 target_level".to_string())?;
     let fruit_price_wan = args.get("fruit_price_wan").and_then(|v| v.as_f64());
-    let gold_price = match args.get("gold_price").and_then(|v| v.as_f64()) {
-        Some(g) if g.is_finite() && g > 0.0 => g,
-        _ => load_ledger(ctx.data_dir)
-            .map(|db| db.settings.gold_price)
-            .unwrap_or(0.0),
-    };
+    let gold_price = resolve_gold_price(ctx, args);
     super::xiulian::calc_pet_xiulian(
         xiulian_type,
         current_level,
         target_level,
         fruit_price_wan,
+        gold_price,
+    )
+}
+
+fn exec_calc_gang_skill(ctx: &ToolContext<'_>, args: &Value) -> Result<Value, String> {
+    let skill_key = args
+        .get("skill_key")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "缺少 skill_key".to_string())?;
+    let current_level = args
+        .get("current_level")
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| "缺少 current_level".to_string())?;
+    let target_level = args
+        .get("target_level")
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| "缺少 target_level".to_string())?;
+    let fee_index = args.get("fee_index").and_then(|v| v.as_i64()).unwrap_or(10);
+    let gold_price = resolve_gold_price(ctx, args);
+    super::gang_skill::calc_gang_skill(
+        skill_key,
+        current_level,
+        target_level,
+        fee_index,
         gold_price,
     )
 }
@@ -1365,11 +1434,22 @@ mod tests {
             .execute(
                 &ctx,
                 "calc_character_xiulian",
-                &json!({ "xiulian_type": "attack", "current_level": 0, "target_level": 20 }),
+                &json!({ "xiulian_type": "attack", "current_level": 0, "target_level": 20, "gold_price": 150000 }),
             )
             .unwrap();
         assert_eq!(char_res["total"]["exp"], 37_200);
         assert_eq!(char_res["total"]["costCoin"], 111_600_000);
+        assert_eq!(char_res["total"]["costRmb"], 744.0);
+
+        let gang_res = reg
+            .execute(
+                &ctx,
+                "calc_gang_skill",
+                &json!({ "skill_key": "qiangshen", "current_level": 0, "target_level": 140, "fee_index": 5, "gold_price": 150000 }),
+            )
+            .unwrap();
+        assert_eq!(gang_res["total"]["banggongCost"], 9_870);
+        assert!(gang_res["total"]["costRmb"].as_f64().unwrap() > 0.0);
 
         let pet_res = reg
             .execute(

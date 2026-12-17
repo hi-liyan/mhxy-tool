@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { Stat } from "./ui";
-import { fmtCoin } from "../utils";
+import { Stat, WanInput } from "./ui";
+import { useStore } from "../store";
+import { fmtCoin, fromWan, toWan } from "../utils";
 import {
   CHARACTER_XIULIAN_TYPES,
   MAX_XIULIAN_LEVEL,
@@ -14,10 +15,11 @@ interface Saved {
   type: CharacterXiulianType;
   currentLevel: number;
   targetLevel: number;
+  customGoldWan: string;
 }
 
 function load(): Saved {
-  const fallback: Saved = { type: "attack", currentLevel: 0, targetLevel: 20 };
+  const fallback: Saved = { type: "attack", currentLevel: 0, targetLevel: 20, customGoldWan: "" };
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(LS_KEY) ?? "null");
     if (!raw || typeof raw !== "object") return fallback;
@@ -31,13 +33,15 @@ function load(): Saved {
       typeof r.targetLevel === "number" && Number.isFinite(r.targetLevel)
         ? Math.max(cur + 1, Math.min(MAX_XIULIAN_LEVEL, Math.floor(r.targetLevel)))
         : Math.max(cur + 1, 20);
-    return { type, currentLevel: cur, targetLevel: tgt };
+    const customGoldWan = typeof r.customGoldWan === "string" ? r.customGoldWan : "";
+    return { type, currentLevel: cur, targetLevel: tgt, customGoldWan };
   } catch {
     return fallback;
   }
 }
 
 export function CharacterXiulianTool() {
+  const { db } = useStore();
   const [saved, setSaved] = useState(load);
 
   useEffect(() => {
@@ -48,9 +52,12 @@ export function CharacterXiulianTool() {
     }
   }, [saved]);
 
+  const customGold = fromWan(saved.customGoldWan);
+  const effectiveGoldPrice = customGold && customGold > 0 ? customGold : db.settings.goldPrice;
+
   const result = useMemo(
-    () => calcCharacterXiulian(saved.type, saved.currentLevel, saved.targetLevel),
-    [saved.type, saved.currentLevel, saved.targetLevel],
+    () => calcCharacterXiulian(saved.type, saved.currentLevel, saved.targetLevel, effectiveGoldPrice),
+    [saved.type, saved.currentLevel, saved.targetLevel, effectiveGoldPrice],
   );
 
   const meta = CHARACTER_XIULIAN_TYPES.find((t) => t.key === saved.type) ?? CHARACTER_XIULIAN_TYPES[0];
@@ -117,6 +124,29 @@ export function CharacterXiulianTool() {
             <input type="text" readOnly value={`${fmtCoin(meta.costPerClick)} 两 + 5 资材（+10 经验）`} />
           </div>
         </div>
+
+        <div className="grid-2" style={{ marginTop: 12 }}>
+          <div className="field">
+            <label>金价参考（1 元 = 多少梦幻币，留空则用账本设置：{toWan(db.settings.goldPrice)} 万）</label>
+            <WanInput
+              value={saved.customGoldWan}
+              onChange={(v) => setSaved((s) => ({ ...s, customGoldWan: v }))}
+              placeholder={`默认 ${toWan(db.settings.goldPrice)}`}
+            />
+          </div>
+          <div className="field">
+            <label>当前换算比例</label>
+            <input
+              type="text"
+              readOnly
+              value={
+                effectiveGoldPrice > 0
+                  ? `1 元 = ${fmtCoin(effectiveGoldPrice)}（1 万 ≈ ${(10_000 / effectiveGoldPrice).toFixed(4)} 元）`
+                  : "未设置金价"
+              }
+            />
+          </div>
+        </div>
       </section>
 
       <section className="card">
@@ -138,6 +168,7 @@ export function CharacterXiulianTool() {
                 <th>需要达到帮贡</th>
                 <th>消耗资材</th>
                 <th>消耗金钱</th>
+                <th>折算人民币</th>
               </tr>
             </thead>
             <tbody>
@@ -154,6 +185,7 @@ export function CharacterXiulianTool() {
                   <td>{row.banggongRequired.toLocaleString()}</td>
                   <td>{row.zicai.toLocaleString()}</td>
                   <td>{fmtCoin(row.costCoin)}</td>
+                  <td>{row.costRmb !== null ? `¥${row.costRmb.toFixed(2)}` : "—"}</td>
                 </tr>
               ))}
             </tbody>
@@ -166,6 +198,7 @@ export function CharacterXiulianTool() {
                 <td>{result.total.banggongRequired.toLocaleString()}</td>
                 <td>{result.total.zicai.toLocaleString()}</td>
                 <td>{fmtCoin(result.total.costCoin)}</td>
+                <td>{result.total.costRmb !== null ? `¥${result.total.costRmb.toFixed(2)}` : "—"}</td>
               </tr>
             </tfoot>
           </table>
@@ -182,6 +215,12 @@ export function CharacterXiulianTool() {
           <Stat label="需要达到帮贡" value={result.total.banggongRequired.toLocaleString()} sub="历史总帮贡门槛（不扣除）" />
           <Stat label="总消耗资材" value={result.total.zicai.toLocaleString()} sub="每次点修消耗 5 点" />
           <Stat label="总消耗金钱" value={fmtCoin(result.total.costCoin)} sub={`${result.total.costCoin.toLocaleString()} 两`} tone="gold" />
+          <Stat
+            label="折算人民币"
+            value={result.total.costRmb !== null ? `¥${result.total.costRmb.toFixed(2)}` : "—"}
+            sub={effectiveGoldPrice > 0 ? `按 1元=${fmtCoin(effectiveGoldPrice)} 折算` : "请设置金价"}
+            tone="gain"
+          />
         </div>
         <ul className="fd-notes muted small">
           {result.notes.map((n, i) => (
