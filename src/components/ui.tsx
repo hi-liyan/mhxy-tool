@@ -242,3 +242,83 @@ export function WanInput({
     </div>
   );
 }
+
+export interface SegOption<T extends string> {
+  key: T;
+  label: ReactNode;
+}
+
+/** 全局统一的分段切换控件（复用 .seg 样式） */
+export function SegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+  layoutId,
+  className,
+}: {
+  options: readonly SegOption<T>[];
+  value: T;
+  onChange: (next: T) => void;
+  layoutId?: string;
+  className?: string;
+}) {
+  return (
+    <div className={`seg ${className ?? ""}`}>
+      {options.map((opt) => {
+        const active = opt.key === value;
+        return (
+          <button key={opt.key} type="button" className={active ? "active" : ""} onClick={() => onChange(opt.key)}>
+            {active && layoutId && <motion.span className="seg-thumb" layoutId={layoutId} transition={SPRING_SNAP} />}
+            <span className="seg-label">{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 全局统一的选项卡导航（复用 .tabs 样式） */
+export function TabBar<T extends string>({
+  tabs,
+  value,
+  onChange,
+  className,
+}: {
+  tabs: readonly SegOption<T>[];
+  value: T;
+  onChange: (next: T) => void;
+  className?: string;
+}) {
+  return (
+    <div className={`tabs ${className ?? ""}`}>
+      {tabs.map((t) => (
+        <button key={t.key} type="button" className={t.key === value ? "active" : ""} onClick={() => onChange(t.key)}>
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** 全局统一的表单字段容器 */
+export function Field({
+  label,
+  hint,
+  spanFull,
+  children,
+}: {
+  label: ReactNode;
+  hint?: ReactNode;
+  spanFull?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <label className={spanFull ? "field field-full" : "field"}>
+      <span className="field-label">
+        <span>{label}</span>
+        {hint != null && <span className="muted small">{hint}</span>}
+      </span>
+      {children}
+    </label>
+  );
+}

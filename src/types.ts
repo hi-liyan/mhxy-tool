@@ -50,6 +50,7 @@ export interface CharacterEquipment {
 
 export interface CharacterProfile {
   basic: {
+    nickname?: string;
     level: number;
     sect: string;
     school?: string;

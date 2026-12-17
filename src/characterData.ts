@@ -214,6 +214,7 @@ export function buildSectSkillTemplate(sectName: string): CharacterSectSkill[] {
 export function createEmptyProfile(): CharacterProfile {
   return {
     basic: {
+      nickname: "",
       level: 0,
       sect: "",
       school: "",
@@ -302,6 +303,7 @@ export function normalizeCharacterProfile(raw: unknown): CharacterProfile {
   const b = (r.basic && typeof r.basic === "object" ? r.basic : {}) as Record<string, unknown>;
   const stage = b.stage === "ascended" || b.stage === "tribulation" || b.stage === "saint" ? b.stage : "normal";
   base.basic = {
+    nickname: str(b.nickname).trim(),
     level: Math.min(175, intNum(b.level)),
     sect: str(b.sect).trim(),
     school: str(b.school).trim(),

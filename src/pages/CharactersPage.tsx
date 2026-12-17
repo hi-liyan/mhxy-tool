@@ -14,7 +14,7 @@ import {
   sectSkillCap,
   STORY_SKILL_PRESETS,
 } from "../characterData";
-import { Modal, Stat, useUi, WanInput } from "../components/ui";
+import { Field, Modal, SegmentedControl, Stat, TabBar, useUi, WanInput } from "../components/ui";
 import { useStore } from "../store";
 import type {
   Account,
@@ -215,17 +215,18 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
       <div className="page-head">
         <div className="char-head-left">
           <h1>角色档案</h1>
-          <div className="segmented">
-            <button className={mode === "overview" ? "active" : ""} onClick={() => setMode("overview")}>
-              五开总览
-            </button>
-            <button className={mode === "detail" ? "active" : ""} onClick={() => setMode("detail")}>
-              单号详情
-            </button>
-          </div>
+          <SegmentedControl
+            layoutId="char-view-seg"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { key: "overview", label: "五开总览" },
+              { key: "detail", label: "单号详情" },
+            ]}
+          />
         </div>
-        <div className="row">
-          <button className="btn" onClick={onGoAccounts}>
+        <div className="actions">
+          <button type="button" className="btn" onClick={onGoAccounts}>
             管理多开账号
           </button>
         </div>
@@ -241,7 +242,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
             <table className="table char-overview-table">
               <thead>
                 <tr>
-                  <th>账号</th>
+                  <th>账号 / 昵称</th>
                   <th>等级</th>
                   <th>门派</th>
                   <th>阶段</th>
@@ -269,6 +270,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                     >
                       <td>
                         <b>{acc.name}</b>
+                        {p?.basic.nickname && <span className="muted small"> · {p.basic.nickname}</span>}
                         {acc.defaultSelected && <span className="char-mini-tag">默认</span>}
                       </td>
                       <td>{p && p.basic.level > 0 ? `${p.basic.level} 级` : <span className="muted">未填</span>}</td>
@@ -315,37 +317,33 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
         </div>
       ) : (
         <>
-          {/* 顶部账号切换胶囊栏 */}
+          {/* 顶部账号切换栏 */}
           <div className="card char-account-bar">
-            <div className="char-pills">
-              {db.accounts.map((acc) => {
-                const active = acc.id === currentAccount?.id;
+            <SegmentedControl
+              layoutId="char-acc-seg"
+              value={currentAccount?.id ?? ""}
+              onChange={setSelectedId}
+              options={db.accounts.map((acc) => {
+                const nick = acc.profile?.basic.nickname ? `(${acc.profile.basic.nickname})` : "";
                 const sectText = acc.profile?.basic.sect ? `·${shortSect(acc.profile.basic.sect)}` : "";
                 const lvText = acc.profile?.basic.level ? ` ${acc.profile.basic.level}` : "";
-                return (
-                  <button
-                    key={acc.id}
-                    className={active ? "char-pill active" : "char-pill"}
-                    onClick={() => setSelectedId(acc.id)}
-                  >
-                    {acc.name}
-                    {sectText}
-                    {lvText}
-                  </button>
-                );
+                return {
+                  key: acc.id,
+                  label: `${acc.name}${nick}${sectText}${lvText}`,
+                };
               })}
-            </div>
-            <div className="row">
-              <button className="btn" onClick={() => setCopyOpen(true)} disabled={db.accounts.length < 2}>
+            />
+            <div className="actions">
+              <button type="button" className="btn" onClick={() => setCopyOpen(true)} disabled={db.accounts.length < 2}>
                 从其他号复制
               </button>
             </div>
           </div>
 
           {/* 角色摘要条 */}
-          <div className="char-summary-stats">
+          <div className="stats char-stats">
             <Stat
-              label="等级与门派"
+              label={profile.basic.nickname ? `昵称：${profile.basic.nickname}` : "等级与门派"}
               value={
                 profile.basic.level > 0 || profile.basic.sect
                   ? `${profile.basic.level || "?"}级 · ${profile.basic.sect || "未选门派"}`
@@ -372,17 +370,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
           </div>
 
           {/* 模块选项卡 */}
-          <div className="char-tabs">
-            {DETAIL_TABS.map((t) => (
-              <button
-                key={t.key}
-                className={tab === t.key ? "char-tab active" : "char-tab"}
-                onClick={() => setTab(t.key)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+          <TabBar tabs={DETAIL_TABS} value={tab} onChange={setTab} />
 
           {tab === "basic" && (
             <div className="grid-2">
@@ -391,8 +379,19 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                   <h2>基础信息与资产</h2>
                 </div>
                 <div className="char-form-grid">
-                  <label className="field">
-                    <span>等级 (0~175)</span>
+                  <Field label="角色昵称" spanFull>
+                    <input
+                      type="text"
+                      placeholder="游戏内角色名称（选填）"
+                      value={profile.basic.nickname ?? ""}
+                      onChange={(e) =>
+                        updateProfile((p) => {
+                          p.basic.nickname = e.target.value;
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field label="等级 (0~175)">
                     <input
                       type="number"
                       min={0}
@@ -404,9 +403,8 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         })
                       }
                     />
-                  </label>
-                  <label className="field">
-                    <span>门派</span>
+                  </Field>
+                  <Field label="门派">
                     <select value={profile.basic.sect} onChange={(e) => handleSelectSect(e.target.value)}>
                       <option value="">请选择门派</option>
                       {SECT_LIST.map((s) => (
@@ -415,9 +413,8 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         </option>
                       ))}
                     </select>
-                  </label>
-                  <label className="field">
-                    <span>流派</span>
+                  </Field>
+                  <Field label="流派">
                     {currentSectMeta ? (
                       <select
                         value={profile.basic.school ?? ""}
@@ -446,9 +443,8 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         }
                       />
                     )}
-                  </label>
-                  <label className="field">
-                    <span>成长阶段</span>
+                  </Field>
+                  <Field label="成长阶段">
                     <select
                       value={profile.basic.stage}
                       onChange={(e) =>
@@ -463,9 +459,8 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         </option>
                       ))}
                     </select>
-                  </label>
-                  <label className="field">
-                    <span>当前三界功绩</span>
+                  </Field>
+                  <Field label="当前三界功绩">
                     <input
                       type="number"
                       min={0}
@@ -477,9 +472,8 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         })
                       }
                     />
-                  </label>
-                  <label className="field">
-                    <span>三界功绩上限</span>
+                  </Field>
+                  <Field label="三界功绩上限">
                     <input
                       type="number"
                       min={1000}
@@ -491,9 +485,8 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         })
                       }
                     />
-                  </label>
-                  <label className="field">
-                    <span>储备金（万）</span>
+                  </Field>
+                  <Field label="储备金（万）">
                     <WanInput
                       value={toWan(profile.basic.reserveCoin)}
                       onChange={(val) => {
@@ -505,9 +498,8 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         }
                       }}
                     />
-                  </label>
-                  <label className="field">
-                    <span>现金（万）</span>
+                  </Field>
+                  <Field label="现金（万）">
                     <WanInput
                       value={toWan(profile.basic.cashCoin)}
                       onChange={(val) => {
@@ -519,9 +511,8 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         }
                       }}
                     />
-                  </label>
-                  <label className="field">
-                    <span>当前可用帮贡</span>
+                  </Field>
+                  <Field label="当前可用帮贡">
                     <input
                       type="number"
                       min={0}
@@ -532,9 +523,8 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         })
                       }
                     />
-                  </label>
-                  <label className="field">
-                    <span>历史帮贡（限修 {historyXiulianLimit} 级）</span>
+                  </Field>
+                  <Field label="历史帮贡" hint={`限修 ${historyXiulianLimit} 级`}>
                     <input
                       type="number"
                       min={0}
@@ -545,7 +535,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         })
                       }
                     />
-                  </label>
+                  </Field>
                 </div>
               </div>
 
@@ -565,8 +555,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         ["hunting", "猎术修炼"],
                       ] as const
                     ).map(([key, label]) => (
-                      <label className="field" key={key}>
-                        <span>{label}</span>
+                      <Field label={label} key={key}>
                         <input
                           type="number"
                           min={0}
@@ -578,7 +567,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                             })
                           }
                         />
-                      </label>
+                      </Field>
                     ))}
                   </div>
                 </div>
@@ -597,8 +586,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         ["magicDefense", "抗法控制力"],
                       ] as const
                     ).map(([key, label]) => (
-                      <label className="field" key={key}>
-                        <span>{label}</span>
+                      <Field label={label} key={key}>
                         <input
                           type="number"
                           min={0}
@@ -610,7 +598,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                             })
                           }
                         />
-                      </label>
+                      </Field>
                     ))}
                   </div>
                 </div>
@@ -807,7 +795,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                     )}
                   </div>
                 </div>
-                <div className="row" style={{ marginBottom: 8 }}>
+                <div className="inline-add-row">
                   <input
                     type="text"
                     placeholder="自定义帮派技能名称"
@@ -815,6 +803,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                     onChange={(e) => setNewLifeName(e.target.value)}
                   />
                   <button
+                    type="button"
                     className="btn"
                     onClick={() => {
                       const name = newLifeName.trim();
@@ -901,7 +890,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                     ),
                   )}
                 </div>
-                <div className="row" style={{ marginBottom: 8 }}>
+                <div className="inline-add-row">
                   <input
                     type="text"
                     placeholder="自定义剧情技能名称"
@@ -909,6 +898,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                     onChange={(e) => setNewStoryName(e.target.value)}
                   />
                   <button
+                    type="button"
                     className="btn"
                     onClick={() => {
                       const name = newStoryName.trim();
@@ -1021,13 +1011,12 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
               <div className="card-head">
                 <h2>法宝与灵宝（已佩戴 {equippedTreasureCount} / 3）</h2>
               </div>
-              <div className="row" style={{ marginBottom: 12 }}>
+              <div className="inline-add-row">
                 <input
                   type="text"
                   placeholder="法宝/灵宝名称（如：试剑石、风袋、九黎战鼓）"
                   value={newTreasureName}
                   onChange={(e) => setNewTreasureName(e.target.value)}
-                  style={{ flex: 1 }}
                 />
                 <select
                   value={String(newTreasureTier)}
@@ -1043,6 +1032,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                   ))}
                 </select>
                 <button
+                  type="button"
                   className="btn primary"
                   onClick={() => {
                     const name = newTreasureName.trim();
