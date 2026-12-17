@@ -503,3 +503,51 @@ export const notes = {
     return removed;
   },
 };
+
+// ---------- 应用内更新 ----------
+
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_url: string;
+  published_at: string | null;
+  notes: string;
+  asset_name: string | null;
+  asset_size: number | null;
+  download_url: string | null;
+  checksum_url: string | null;
+}
+
+export interface UpdateProgress {
+  stage: "downloading" | "verifying" | "launching";
+  downloaded: number;
+  total: number | null;
+}
+
+const UPDATER_LABEL = "应用内更新";
+const RELEASE_FALLBACK_URL = "https://github.com/hi-liyan/mhxy-tool/releases/latest";
+
+export const appUpdater = {
+  available: inTauri,
+  EVENT: "update-progress",
+  getVersion: async (): Promise<string> => (inTauri ? invoke<string>("get_app_version") : ""),
+  check: async (): Promise<UpdateInfo> => (requireTauri(UPDATER_LABEL), invoke<UpdateInfo>("check_for_update")),
+  downloadAndInstall: async (info: UpdateInfo): Promise<void> => {
+    requireTauri(UPDATER_LABEL);
+    if (!info.download_url || !info.asset_name) {
+      throw new Error("当前版本暂未提供可用的 Windows 安装包");
+    }
+    return invoke<void>("download_and_install_update", {
+      downloadUrl: info.download_url,
+      assetName: info.asset_name,
+      checksumUrl: info.checksum_url,
+    });
+  },
+  openReleasePage: async (url?: string): Promise<void> => {
+    if (inTauri) {
+      return invoke<void>("open_release_page", { url: url ?? null });
+    }
+    window.open(url ?? RELEASE_FALLBACK_URL, "_blank", "noopener");
+  },
+};

@@ -9,10 +9,11 @@ import type { GoldQuote } from "../storage";
 import { HotkeySettings } from "../components/hotkeys";
 import { AiSettingsCard } from "../components/AiSettingsCard";
 import { CloudSyncCard } from "../components/CloudSyncCard";
+import { UpdateSettingsCard, type UpdaterController } from "../components/UpdateModal";
 import type { HotkeyErrors } from "../useDesktop";
 
 type GoldInputMode = "ratio" | "unit";
-export type SettingsTab = "cloud" | "rates" | "accounts" | "cbg" | "ai" | "hotkeys" | "data";
+export type SettingsTab = "cloud" | "rates" | "accounts" | "cbg" | "ai" | "hotkeys" | "data" | "about";
 
 const GOLD_MODE_KEY = "mhxy-gold-input-mode";
 const SETTINGS_TAB_KEY = "mhxy-settings-tab";
@@ -25,6 +26,7 @@ const SETTINGS_TABS: { key: SettingsTab; label: string; desc: string }[] = [
   { key: "ai", label: "AI 助手", desc: "模型协议、密钥与阈值" },
   { key: "hotkeys", label: "全局快捷键", desc: "唤出小窗与显示隐藏" },
   { key: "data", label: "数据与备份", desc: "本地目录与手动备份" },
+  { key: "about", label: "关于与更新", desc: "版本信息与在线更新" },
 ];
 
 function loadGoldMode(): GoldInputMode {
@@ -47,10 +49,12 @@ function loadSettingsTab(): SettingsTab {
 
 export default function SettingsPage({
   hotkeyErrors,
+  updater,
   focusTab,
   onFocusTabHandled,
 }: {
   hotkeyErrors: HotkeyErrors;
+  updater: UpdaterController;
   focusTab?: SettingsTab | null;
   onFocusTabHandled?: () => void;
 }) {
@@ -119,6 +123,11 @@ export default function SettingsPage({
     }
     if (key === "accounts") {
       return { label: `${db.accounts.length}个`, tone: "muted" };
+    }
+    if (key === "about") {
+      if (updater.info?.has_update) return { label: "有新版本", tone: "warn" };
+      if (updater.version) return { label: `v${updater.version}`, tone: "muted" };
+      return null;
     }
     return null;
   };
@@ -438,6 +447,8 @@ export default function SettingsPage({
         </div>
       </section>
             )}
+
+            {tab === "about" && <UpdateSettingsCard updater={updater} />}
           </div>
         </div>
       </div>

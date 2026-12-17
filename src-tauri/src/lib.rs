@@ -9,6 +9,7 @@ mod data_path;
 #[cfg(desktop)]
 mod desktop;
 mod notes;
+mod updater;
 
 const DATA_FILE: &str = "data.json";
 const REPORT_DIR: &str = "梦幻记账";
@@ -260,7 +261,11 @@ pub fn run() {
             notes::notes_delete,
             desktop::tray_update,
             desktop::main_show,
-            desktop::main_toggle
+            desktop::main_toggle,
+            updater::get_app_version,
+            updater::check_for_update,
+            updater::download_and_install_update,
+            updater::open_release_page
         ]);
 
     #[cfg(not(desktop))]
@@ -300,7 +305,11 @@ pub fn run() {
         notes::notes_get,
         notes::notes_create,
         notes::notes_update,
-        notes::notes_delete
+        notes::notes_delete,
+        updater::get_app_version,
+        updater::check_for_update,
+        updater::download_and_install_update,
+        updater::open_release_page
     ]);
 
     builder

@@ -20,6 +20,7 @@ import SettingsPage, { type SettingsTab } from "./pages/SettingsPage";
 import { useDesktop } from "./useDesktop";
 import { desktop } from "./storage";
 import { FirstLoginMergeModal, formatSyncStatusLabel } from "./components/CloudSyncCard";
+import { UpdateModal, useAppUpdater } from "./components/UpdateModal";
 
 const PAGES = [
   { key: "session", label: "开刷" },
@@ -85,6 +86,7 @@ export default function App() {
     setOfflineRequested(true);
   }, [navigate]);
   const { hotkeyErrors } = useDesktop({ onOffline: requestOffline });
+  const updater = useAppUpdater();
 
   const t0 = startOfToday();
   const today = sumStats(db.sessions.filter((s) => s.startAt >= t0).map((s) => sessionStats(s, now)));
@@ -108,6 +110,7 @@ export default function App() {
               >
                 {activeNav && <motion.span className="nav-active-pill" layoutId="sidebar-active-pill" transition={SPRING_SNAP} />}
                 <span className="nav-label">{p.label}</span>
+                {p.key === "settings" && updater.info?.has_update && <span className="nav-badge">新</span>}
               </motion.button>
             );
           })}
@@ -210,6 +213,7 @@ export default function App() {
             <PageTransition active={page === "settings"}>
               <SettingsPage
                 hotkeyErrors={hotkeyErrors}
+                updater={updater}
                 focusTab={focusSettingsTab}
                 onFocusTabHandled={() => setFocusSettingsTab(null)}
               />
@@ -218,6 +222,7 @@ export default function App() {
         </main>
       </div>
       <FirstLoginMergeModal />
+      <UpdateModal updater={updater} />
     </div>
   );
 }
