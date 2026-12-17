@@ -14,6 +14,7 @@ pub struct Account {
     pub id: String,
     pub name: String,
     pub default_selected: bool,
+    pub profile: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]

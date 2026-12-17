@@ -344,6 +344,37 @@ impl ToolRegistry {
                     }),
                     access: ToolAccess::ReadOnly,
                 },
+                ToolDefinition {
+                    name: "get_character_profiles",
+                    description: "获取多开账号绑定的角色档案（等级、门派、流派、三界功绩、储备金、人物/召唤兽修炼、师门/帮派/剧情技能、乾元丹与经脉、法宝灵宝、装备灵饰）。可按 account_id 或 account_name 筛选，不传则返回全部账号。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "account_id": { "type": "string", "description": "可选，账号 ID" },
+                            "account_name": { "type": "string", "description": "可选，账号名称（如 1号）" }
+                        },
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ReadOnly,
+                },
+                ToolDefinition {
+                    name: "update_character_profile",
+                    description: "更新指定多开账号的角色档案（执行前会弹出确认卡片由用户确认）。支持局部增量更新：只需传入需要修改的板块与字段，未传入的字段保持不变。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "account_id": { "type": "string", "description": "账号 ID（与 account_name 二选一）" },
+                            "account_name": { "type": "string", "description": "账号名称，如 1号" },
+                            "patch": {
+                                "type": "object",
+                                "description": "要更新的角色档案片段，可包含 basic、charCultivation、petCultivation、sectSkills、gangSkills、storySkills、meridian、treasures、equipments"
+                            }
+                        },
+                        "required": ["patch"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ConfirmRequired,
+                },
             ],
         }
     }
@@ -389,6 +420,7 @@ impl ToolRegistry {
             "query_analysis" => exec_query_analysis(ctx, &db, args),
             "query_items" => exec_query_items(ctx, &db, args),
             "query_todos_and_gold" => exec_query_todos_and_gold(ctx, &db, args),
+            "get_character_profiles" => exec_get_character_profiles(&db, args),
             _ => Err(format!("未实现的同步工具: {name}")),
         }
     }
@@ -494,6 +526,66 @@ pub fn describe_confirm_action(
                 "修改"
             };
             Ok(format!("{action}笔记：「{}」", existing.title))
+        }
+        "update_character_profile" => {
+            let acc_id = args
+                .get("account_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            let acc_name = args
+                .get("account_name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if acc_id.is_empty() && acc_name.is_empty() {
+                return Err("缺少 account_id 或 account_name".into());
+            }
+            let patch = args
+                .get("patch")
+                .and_then(|v| v.as_object())
+                .ok_or("缺少有效的 patch 对象")?;
+            if patch.is_empty() {
+                return Err("patch 不能为空".into());
+            }
+            let db = load_ledger(data_dir)?;
+            let matched = db
+                .accounts
+                .iter()
+                .find(|a| {
+                    (!acc_id.is_empty() && a.id == acc_id)
+                        || (!acc_name.is_empty() && a.name == acc_name)
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "未找到匹配账号（{}）",
+                        if !acc_name.is_empty() {
+                            acc_name
+                        } else {
+                            acc_id
+                        }
+                    )
+                })?;
+            let section_labels: Vec<&str> = patch
+                .keys()
+                .map(|k| match k.as_str() {
+                    "basic" => "基础与资产",
+                    "charCultivation" => "人物修炼",
+                    "petCultivation" => "召唤兽修炼",
+                    "sectSkills" => "师门技能",
+                    "gangSkills" => "帮派技能",
+                    "storySkills" => "剧情技能",
+                    "meridian" => "乾元丹与经脉",
+                    "treasures" => "法宝与灵宝",
+                    "equipments" => "装备与灵饰",
+                    other => other,
+                })
+                .collect();
+            Ok(format!(
+                "更新「{}」的角色档案（{}）",
+                matched.name,
+                section_labels.join("、")
+            ))
         }
         "delete_note" => {
             let note_id = args
@@ -1019,6 +1111,47 @@ async fn exec_get_cbg_gold_price(
         "listingsCount": quote.listings.len(),
         "totalPages": quote.total_pages,
         "fetchedAt": quote.fetched_at,
+    }))
+}
+
+fn exec_get_character_profiles(db: &LedgerDB, args: &Value) -> Result<Value, String> {
+    let acc_id = args
+        .get("account_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let acc_name = args
+        .get("account_name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let accounts: Vec<Value> = db
+        .accounts
+        .iter()
+        .filter(|a| {
+            if let Some(id) = acc_id {
+                return a.id == id;
+            }
+            if let Some(name) = acc_name {
+                return a.name == name;
+            }
+            true
+        })
+        .map(|a| {
+            json!({
+                "id": a.id,
+                "name": a.name,
+                "defaultSelected": a.default_selected,
+                "hasProfile": a.profile.is_some(),
+                "profile": a.profile
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "count": accounts.len(),
+        "accounts": accounts
     }))
 }
 

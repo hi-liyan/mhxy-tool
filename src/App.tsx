@@ -12,6 +12,7 @@ import HistoryPage from "./pages/HistoryPage";
 import CalendarPage from "./pages/CalendarPage";
 import AnalysisPage from "./pages/AnalysisPage";
 import ItemsPage from "./pages/ItemsPage";
+import CharactersPage from "./pages/CharactersPage";
 import NotesPage from "./pages/NotesPage";
 import ToolsPage from "./pages/ToolsPage";
 import AiPage from "./pages/AiPage";
@@ -26,6 +27,7 @@ const PAGES = [
   { key: "calendar", label: "日历" },
   { key: "analysis", label: "统计分析" },
   { key: "items", label: "物品库" },
+  { key: "characters", label: "角色档案" },
   { key: "notes", label: "笔记" },
   { key: "tools", label: "工具箱" },
   { key: "ai", label: "AI 助手" },
@@ -171,6 +173,16 @@ export default function App() {
           {visited.has("items") && (
             <PageTransition active={page === "items"}>
               <ItemsPage />
+            </PageTransition>
+          )}
+          {visited.has("characters") && (
+            <PageTransition active={page === "characters"}>
+              <CharactersPage
+                onGoAccounts={() => {
+                  setFocusSettingsTab("accounts");
+                  navigate("settings");
+                }}
+              />
             </PageTransition>
           )}
           {visited.has("notes") && (

@@ -1,10 +1,112 @@
 /** 所有金额字段均为原始梦幻币数值（不是"万"） */
 
+export type GrowthStage = "normal" | "ascended" | "tribulation" | "saint";
+
+export type EquipmentSlot =
+  | "weapon"
+  | "helmet"
+  | "necklace"
+  | "armor"
+  | "belt"
+  | "boots"
+  | "ring"
+  | "earring"
+  | "pendant"
+  | "bracelet";
+
+export interface CharacterSectSkill {
+  name: string;
+  isMain?: boolean;
+  level: number;
+}
+
+export interface CharacterNamedLevel {
+  name: string;
+  level: number;
+}
+
+export interface CharacterTreasure {
+  id: string;
+  name: string;
+  tier: 1 | 2 | 3 | 4 | "lingbao";
+  level: number;
+  element?: "金" | "木" | "水" | "火" | "土";
+  equipped: boolean;
+  note?: string;
+}
+
+export interface CharacterEquipment {
+  slot: EquipmentSlot;
+  level: number;
+  gemType?: string;
+  gemLevel: number;
+  mainStats: string;
+  subStats?: string;
+  specialSkill?: string;
+  specialEffect?: string;
+  runes?: string;
+  setEffect?: string;
+}
+
+export interface CharacterProfile {
+  basic: {
+    level: number;
+    sect: string;
+    school?: string;
+    stage: GrowthStage;
+    sanJie: number;
+    sanJieCap: number;
+    /** 储备金（梦幻币原值） */
+    reserveCoin: number;
+    /** 现金（梦幻币原值） */
+    cashCoin: number;
+    gangContrib: number;
+    gangHistoryContrib: number;
+  };
+  charCultivation: {
+    attack: number;
+    defense: number;
+    magic: number;
+    magicDefense: number;
+    hunting: number;
+  };
+  petCultivation: {
+    attack: number;
+    defense: number;
+    magic: number;
+    magicDefense: number;
+  };
+  sectSkills: CharacterSectSkill[];
+  gangSkills: {
+    qiangShen: number;
+    mingXiang: number;
+    qiangZhuang: number;
+    shenSu: number;
+    yangSheng: number;
+    jianShen: number;
+    lifeSkills: CharacterNamedLevel[];
+  };
+  storySkills: {
+    availablePoints: number;
+    learned: CharacterNamedLevel[];
+  };
+  meridian: {
+    danCount: number;
+    activeSchool: string;
+    nodes: number[];
+  };
+  treasures: CharacterTreasure[];
+  equipments: CharacterEquipment[];
+  updatedAt: number;
+}
+
 export interface Account {
   id: string;
   name: string;
   /** 开刷时是否默认勾选 */
   defaultSelected: boolean;
+  /** 绑定的角色档案（可选，向后兼容旧数据） */
+  profile?: CharacterProfile;
 }
 
 export interface ItemPriceRecord {

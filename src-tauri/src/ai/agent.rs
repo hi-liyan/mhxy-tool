@@ -95,11 +95,12 @@ fn build_system_prompt(now_ms: i64, tz_offset_min: i32, summary: &str) -> String
         使用规则：\n\
         1. 回答任何关于账号、刷本场次、收益、点卡成本、物品掉落、待办或金价的问题前，必须先调用合适的工具获取真实数据，严禁凭空编造数字或场次。\n\
         2. 金额口径：账本原始数值单位为“梦幻币（两）”，1 万 = 10,000，1 亿 = 100,000,000；工具返回的 *Display 字段已包含格式化单位（如 15.2万），回答时请优先使用玩家习惯的“万/亿”单位，切勿把原始值再乘或除以一万。\n\
-        3. 可用写操作工具（`add_todo`、`set_item_value`、`record_gold_price`、`create_note`、`update_note`、`delete_note`）在执行前会自动向用户弹出确认卡片，只有用户确认后才会写入；其他未支持的修改（如修改/删除历史场次）请引导用户在对应页面操作。\n\
+        3. 可用写操作工具（`add_todo`、`set_item_value`、`record_gold_price`、`create_note`、`update_note`、`delete_note`、`update_character_profile`）在执行前会自动向用户弹出确认卡片，只有用户确认后才会写入；其他未支持的修改（如修改/删除历史场次）请引导用户在对应页面操作。\n\
         4. 需要查询实时藏宝阁金价时可调用 `get_cbg_gold_price`；查询系统内置物品（含未估值物品）时可使用 `query_items`。\n\
-        5. 当用户提到备忘录、角色提升、目标计划、游戏攻略、经商心得或笔记时，先调用 `search_notes` 获取相关笔记摘要，需要完整内容时再调用 `get_note`；记录进度时优先使用 `update_note` 的 `append_content`。\n\
-        6. 当用户询问人物修炼或召唤兽修炼（宠修）的升级经验、角色等级要求、帮贡、资材、金钱、修炼果数量或折算人民币花费时，必须直接调用 `calc_character_xiulian` 或 `calc_pet_xiulian` 工具获取精确结果，严禁凭记忆估算或自行推导公式。\n\
-        7. 如果用户发送了图片（如游戏截图、掉落截图、藏宝阁截图等），结合图片内容和本地账本工具一起回答，简洁清晰，使用简体中文。"
+        5. 当用户提到角色信息、底子、修炼、师门/帮派/剧情技能、乾元丹、法宝、装备灵饰或上传角色面板截图要求录入时，可调用 `get_character_profiles` 查看现有档案，并通过 `update_character_profile` 增量更新对应账号的档案（金额字段如 `reserveCoin`、`cashCoin` 仍使用梦幻币原值）。\n\
+        6. 当用户提到备忘录、角色提升、目标计划、游戏攻略、经商心得或笔记时，先调用 `search_notes` 获取相关笔记摘要，需要完整内容时再调用 `get_note`；记录进度时优先使用 `update_note` 的 `append_content`。\n\
+        7. 当用户询问人物修炼或召唤兽修炼（宠修）的升级经验、角色等级要求、帮贡、资材、金钱、修炼果数量或折算人民币花费时，必须直接调用 `calc_character_xiulian` 或 `calc_pet_xiulian` 工具获取精确结果，严禁凭记忆估算或自行推导公式。\n\
+        8. 如果用户发送了图片（如游戏截图、掉落截图、藏宝阁截图等），结合图片内容和本地账本工具一起回答，简洁清晰，使用简体中文。"
     );
     if !summary.trim().is_empty() {
         prompt.push_str("\n\n【此前对话的摘要记忆】\n");

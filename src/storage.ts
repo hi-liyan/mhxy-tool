@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { DB, Hotkeys, Item, ItemPriceRecord, Note, NoteCategory, NoteCreateInput, NoteUpdateInput, Settings } from "./types";
+import { normalizeCharacterProfile } from "./characterData";
+import type { Account, DB, Hotkeys, Item, ItemPriceRecord, Note, NoteCategory, NoteCreateInput, NoteUpdateInput, Settings } from "./types";
 import { uid } from "./utils";
 
 const LS_KEY = "mhxy-ledger-data";
@@ -109,7 +110,12 @@ export function normalize(raw: Partial<DB>): DB {
   return {
     version: 1,
     settings: normalizeSettings(raw.settings, base.settings),
-    accounts: Array.isArray(raw.accounts) ? raw.accounts : base.accounts,
+    accounts: Array.isArray(raw.accounts)
+      ? raw.accounts.map((a): Account => ({
+          ...a,
+          profile: a.profile ? normalizeCharacterProfile(a.profile) : undefined,
+        }))
+      : base.accounts,
     items,
     builtinValues: raw.builtinValues && typeof raw.builtinValues === "object" ? raw.builtinValues : {},
     sessions: Array.isArray(raw.sessions)
