@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PetEquipHoverTooltip, type PetEquipTooltipState } from "../components/EquipmentHoverTooltip";
 import { PetAssetCard } from "../components/PetAssetCard";
-import { ComboInput, Field, Modal, NumberInput, SegmentedControl, TabBar, useUi } from "../components/ui";
+import { ComboInput, Field, Modal, NumberInput, SegmentedControl, TabBar, useCollapsibleHeader, useUi } from "../components/ui";
 import {
   fetchInMoodBooks,
   fetchInMoodMhxyAssets,
@@ -60,6 +60,7 @@ export default function PetsPage({
   const [mode, setMode] = useState<ViewMode>("overview");
   const [selectedId, setSelectedId] = useState<string>(() => db.pets[0]?.id ?? "");
   const [tab, setTab] = useState<DetailTab>("basic");
+  const headerScroll = useCollapsibleHeader(`${mode}:${selectedId}`);
   const [keyword, setKeyword] = useState("");
   const [catFilter, setCatFilter] = useState<string>("all");
 
@@ -414,16 +415,15 @@ export default function PetsPage({
                 </button>
               </div>
             </div>
-            <TabBar
-              tabs={DETAIL_TABS}
-              value={tab}
-              onChange={(k) => setTab(k as DetailTab)}
-            />
           </>
         )}
       </div>
 
-      <div className="char-scroll-body">
+      <div
+        className="char-scroll-body"
+        ref={mode === "detail" ? headerScroll.scrollRef : undefined}
+        onScroll={mode === "detail" ? headerScroll.onScroll : undefined}
+      >
         <div className="char-scroll-inner">
           {mode === "overview" && (
             <div className="stack" style={{ gap: 12 }}>
@@ -536,7 +536,26 @@ export default function PetsPage({
 
           {mode === "detail" && currentPet && (
             <>
-              <PetAssetCard pet={currentPet} />
+              <div className={`char-meta-collapse${headerScroll.collapsed ? " is-collapsed" : ""}`}>
+                <div className="char-meta-collapse-inner">
+                  <PetAssetCard pet={currentPet} />
+                </div>
+              </div>
+
+              <div className={`char-sticky-tabs${headerScroll.collapsed ? " is-stuck" : ""}`}>
+                <TabBar
+                  tabs={DETAIL_TABS}
+                  value={tab}
+                  onChange={(k) => setTab(k as DetailTab)}
+                />
+                {headerScroll.collapsed && (
+                  <button type="button" className="char-expand-meta-btn" onClick={headerScroll.expand}>
+                    展开资产 ▾
+                  </button>
+                )}
+              </div>
+
+              <div className="char-tab-body">
 
               {tab === "basic" && (
                 <div className="grid-2">
@@ -1206,6 +1225,7 @@ export default function PetsPage({
                   </div>
                 </div>
               )}
+              </div>
             </>
           )}
         </div>

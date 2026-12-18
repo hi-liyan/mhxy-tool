@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   DndContext,
   PointerSensor,
@@ -31,7 +31,7 @@ import {
 } from "../characterData";
 import { CharacterAssetCard } from "../components/CharacterAssetCard";
 import { EquipmentHoverTooltip, type EquipmentTooltipState } from "../components/EquipmentHoverTooltip";
-import { Field, Modal, NumberInput, SegmentedControl, TabBar, useUi, WanInput } from "../components/ui";
+import { Field, Modal, NumberInput, SegmentedControl, TabBar, useCollapsibleHeader, useUi, WanInput } from "../components/ui";
 import { ROLE_OPTIONS, resolveRoleAvatar, resolveRoleName, resolveRoleSkillIcon } from "../cbgIcons";
 import { resolveEquipmentIcon } from "../equipmentIcons";
 import { resolvePetAvatar } from "../petIcons";
@@ -137,6 +137,29 @@ function SortableSectSkillRow({
   );
 }
 
+/** 仅响应横向滚动的滚轮容器，阻止垂直滚轮事件冒泡触发页面上下滚动 */
+function HorizontalWheelRow({ className, children }: { className?: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollLeft += e.deltaY;
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+  return (
+    <div ref={ref} className={className} data-tauri-drag-region="false">
+      {children}
+    </div>
+  );
+}
+
 export default function CharactersPage({
   onGoAccounts,
   onOpenPet,
@@ -150,6 +173,7 @@ export default function CharactersPage({
   const [mode, setMode] = useState<ViewMode>("overview");
   const [selectedId, setSelectedId] = useState<string>(() => db.accounts[0]?.id ?? "");
   const [tab, setTab] = useState<DetailTab>("basic");
+  const headerScroll = useCollapsibleHeader(`${mode}:${selectedId}`);
 
   // 弹窗状态：装备编辑、复制模板
   const [editingSlot, setEditingSlot] = useState<EquipmentSlot | null>(null);
@@ -465,7 +489,11 @@ export default function CharactersPage({
         )}
       </div>
 
-      <div className="char-scroll-body">
+      <div
+        className="char-scroll-body"
+        ref={mode === "detail" ? headerScroll.scrollRef : undefined}
+        onScroll={mode === "detail" ? headerScroll.onScroll : undefined}
+      >
         <div className="char-scroll-inner">
       {mode === "overview" ? (
         <div className="card">
@@ -558,8 +586,10 @@ export default function CharactersPage({
         </div>
       ) : (
         <>
-          {/* 角色摘要条（与总览列表保持一致的关键指标） */}
-          <div className="card" style={{ marginBottom: 14, padding: "8px 14px" }}>
+          <div className={`char-meta-collapse${headerScroll.collapsed ? " is-collapsed" : ""}`}>
+            <div className="char-meta-collapse-inner">
+              {/* 角色摘要条（与总览列表保持一致的关键指标） */}
+              <div className="card" style={{ padding: "8px 14px" }}>
             <div className="table-wrap">
               <table className="table char-overview-table">
                 <thead>
@@ -607,11 +637,22 @@ export default function CharactersPage({
             </div>
           </div>
 
-          {/* InMood 资产关联 */}
-          <CharacterAssetCard account={currentAccount} profile={profile} />
+              {/* InMood 资产关联 */}
+              <CharacterAssetCard account={currentAccount} profile={profile} />
+            </div>
+          </div>
 
-          {/* 模块选项卡 */}
-          <TabBar tabs={DETAIL_TABS} value={tab} onChange={setTab} />
+          {/* 模块选项卡（吸顶） */}
+          <div className={`char-sticky-tabs${headerScroll.collapsed ? " is-stuck" : ""}`}>
+            <TabBar tabs={DETAIL_TABS} value={tab} onChange={setTab} />
+            {headerScroll.collapsed && (
+              <button type="button" className="char-expand-meta-btn" onClick={headerScroll.expand}>
+                展开概览 ▾
+              </button>
+            )}
+          </div>
+
+          <div className="char-tab-body">
 
           {tab === "basic" && (
             <div className="grid-2">
@@ -988,15 +1029,7 @@ export default function CharactersPage({
                   );
                   if (availPresets.length === 0) return null;
                   return (
-                    <div
-                      className="char-preset-chips-scroll"
-                      data-tauri-drag-region="false"
-                      onWheel={(e) => {
-                        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-                          e.currentTarget.scrollLeft += e.deltaY;
-                        }
-                      }}
-                    >
+                    <HorizontalWheelRow className="char-preset-chips-scroll">
                       {availPresets.map((preset) => (
                         <button
                           key={preset}
@@ -1011,7 +1044,7 @@ export default function CharactersPage({
                           + {preset}
                         </button>
                       ))}
-                    </div>
+                    </HorizontalWheelRow>
                   );
                 })()}
                 <div className="char-form-grid">
@@ -1602,6 +1635,7 @@ export default function CharactersPage({
               </div>
             );
           })()}
+          </div>
         </>
       )}
         </div>

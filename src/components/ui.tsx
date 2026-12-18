@@ -508,3 +508,60 @@ export function ComboInput({
     </div>
   );
 }
+
+/** 详情页两段式滚动收起/吸顶状态控制（带迟滞双阈值，避免临界点抖动） */
+export function useCollapsibleHeader(resetKey?: string) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const collapsedRef = useRef(false);
+  const lastYRef = useRef(0);
+  const upAccRef = useRef(0);
+  const lockUntilRef = useRef(0);
+
+  useEffect(() => {
+    collapsedRef.current = false;
+    setCollapsed(false);
+    lastYRef.current = 0;
+    upAccRef.current = 0;
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [resetKey]);
+
+  const expand = useCallback(() => {
+    lockUntilRef.current = performance.now() + 260;
+    collapsedRef.current = false;
+    setCollapsed(false);
+    upAccRef.current = 0;
+  }, []);
+
+  const onScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const now = performance.now();
+    const y = el.scrollTop;
+    const dy = y - lastYRef.current;
+    lastYRef.current = y;
+    if (now < lockUntilRef.current) return;
+
+    if (!collapsedRef.current) {
+      if (dy > 0 && y > 64) {
+        lockUntilRef.current = now + 260;
+        collapsedRef.current = true;
+        setCollapsed(true);
+        upAccRef.current = 0;
+      }
+    } else {
+      if (y <= 16) {
+        expand();
+      } else if (dy < 0) {
+        upAccRef.current += -dy;
+        if (upAccRef.current >= 48) {
+          expand();
+        }
+      } else if (dy > 2) {
+        upAccRef.current = 0;
+      }
+    }
+  }, [expand]);
+
+  return { scrollRef, collapsed, onScroll, expand };
+}
