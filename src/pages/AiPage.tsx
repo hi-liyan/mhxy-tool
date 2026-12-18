@@ -20,9 +20,11 @@ const TOOL_LABELS: Record<string, string> = {
   get_session_detail: "查询场次明细",
   query_analysis: "统计分析数据",
   query_items: "查询物品估值",
-  query_todos_and_gold: "查询待办与金价",
+  query_todos_and_gold: "查询日历事项与金价",
   get_cbg_gold_price: "查询藏宝阁实时金价",
-  add_todo: "添加日历待办",
+  add_todo: "添加日历事项",
+  update_todo: "更新日历事项",
+  delete_todo: "删除日历事项",
   set_item_value: "设置物品估值",
   record_gold_price: "更新金价设置",
   search_notes: "检索笔记",
@@ -41,7 +43,7 @@ const QUICK_PROMPTS = [
   "总结我本周的刷本收益和点卡成本",
   "最近 30 天哪天出货最好？有哪些高价值掉落？",
   "查一下最近的亏损场次和原因",
-  "有哪些未完成的待办？最近金价怎么变化？",
+  "有哪些未完成的提醒？最近金价怎么变化？",
 ];
 
 interface PendingConfirm {
@@ -588,12 +590,51 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
       if (pending.name === "add_todo") {
         const date = String(args.date ?? "").trim();
         const todoText = String(args.text ?? "").trim();
+        const kind = args.kind === "note" ? "note" : "reminder";
         const id = uid();
         update((d) => {
-          d.todos.push({ id, date, text: todoText, done: false, createdAt: Date.now() });
+          d.todos.push({ id, date, text: todoText, done: false, createdAt: Date.now(), kind });
         });
-        resultObj = { ok: true, id, date, text: todoText };
-        toast(`已添加待办：${todoText}`);
+        resultObj = { ok: true, id, date, text: todoText, kind };
+        toast(`已添加${kind === "note" ? "日历备注" : "日历提醒"}：${todoText}`);
+      } else if (pending.name === "update_todo") {
+        const id = String(args.id ?? "").trim();
+        const existing = db.todos.find((t) => t.id === id);
+        if (!existing) {
+          await ai.toolConfirm(pending.callId, false, `未找到 ID 为 ${id} 的日历事项`);
+          return;
+        }
+        let nextKind: "reminder" | "note" = existing.kind === "note" ? "note" : "reminder";
+        let nextDate = existing.date;
+        let nextText = existing.text;
+        let nextDone = existing.done;
+        update((d) => {
+          const target = d.todos.find((t) => t.id === id);
+          if (!target) return;
+          if (typeof args.date === "string" && args.date.trim()) target.date = args.date.trim();
+          if (typeof args.text === "string" && args.text.trim()) target.text = args.text.trim();
+          if (typeof args.done === "boolean") target.done = args.done;
+          if (args.kind === "note" || args.kind === "reminder") target.kind = args.kind;
+          nextKind = target.kind === "note" ? "note" : "reminder";
+          nextDate = target.date;
+          nextText = target.text;
+          nextDone = target.done;
+        });
+        resultObj = { ok: true, id, date: nextDate, text: nextText, done: nextDone, kind: nextKind };
+        toast(`已更新${nextKind === "note" ? "日历备注" : "日历提醒"}：${nextText}`);
+      } else if (pending.name === "delete_todo") {
+        const id = String(args.id ?? "").trim();
+        const existing = db.todos.find((t) => t.id === id);
+        if (!existing) {
+          await ai.toolConfirm(pending.callId, false, `未找到 ID 为 ${id} 的日历事项`);
+          return;
+        }
+        const kind = existing.kind === "note" ? "note" : "reminder";
+        update((d) => {
+          d.todos = d.todos.filter((t) => t.id !== id);
+        });
+        resultObj = { ok: true, id, date: existing.date, text: existing.text, kind };
+        toast(`已删除${kind === "note" ? "日历备注" : "日历提醒"}：${existing.text}`);
       } else if (pending.name === "set_item_value") {
         const valueCoins = fromWan(String(args.value_wan ?? ""));
         if (valueCoins === null) {
@@ -833,7 +874,7 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
           >
             {session && session.messages.length === 0 && !live && (
               <div className="ai-empty">
-                <p>可以直接询问你的刷本收益、点卡成本、历史场次、物品估值、待办或截图分析：</p>
+                <p>可以直接询问你的刷本收益、点卡成本、历史场次、物品估值、日历提醒或截图分析：</p>
                 <div className="ai-quick-list">
                   {QUICK_PROMPTS.map((q) => (
                     <button key={q} type="button" className="chip" onClick={() => sendMessage(q)}>

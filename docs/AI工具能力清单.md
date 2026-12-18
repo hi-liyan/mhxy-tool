@@ -16,12 +16,12 @@
 
 | 工具函数名 | 前端中文名 | 主要参数 | 能力说明 |
 | :--- | :--- | :--- | :--- |
-| `get_overview` | 查询账本概览 | 无 | 获取账号列表、当前金价与点卡设置、今日统计、当前是否正在刷本及总场次/物品/待办数量 |
+| `get_overview` | 查询账本概览 | 无 | 获取账号列表、当前金价与点卡设置、今日统计、当前是否正在刷本及总场次/物品/日历提醒与备注数量 |
 | `query_sessions` | 检索刷本场次 | `from_date`、`to_date`、`keyword`、`only_loss`、`include_active`、`limit`、`offset` | 按日期范围、关键词或亏损状态检索历史刷本场次（倒序），返回汇总与场次摘要 |
 | `get_session_detail` | 查询场次明细 | `session_id`（必填） | 获取单场刷本的完整明细，包括参与账号、各号在线时段、每笔金币与物品掉落 |
 | `query_analysis` | 统计分析数据 | `range`（`7d/30d/90d/1y/all`）、`granularity`（`day/week/month`）、`from_date`、`to_date` | 获取与统计分析页一致的周期数据：总收益、点卡成本、净收益、常规 vs 偶然高价值收益、分桶趋势与掉落排行 |
 | `query_items` | 查询物品估值 | `keyword`、`include_unvalued`、`limit` | 查询用户自定义物品与系统内置物品目录（支持包含未估值内置物品） |
-| `query_todos_and_gold` | 查询待办与金价 | `only_pending`、`date`、`gold_limit` | 查询日历待办事项与本地金价变动历史 |
+| `query_todos_and_gold` | 查询日历事项与金价 | `kind`（`all/reminder/note`）、`only_pending`、`date`、`gold_limit` | 查询日历提醒事项、日历备注项与本地金价变动历史 |
 | `get_cbg_gold_price` | 查询藏宝阁实时金价 | `server_id`（可选） | 联网查询藏宝阁实时梦幻币最低价与中位数（需已在设置中登录藏宝阁） |
 
 ### 2. 笔记与角色档案
@@ -42,11 +42,13 @@
 
 ---
 
-## 二、需用户确认的本地写操作工具（7 个）
+## 二、需用户确认的本地写操作工具（9 个）
 
 | 工具函数名 | 前端中文名 | 主要参数 | 能力与确认方式 |
 | :--- | :--- | :--- | :--- |
-| `add_todo` | 添加日历待办 | `date`、`text`（必填） | 弹出确认卡片展示待办日期与内容，确认后本地写入日历待办 |
+| `add_todo` | 添加日历事项 | `date`、`text`（必填）、`kind`（`reminder/note`） | 弹出确认卡片展示日历日期、类型（提醒事项/备注项）与内容，确认后本地写入日历 |
+| `update_todo` | 更新日历事项 | `id`（必填）、`date`、`text`、`done`、`kind` | 弹出确认卡片展示原事项与变更内容，确认后在本地修改日期、内容、完成状态或类型 |
+| `delete_todo` | 删除日历事项 | `id`（必填） | 弹出确认卡片展示待删除的日历提醒或备注，确认后从本地日历移除 |
 | `set_item_value` | 设置物品估值 | `value_wan`（必填）、`item_id` / `item_name`、`note` | 弹出确认卡片展示目标物品与新估值（万），确认后更新系统内置估值或自定义物品估值并记录改价历史 |
 | `record_gold_price` | 更新金价设置 | `coins_per_yuan`（必填）、`source` | 弹出确认卡片展示新金价（1 元 = 多少梦幻币及每万单价），确认后本地更新金价设置并记录历史 |
 | `create_note` | 新建笔记 | `title`、`content`、`category`、`tags`、`pinned` | 弹出确认卡片展示新建笔记分类与标题，确认后本地创建笔记 |

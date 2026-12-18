@@ -43,7 +43,7 @@ impl ToolRegistry {
             tools: vec![
                 ToolDefinition {
                     name: "get_overview",
-                    description: "获取当前账本概览：账号列表、当前金价与点卡设置、今日统计、当前是否正在刷本、总场次/物品/待办数量。",
+                    description: "获取当前账本概览：账号列表、当前金价与点卡设置、今日统计、当前是否正在刷本、总场次/物品/日历提醒与备注数量。",
                     parameters: json!({
                         "type": "object",
                         "properties": {},
@@ -121,12 +121,17 @@ impl ToolRegistry {
                 },
                 ToolDefinition {
                     name: "query_todos_and_gold",
-                    description: "查询日历待办事项与本地金价变动历史记录。",
+                    description: "查询日历提醒事项、日历备注项与本地金价变动历史记录。",
                     parameters: json!({
                         "type": "object",
                         "properties": {
-                            "only_pending": { "type": "boolean", "description": "是否仅返回未完成待办，默认 false" },
-                            "date": { "type": "string", "description": "按待办日期 YYYY-MM-DD 过滤" },
+                            "kind": {
+                                "type": "string",
+                                "enum": ["all", "reminder", "note"],
+                                "description": "事项类型过滤：all(全部，默认) / reminder(提醒事项) / note(备注项)"
+                            },
+                            "only_pending": { "type": "boolean", "description": "是否仅返回未完成的提醒事项（会自动排除备注项），默认 false" },
+                            "date": { "type": "string", "description": "按日历日期 YYYY-MM-DD 过滤" },
                             "gold_limit": { "type": "integer", "description": "返回最近多少条金价记录，默认 20" }
                         },
                         "additionalProperties": false
@@ -147,14 +152,53 @@ impl ToolRegistry {
                 },
                 ToolDefinition {
                     name: "add_todo",
-                    description: "添加一条日历待办事项（执行前会弹出确认卡片由用户确认）。",
+                    description: "添加一条日历提醒事项或日历备注项（执行前会弹出确认卡片由用户确认）。",
                     parameters: json!({
                         "type": "object",
                         "properties": {
-                            "date": { "type": "string", "description": "待办日期 YYYY-MM-DD" },
-                            "text": { "type": "string", "description": "待办内容" }
+                            "date": { "type": "string", "description": "日历日期 YYYY-MM-DD" },
+                            "text": { "type": "string", "description": "事项内容" },
+                            "kind": {
+                                "type": "string",
+                                "enum": ["reminder", "note"],
+                                "description": "类型：reminder(提醒事项，默认，可勾选完成) / note(备注项，纯记录)"
+                            }
                         },
                         "required": ["date", "text"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ConfirmRequired,
+                },
+                ToolDefinition {
+                    name: "update_todo",
+                    description: "修改指定的日历提醒事项或日历备注项（如内容、日期、完成状态或类型，执行前会弹出确认卡片由用户确认）。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "id": { "type": "string", "description": "日历事项 ID（可通过 query_todos_and_gold 获取）" },
+                            "date": { "type": "string", "description": "可选，新的日历日期 YYYY-MM-DD" },
+                            "text": { "type": "string", "description": "可选，新的事项内容" },
+                            "done": { "type": "boolean", "description": "可选，是否已完成（仅提醒事项有效）" },
+                            "kind": {
+                                "type": "string",
+                                "enum": ["reminder", "note"],
+                                "description": "可选，修改类型：reminder(提醒事项) / note(备注项)"
+                            }
+                        },
+                        "required": ["id"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ConfirmRequired,
+                },
+                ToolDefinition {
+                    name: "delete_todo",
+                    description: "删除指定的日历提醒事项或日历备注项（执行前会弹出确认卡片由用户确认）。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "id": { "type": "string", "description": "日历事项 ID（可通过 query_todos_and_gold 获取）" }
+                        },
+                        "required": ["id"],
                         "additionalProperties": false
                     }),
                     access: ToolAccess::ConfirmRequired,
@@ -494,14 +538,99 @@ pub fn describe_confirm_action(
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or("缺少待办日期")?;
+                .ok_or("缺少日历日期")?;
             let text = args
                 .get("text")
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or("缺少待办内容")?;
-            Ok(format!("添加日历待办：{date}「{text}」"))
+                .ok_or("缺少事项内容")?;
+            let kind_label = match args.get("kind").and_then(|v| v.as_str()) {
+                Some("note") => "日历备注",
+                _ => "日历提醒",
+            };
+            Ok(format!("添加{kind_label}：{date}「{text}」"))
+        }
+        "update_todo" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("缺少日历事项 ID")?;
+            let db = load_ledger(data_dir)?;
+            let existing = db
+                .todos
+                .iter()
+                .find(|t| t.id == id)
+                .ok_or_else(|| format!("未找到 ID 为 {id} 的日历事项"))?;
+            let mut changes = Vec::new();
+            if let Some(d) = args.get("date").and_then(|v| v.as_str()).map(str::trim) {
+                if !d.is_empty() && d != existing.date {
+                    changes.push(format!("日期 {} → {}", existing.date, d));
+                }
+            }
+            if let Some(t) = args.get("text").and_then(|v| v.as_str()).map(str::trim) {
+                if !t.is_empty() && t != existing.text {
+                    changes.push(format!("内容「{}」→「{}」", existing.text, t));
+                }
+            }
+            if let Some(done) = args.get("done").and_then(|v| v.as_bool()) {
+                if done != existing.done {
+                    changes.push(
+                        if done {
+                            "标记为已完成"
+                        } else {
+                            "标记为未完成"
+                        }
+                        .to_string(),
+                    );
+                }
+            }
+            if let Some(k) = args.get("kind").and_then(|v| v.as_str()) {
+                let next_kind = if k == "note" { "note" } else { "reminder" };
+                if next_kind != existing.normalized_kind() {
+                    changes.push(format!(
+                        "类型 {} → {}",
+                        existing.kind_label(),
+                        if next_kind == "note" {
+                            "备注项"
+                        } else {
+                            "提醒事项"
+                        }
+                    ));
+                }
+            }
+            if changes.is_empty() {
+                return Err("未提供需要修改的字段".into());
+            }
+            Ok(format!(
+                "修改{}（{}「{}」）：{}",
+                existing.kind_label(),
+                existing.date,
+                existing.text,
+                changes.join("；")
+            ))
+        }
+        "delete_todo" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("缺少日历事项 ID")?;
+            let db = load_ledger(data_dir)?;
+            let existing = db
+                .todos
+                .iter()
+                .find(|t| t.id == id)
+                .ok_or_else(|| format!("未找到 ID 为 {id} 的日历事项"))?;
+            Ok(format!(
+                "删除{}：{}「{}」",
+                existing.kind_label(),
+                existing.date,
+                existing.text
+            ))
         }
         "set_item_value" => {
             let item_id = args.get("item_id").and_then(|v| v.as_str()).unwrap_or("");
@@ -704,7 +833,8 @@ fn exec_get_overview(ctx: &ToolContext<'_>, db: &LedgerDB) -> Result<Value, Stri
             "sessionsCount": db.sessions.len(),
             "customItemsCount": db.items.len(),
             "builtinValuedCount": db.builtin_values.len(),
-            "pendingTodosCount": db.todos.iter().filter(|t| !t.done).count(),
+            "pendingRemindersCount": db.todos.iter().filter(|t| t.is_reminder() && !t.done).count(),
+            "calendarNotesCount": db.todos.iter().filter(|t| !t.is_reminder()).count(),
         }
     }))
 }
@@ -1200,6 +1330,7 @@ fn exec_query_todos_and_gold(
     db: &LedgerDB,
     args: &Value,
 ) -> Result<Value, String> {
+    let kind_filter = args.get("kind").and_then(|v| v.as_str()).unwrap_or("all");
     let only_pending = args
         .get("only_pending")
         .and_then(|v| v.as_bool())
@@ -1219,7 +1350,13 @@ fn exec_query_todos_and_gold(
         .todos
         .iter()
         .filter(|t| {
-            if only_pending && t.done {
+            if kind_filter == "reminder" && !t.is_reminder() {
+                return false;
+            }
+            if kind_filter == "note" && t.is_reminder() {
+                return false;
+            }
+            if only_pending && (!t.is_reminder() || t.done) {
                 return false;
             }
             if let Some(df) = &date_filter {
@@ -1235,6 +1372,8 @@ fn exec_query_todos_and_gold(
                 "date": t.date,
                 "text": t.text,
                 "done": t.done,
+                "kind": t.normalized_kind(),
+                "kindLabel": t.kind_label(),
             })
         })
         .collect();

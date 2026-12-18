@@ -131,6 +131,29 @@ pub struct TodoItem {
     pub text: String,
     pub done: bool,
     pub created_at: i64,
+    pub kind: String,
+}
+
+impl TodoItem {
+    pub fn normalized_kind(&self) -> &'static str {
+        if self.kind == "note" {
+            "note"
+        } else {
+            "reminder"
+        }
+    }
+
+    pub fn is_reminder(&self) -> bool {
+        self.normalized_kind() == "reminder"
+    }
+
+    pub fn kind_label(&self) -> &'static str {
+        if self.is_reminder() {
+            "提醒事项"
+        } else {
+            "备注项"
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
