@@ -146,16 +146,16 @@ export const GROWTH_STAGES: { value: GrowthStage; label: string }[] = [
 ];
 
 export const EQUIPMENT_SLOTS: { slot: EquipmentSlot; label: string; group: "gear" | "lingShi" }[] = [
-  { slot: "weapon", label: "武器", group: "gear" },
   { slot: "helmet", label: "头盔/发钗", group: "gear" },
   { slot: "necklace", label: "项链", group: "gear" },
+  { slot: "weapon", label: "武器", group: "gear" },
   { slot: "armor", label: "衣服", group: "gear" },
   { slot: "belt", label: "腰带", group: "gear" },
   { slot: "boots", label: "鞋子", group: "gear" },
   { slot: "ring", label: "戒指", group: "lingShi" },
+  { slot: "bracelet", label: "手镯", group: "lingShi" },
   { slot: "earring", label: "耳饰", group: "lingShi" },
   { slot: "pendant", label: "佩饰", group: "lingShi" },
-  { slot: "bracelet", label: "手镯", group: "lingShi" },
 ];
 
 export const STORY_SKILL_PRESETS = ["变化之术", "奇门遁甲", "仙灵店铺", "宝石工艺", "古董评估", "丹元济会", "妙手空空", "捕捉"];
