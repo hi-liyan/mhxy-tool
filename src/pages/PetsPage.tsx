@@ -23,10 +23,13 @@ import {
 } from "../petData";
 import {
   PET_EQUIP_STYLE_OPTIONS,
+  PET_HIGH_NEIDAN_OPTIONS,
+  PET_LOW_NEIDAN_OPTIONS,
   PET_SKILL_OPTIONS,
   PET_SPECIES_OPTIONS,
   resolvePetAvatar,
   resolvePetEquipIcon,
+  resolvePetNeidanIcon,
   resolvePetSkillIcon,
 } from "../petIcons";
 import { useStore } from "../store";
@@ -463,9 +466,11 @@ export default function PetsPage({
                         ...prof.skills.regularSkills,
                       ]).size;
                     return (
-                      <div
+                      <button
                         key={p.id}
+                        type="button"
                         className="card pet-overview-card"
+                        data-tauri-drag-region="false"
                         onClick={() => {
                           setSelectedId(p.id);
                           setMode("detail");
@@ -513,7 +518,7 @@ export default function PetsPage({
                             </span>
                           )}
                         </div>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -972,14 +977,32 @@ export default function PetsPage({
                     <div className="card-head">
                       <h2>内丹配置</h2>
                     </div>
+                    <datalist id="pet-high-neidan-options">
+                      {PET_HIGH_NEIDAN_OPTIONS.map((nd) => (
+                        <option key={nd} value={nd} />
+                      ))}
+                    </datalist>
+                    <datalist id="pet-low-neidan-options">
+                      {PET_LOW_NEIDAN_OPTIONS.map((nd) => (
+                        <option key={nd} value={nd} />
+                      ))}
+                    </datalist>
                     <div className="char-form-grid">
                       <Field label="高级内丹">
-                        <input
-                          type="text"
-                          placeholder="如：催心浪 / 生死决 / 舍身击"
-                          value={currentPet.profile.advance.highNeidan ?? ""}
-                          onChange={(e) => updateProfile((p) => (p.advance.highNeidan = e.target.value))}
-                        />
+                        <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                          {(() => {
+                            const icon = resolvePetNeidanIcon(currentPet.profile.advance.highNeidan ?? "");
+                            return icon ? <img className="char-skill-icon-sm" src={icon} alt="" /> : null;
+                          })()}
+                          <input
+                            type="text"
+                            list="pet-high-neidan-options"
+                            placeholder="如：催心浪 / 生死决 / 舍身击"
+                            value={currentPet.profile.advance.highNeidan ?? ""}
+                            onChange={(e) => updateProfile((p) => (p.advance.highNeidan = e.target.value))}
+                            style={{ flex: 1, minWidth: 0 }}
+                          />
+                        </div>
                       </Field>
                       <Field label="高内丹层数（1~5）">
                         <NumberInput
@@ -996,6 +1019,7 @@ export default function PetsPage({
                     <div className="inline-add-row">
                       <input
                         type="text"
+                        list="pet-low-neidan-options"
                         placeholder="内丹名称（如：静岳 / 灵身 / 矫健）"
                         value={newLowNeidanName}
                         onChange={(e) => setNewLowNeidanName(e.target.value)}
@@ -1023,25 +1047,31 @@ export default function PetsPage({
                       </button>
                     </div>
                     <div className="char-skill-list">
-                      {currentPet.profile.advance.lowNeidanItems.map((nd, idx) => (
-                        <div className="char-skill-row" key={`${nd.name}-${idx}`}>
-                          <span>{nd.name}</span>
-                          <NumberInput
-                            className="char-lv-input"
-                            min={1}
-                            max={5}
-                            value={nd.layer ?? 5}
-                            onChange={(n) => updateProfile((p) => (p.advance.lowNeidanItems[idx].layer = n))}
-                          />
-                          <button
-                            type="button"
-                            className="btn danger ghost"
-                            onClick={() => updateProfile((p) => p.advance.lowNeidanItems.splice(idx, 1))}
-                          >
-                            删
-                          </button>
-                        </div>
-                      ))}
+                      {currentPet.profile.advance.lowNeidanItems.map((nd, idx) => {
+                        const icon = resolvePetNeidanIcon(nd.name);
+                        return (
+                          <div className="char-skill-row" key={`${nd.name}-${idx}`}>
+                            <span className="char-skill-label">
+                              {icon && <img className="char-skill-icon-sm" src={icon} alt="" />}
+                              <span>{nd.name}</span>
+                            </span>
+                            <NumberInput
+                              className="char-lv-input"
+                              min={1}
+                              max={5}
+                              value={nd.layer ?? 5}
+                              onChange={(n) => updateProfile((p) => (p.advance.lowNeidanItems[idx].layer = n))}
+                            />
+                            <button
+                              type="button"
+                              className="btn danger ghost"
+                              onClick={() => updateProfile((p) => p.advance.lowNeidanItems.splice(idx, 1))}
+                            >
+                              删
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>

@@ -470,8 +470,11 @@ nav button.active {
 }
 .grid-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
+}
+.grid-2 > .card {
+  min-width: 0;
 }
 .grid-3 {
   display: grid;
@@ -5871,8 +5874,8 @@ nav button.active {
   align-items: center;
   gap: 6px;
   flex: 1;
-  max-width: 280px;
-  min-width: 180px;
+  max-width: 240px;
+  min-width: 0;
 }
 .char-head-add input {
   flex: 1;
@@ -5923,7 +5926,7 @@ nav button.active {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   border-radius: 6px;
   transition: background var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease-out);
 }
@@ -5939,9 +5942,16 @@ nav button.active {
   cursor: grab;
   color: var(--muted);
   user-select: none;
-  padding: 2px 4px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  padding: 4px 3px;
   font-size: 13px;
   line-height: 1;
+}
+.char-drag-handle:hover:not(:disabled) {
+  background: var(--panel-2);
+  color: var(--text);
 }
 .char-drag-handle:active {
   cursor: grabbing;
@@ -5949,6 +5959,10 @@ nav button.active {
 .char-skill-row > input[type="text"],
 .char-skill-row > span:not(.char-drag-handle) {
   flex: 1;
+  min-width: 0;
+}
+.char-skill-row > input[type="text"] {
+  padding: 5px 8px;
 }
 .char-treasure-row {
   display: grid;
@@ -6340,7 +6354,16 @@ nav button.active {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
   transition: border-color var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out);
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 .pet-overview-card:hover {
   border-color: var(--line-strong);
