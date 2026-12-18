@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type Ref } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type Ref, type WheelEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { EASE_EXIT, EASE_INK, SPRING_GENTLE, SPRING_SNAP } from "./motion";
 
@@ -509,20 +509,23 @@ export function ComboInput({
   );
 }
 
-/** 详情页两段式滚动收起/吸顶状态控制（带迟滞双阈值，避免临界点抖动） */
+/** 详情页两段式滚动收起/吸顶状态控制：向下滚动收起后切换 Tab 保持收起，到顶后再向上滚动数次才重新展开 */
 export function useCollapsibleHeader(resetKey?: string) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   const collapsedRef = useRef(false);
   const lastYRef = useRef(0);
-  const upAccRef = useRef(0);
+  const topUpDeltaRef = useRef(0);
+  const topUpHitsRef = useRef(0);
+  const lastUpWheelAtRef = useRef(0);
   const lockUntilRef = useRef(0);
 
   useEffect(() => {
     collapsedRef.current = false;
     setCollapsed(false);
     lastYRef.current = 0;
-    upAccRef.current = 0;
+    topUpDeltaRef.current = 0;
+    topUpHitsRef.current = 0;
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [resetKey]);
 
@@ -530,7 +533,8 @@ export function useCollapsibleHeader(resetKey?: string) {
     lockUntilRef.current = performance.now() + 260;
     collapsedRef.current = false;
     setCollapsed(false);
-    upAccRef.current = 0;
+    topUpDeltaRef.current = 0;
+    topUpHitsRef.current = 0;
   }, []);
 
   const onScroll = useCallback(() => {
@@ -540,28 +544,47 @@ export function useCollapsibleHeader(resetKey?: string) {
     const y = el.scrollTop;
     const dy = y - lastYRef.current;
     lastYRef.current = y;
+    if (y > 2) {
+      topUpDeltaRef.current = 0;
+      topUpHitsRef.current = 0;
+    }
     if (now < lockUntilRef.current) return;
 
-    if (!collapsedRef.current) {
-      if (dy > 0 && y > 64) {
-        lockUntilRef.current = now + 260;
-        collapsedRef.current = true;
-        setCollapsed(true);
-        upAccRef.current = 0;
-      }
-    } else {
-      if (y <= 16) {
-        expand();
-      } else if (dy < 0) {
-        upAccRef.current += -dy;
-        if (upAccRef.current >= 48) {
+    if (!collapsedRef.current && dy > 0 && y > 56) {
+      lockUntilRef.current = now + 260;
+      collapsedRef.current = true;
+      setCollapsed(true);
+      topUpDeltaRef.current = 0;
+      topUpHitsRef.current = 0;
+    }
+  }, []);
+
+  const onWheel = useCallback(
+    (e: WheelEvent<HTMLDivElement>) => {
+      if (!collapsedRef.current) return;
+      const el = scrollRef.current;
+      if (!el) return;
+      const now = performance.now();
+      if (now < lockUntilRef.current) return;
+
+      if (el.scrollTop <= 2 && e.deltaY < 0) {
+        if (now - lastUpWheelAtRef.current > 800) {
+          topUpDeltaRef.current = 0;
+          topUpHitsRef.current = 0;
+        }
+        lastUpWheelAtRef.current = now;
+        topUpDeltaRef.current += -e.deltaY;
+        topUpHitsRef.current += 1;
+        if (topUpHitsRef.current >= 2 && topUpDeltaRef.current >= 160) {
           expand();
         }
-      } else if (dy > 2) {
-        upAccRef.current = 0;
+      } else if (e.deltaY > 0 || el.scrollTop > 2) {
+        topUpDeltaRef.current = 0;
+        topUpHitsRef.current = 0;
       }
-    }
-  }, [expand]);
+    },
+    [expand],
+  );
 
-  return { scrollRef, collapsed, onScroll, expand };
+  return { scrollRef, collapsed, onScroll, onWheel, expand };
 }

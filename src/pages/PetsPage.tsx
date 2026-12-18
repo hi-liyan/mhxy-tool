@@ -424,6 +424,7 @@ export default function PetsPage({
         className="char-scroll-body"
         ref={mode === "detail" ? headerScroll.scrollRef : undefined}
         onScroll={mode === "detail" ? headerScroll.onScroll : undefined}
+        onWheel={mode === "detail" ? headerScroll.onWheel : undefined}
       >
         <div className="char-scroll-inner">
           {mode === "overview" && (
