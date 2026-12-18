@@ -194,6 +194,14 @@ export function FixedDamageWeaponCompareTool() {
       p.sectSkills.find((s) => s.isMain)?.level ??
       p.sectSkills.reduce((mx, s) => Math.max(mx, s.level), 0);
 
+    const anqi = p.gangSkills.lifeSkills.find((l) => l.name.includes("暗器"))?.level;
+    let nextWddSchool = state.base.wudidongSchool;
+    if (sect.includes("无底洞")) {
+      if (p.basic.school?.includes("金莲")) nextWddSchool = "jinlian";
+      else if (p.basic.school?.includes("鬼煞") || p.basic.school?.includes("巫煞")) nextWddSchool = "hunshou";
+      else if (p.basic.school) nextWddSchool = "other";
+    }
+
     setState((s) => ({
       ...s,
       skill: nextSkill,
@@ -201,10 +209,12 @@ export function FixedDamageWeaponCompareTool() {
         ...s.base,
         skill: mainSectSkill > 0 ? mainSectSkill : s.base.skill,
         cultivation: p.charCultivation.magic,
-        meridian: true,
+        wudidongSchool: nextWddSchool,
+        anqiSkill: anqi !== undefined && anqi > 0 ? anqi : s.base.anqiSkill,
+        meridian: p.meridian.danCount > 0 || p.meridian.nodes.length > 0 ? true : s.base.meridian,
       },
     }));
-    toast(`已导入「${acc.name}」的门派、技能与法修`);
+    toast(`已导入「${acc.name}」的门派/技能/法修，请核对不含武器敏捷与灵饰等底子`);
   };
 
   const rates = useMemo(() => calcWeaponAlignmentRates(state.skill, state.base), [state.skill, state.base]);
@@ -226,25 +236,13 @@ export function FixedDamageWeaponCompareTool() {
     <div className="fd-wrap">
       {/* 门派切换与快捷导入 */}
       <div className="card">
-        <div className="card-head">
-          <div className="seg" role="tablist">
-            {SKILLS.map((s) => (
-              <button
-                key={s.key}
-                type="button"
-                role="tab"
-                aria-selected={s.key === state.skill}
-                className={s.key === state.skill ? "active" : ""}
-                onClick={() => setState((st) => ({ ...st, skill: s.key }))}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-          <div className="row">
+        <div className="card-head" style={{ flexWrap: "wrap", gap: 10 }}>
+          <h2>门派技能与快捷导入</h2>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
             {db.accounts.some((a) => a.profile) && (
               <select
                 value=""
+                style={{ width: "auto", minWidth: 168 }}
                 onChange={(e) => {
                   if (e.target.value) importFromAccount(e.target.value);
                 }}
@@ -260,10 +258,26 @@ export function FixedDamageWeaponCompareTool() {
                   ))}
               </select>
             )}
-            <button type="button" className="btn" onClick={importFromCalculator}>
+            <button type="button" className="btn" style={{ whiteSpace: "nowrap" }} onClick={importFromCalculator}>
               同步固伤计算器底子
             </button>
           </div>
+        </div>
+
+        <div className="seg" role="tablist" style={{ flexWrap: "wrap" }}>
+          {SKILLS.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              role="tab"
+              aria-selected={s.key === state.skill}
+              className={s.key === state.skill ? "active" : ""}
+              style={{ whiteSpace: "nowrap" }}
+              onClick={() => setState((st) => ({ ...st, skill: s.key }))}
+            >
+              {s.label}
+            </button>
+          ))}
         </div>
 
         {/* 当前门派对齐系数摘要 */}
@@ -310,15 +324,15 @@ export function FixedDamageWeaponCompareTool() {
           <table className="table">
             <thead>
               <tr>
-                <th>武器名称</th>
-                <th style={{ width: 115 }}>武器伤害</th>
-                <th style={{ width: 105 }}>附加敏捷</th>
-                <th>副秒等效纯伤</th>
-                <th>点选等效纯伤</th>
-                <th>武器贡献（点选 / 副秒）</th>
-                <th>最终伤害（点选 / 副秒）</th>
-                <th>单回合总伤（比基准）</th>
-                <th style={{ width: 64 }}>操作</th>
+                <th style={{ minWidth: 168, whiteSpace: "nowrap" }}>武器名称</th>
+                <th style={{ width: 96, whiteSpace: "nowrap" }}>武器伤害</th>
+                <th style={{ width: 88, whiteSpace: "nowrap" }}>附加敏捷</th>
+                <th style={{ whiteSpace: "nowrap" }}>副秒等效</th>
+                <th style={{ whiteSpace: "nowrap" }}>点选等效</th>
+                <th style={{ whiteSpace: "nowrap" }}>武器贡献 (点/副)</th>
+                <th style={{ whiteSpace: "nowrap" }}>最终伤害 (点/副)</th>
+                <th style={{ whiteSpace: "nowrap" }}>总伤 (比基准)</th>
+                <th style={{ width: 54, whiteSpace: "nowrap" }}>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -331,6 +345,7 @@ export function FixedDamageWeaponCompareTool() {
                     <td>
                       <input
                         type="text"
+                        style={{ minWidth: 150 }}
                         value={weapon.name}
                         onChange={(e) => updateWeapon(weapon.id, { name: e.target.value })}
                       />
@@ -351,7 +366,7 @@ export function FixedDamageWeaponCompareTool() {
                         onChange={(n) => updateWeapon(weapon.id, { agility: n })}
                       />
                     </td>
-                    <td className="mono">
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>
                       {res.alignedSecondaryDmg !== null ? (
                         <>
                           <b>{fmt1(res.alignedSecondaryDmg)}</b>
@@ -361,7 +376,7 @@ export function FixedDamageWeaponCompareTool() {
                         <span className="muted">仅看敏捷 ({weapon.agility})</span>
                       )}
                     </td>
-                    <td className="mono">
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>
                       {res.alignedPrimaryDmg !== null ? (
                         <>
                           <b>{fmt1(res.alignedPrimaryDmg)}</b>
@@ -371,15 +386,15 @@ export function FixedDamageWeaponCompareTool() {
                         "—"
                       )}
                     </td>
-                    <td className="mono">
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>
                       +{fmt1(res.deltaPrimary)}
                       {currentTargets > 1 ? ` / +${fmt1(res.deltaSecondary)}` : ""}
                     </td>
-                    <td className="mono">
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>
                       <b>{res.finalPrimary}</b>
                       {currentTargets > 1 ? ` / ${res.finalSecondary}` : ""}
                     </td>
-                    <td className="mono">
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>
                       <b>{res.finalTotal}</b>{" "}
                       {idx === 0 ? <span className="muted small">(基准)</span> : <DeltaTag v={deltaFromFirst} />}
                     </td>

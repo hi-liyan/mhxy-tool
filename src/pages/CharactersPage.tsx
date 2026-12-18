@@ -267,9 +267,9 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                   <th>等级</th>
                   <th>门派</th>
                   <th>阶段</th>
-                  <th>人物四修 (攻/法/防/抗)</th>
-                  <th>宠修 (攻/法/防/抗)</th>
-                  <th>强身 / 强壮 / 神速</th>
+                  <th title="攻击 / 法术 / 防御 / 抗法修炼">人物四修</th>
+                  <th title="攻击 / 法术 / 防御 / 抗法修炼">宠修</th>
+                  <th>强身/强壮/神速</th>
                   <th>乾元丹</th>
                   <th>三界功绩</th>
                   <th>储备金</th>

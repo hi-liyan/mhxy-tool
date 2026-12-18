@@ -5210,6 +5210,10 @@ nav button.active {
   gap: 14px;
   flex-wrap: wrap;
 }
+.char-overview-table th,
+.char-overview-table td {
+  white-space: nowrap;
+}
 .char-overview-row {
   cursor: pointer;
 }
