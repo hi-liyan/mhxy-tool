@@ -705,18 +705,29 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
           {tab === "skills" && (
             <div className="grid-2">
               <div className="card">
-                <div className="card-head">
-                  <h2>师门技能（上限 {sCap} 级）</h2>
-                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                    <button type="button" className="btn" onClick={handleSaveAsSectTemplate}>
+                <div className="card-head" style={{ flexWrap: "wrap", gap: 8 }}>
+                  <h2 style={{ whiteSpace: "nowrap" }}>师门技能（上限 {sCap} 级）</h2>
+                  <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
+                    <button
+                      type="button"
+                      className="btn small"
+                      style={{ whiteSpace: "nowrap" }}
+                      onClick={handleSaveAsSectTemplate}
+                    >
                       设为门派模板
                     </button>
-                    <button type="button" className="btn" onClick={openUseSectTemplate}>
+                    <button
+                      type="button"
+                      className="btn small"
+                      style={{ whiteSpace: "nowrap" }}
+                      onClick={openUseSectTemplate}
+                    >
                       使用门派模板
                     </button>
                     <button
                       type="button"
-                      className="btn"
+                      className="btn small"
+                      style={{ whiteSpace: "nowrap" }}
                       onClick={() =>
                         updateProfile((p) => {
                           p.sectSkills.push({ name: `技能${p.sectSkills.length + 1}`, isMain: false, level: 0 });
