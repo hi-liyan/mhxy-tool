@@ -312,7 +312,15 @@ export function NoteEditor({ noteKey, value, onChange }: NoteEditorProps) {
         </div>
       )}
 
-      <div className="note-tiptap-scroll">
+      <div
+        className="note-tiptap-scroll"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) {
+            e.preventDefault();
+            editor.commands.focus("end");
+          }
+        }}
+      >
         <EditorContent editor={editor} />
       </div>
     </div>
