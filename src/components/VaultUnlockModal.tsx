@@ -46,11 +46,11 @@ export function VaultUnlockModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!configuredServerUrl) {
-      toast("请先前往设置配置 Vaultwarden 服务器地址", "err");
+      toast("请先前往设置完成保险库连接配置", "err");
       return;
     }
     if (!masterPassword) {
-      toast("请输入 Bitwarden 主密码", "err");
+      toast("请输入主密码", "err");
       return;
     }
     setBusy(true);
@@ -105,10 +105,10 @@ export function VaultUnlockModal({
       >
         <div className="form">
           <p style={{ margin: 0 }}>
-            尚未配置 Vaultwarden 服务器地址，无法进行加密或解密。
+            尚未配置保险库连接信息，暂时无法加密或解锁笔记。
           </p>
           <p className="muted small" style={{ margin: 0 }}>
-            请先前往「设置 → 加密笔记保险库」填写自部署 Vaultwarden 地址并检查本地 <code>bw</code> CLI 状态。
+            请先前往「设置 → 加密笔记保险库」完成连接配置。
           </p>
         </div>
       </Modal>
@@ -134,13 +134,13 @@ export function VaultUnlockModal({
       <form id={formId} className="form" onSubmit={handleSubmit}>
         <p className="muted small" style={{ margin: 0 }}>
           {mode === "create"
-            ? "新建加密笔记前需先通过官方 bw CLI 解锁 Vaultwarden 获取加密密钥，主密码与明文密钥仅保存在安全内存中。"
-            : "通过本地官方 bw CLI 连接自部署 Vaultwarden 获取解密密钥，主密码与明文密钥仅保存在安全内存中。"}
+            ? "新建加密笔记前，请先输入主密码解锁保险库。"
+            : "请输入主密码解锁保险库，主密码仅用于本次本地解锁，不会被保存。"}
         </p>
 
         {needsLogin && (
           <label className="field">
-            <span>Vaultwarden 账号邮箱</span>
+            <span>账号邮箱</span>
             <input
               type="email"
               value={email}
@@ -152,7 +152,7 @@ export function VaultUnlockModal({
         )}
 
         <label className="field">
-          <span>Bitwarden 主密码</span>
+          <span>主密码</span>
           <input
             type="password"
             value={masterPassword}

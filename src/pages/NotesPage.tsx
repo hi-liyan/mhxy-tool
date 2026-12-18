@@ -1077,17 +1077,8 @@ export default function NotesPage({
                 ) : (
                   <>
                     {secretFields.length > 0 && (
-                      <div
-                        className="row"
-                        style={{
-                          gap: 8,
-                          flexWrap: "wrap",
-                          padding: "8px 12px",
-                          borderBottom: "1px solid var(--border)",
-                          alignItems: "center",
-                        }}
-                      >
-                        <span className="muted small">敏感字段快捷复制（30秒后自动清空剪贴板）：</span>
+                      <div className="notes-secret-bar">
+                        <span className="muted small">快捷复制（30 秒后自动清空剪贴板）：</span>
                         {secretFields.map((sf) => (
                           <button
                             key={`${sf.label}-${sf.value}`}
