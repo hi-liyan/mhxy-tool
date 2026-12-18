@@ -99,22 +99,38 @@ export function resolvePetSkillIcon(skillName: string): string | null {
   return null;
 }
 
-const SLOT_KEYWORDS: Record<PetEquipSlot, string[]> = {
-  collar: ["项圈", "环", "圈"],
-  armor: ["甲", "衣", "袍", "铠"],
-  bracer: ["腕", "护腕"],
+const SLOT_PREFIX: Record<PetEquipSlot, string> = {
+  armor: "91",
+  collar: "92",
+  bracer: "93",
 };
 
-/** 解析召唤兽装备图标 URL */
-export function resolvePetEquipIcon(styleName: string | undefined, slot: PetEquipSlot): string | null {
+/** 解析召唤兽装备图标 URL（支持按造型名称、槽位编号前缀与等级档位匹配） */
+export function resolvePetEquipIcon(
+  styleName: string | undefined,
+  slot: PetEquipSlot,
+  level?: number,
+): string | null {
+  const prefix = SLOT_PREFIX[slot];
+  const slotEntries = PET_EQUIP_ENTRIES.filter((e) => e.id.startsWith(prefix));
+  const pool = slotEntries.length > 0 ? slotEntries : PET_EQUIP_ENTRIES;
+
   const style = (styleName ?? "").trim();
   if (style) {
-    const exact = PET_EQUIP_ENTRIES.find((e) => e.name === style);
+    const exact = pool.find((e) => e.name === style) ?? PET_EQUIP_ENTRIES.find((e) => e.name === style);
     if (exact) return exact.url;
-    const fuzzy = PET_EQUIP_ENTRIES.find((e) => style.includes(e.name) || e.name.includes(style));
+    const fuzzy =
+      pool.find((e) => style.includes(e.name) || e.name.includes(style)) ??
+      PET_EQUIP_ENTRIES.find((e) => style.includes(e.name) || e.name.includes(style));
     if (fuzzy) return fuzzy.url;
   }
-  const kws = SLOT_KEYWORDS[slot];
-  const fallback = PET_EQUIP_ENTRIES.find((e) => kws.some((k) => e.name.includes(k)));
-  return fallback?.url ?? null;
+
+  if (level && level > 0 && slotEntries.length > 0) {
+    const tier = Math.min(16, Math.max(1, Math.round((level - 5) / 10) + 1));
+    const targetId = `${prefix}${String(tier).padStart(2, "0")}`;
+    const byTier = slotEntries.find((e) => e.id === targetId);
+    if (byTier) return byTier.url;
+  }
+
+  return slotEntries.find((e) => e.id === `${prefix}12`)?.url ?? pool[0]?.url ?? null;
 }

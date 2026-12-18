@@ -512,13 +512,23 @@ export function CharacterAssetCard({
 
     for (const pet of linkedPets) {
       const puuid = pet.assetLink?.assetUuid;
-      if (!puuid || seenUuids.has(puuid)) continue;
-      seenUuids.add(puuid);
-      buckets.pet.count += 1;
-      const p = pet.assetLink?.cachedPurchasePrice;
-      if (p !== undefined && Number.isFinite(p)) {
-        buckets.pet.amount += p;
-        buckets.pet.hasPrice = true;
+      if (puuid && !seenUuids.has(puuid)) {
+        seenUuids.add(puuid);
+        buckets.pet.count += 1;
+        const p = pet.assetLink?.cachedPurchasePrice;
+        if (p !== undefined && Number.isFinite(p)) {
+          buckets.pet.amount += p;
+          buckets.pet.hasPrice = true;
+        }
+      }
+      for (const eq of pet.profile.equipments) {
+        if (!eq.inmoodAssetUuid || seenUuids.has(eq.inmoodAssetUuid)) continue;
+        seenUuids.add(eq.inmoodAssetUuid);
+        buckets.pet.count += 1;
+        if (eq.cachedPurchasePrice !== undefined && Number.isFinite(eq.cachedPurchasePrice)) {
+          buckets.pet.amount += eq.cachedPurchasePrice;
+          buckets.pet.hasPrice = true;
+        }
       }
     }
 

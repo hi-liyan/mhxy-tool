@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   applyPetPullSelection,
   commitPetAttrSync,
@@ -6,6 +6,7 @@ import {
   fetchInMoodBooks,
   fetchInMoodMhxyAssets,
   getInMoodAsset,
+  mapInMoodAssetToPetEquip,
   mapInMoodAssetToPetProfile,
   preparePetAttrSync,
   preparePetPullPreview,
@@ -15,6 +16,7 @@ import {
   type PetAttrSyncPreview,
   type PetPullPreview,
 } from "../inmoodAssets";
+import { isPetEquipBlank } from "../petData";
 import { useStore } from "../store";
 import type { Pet } from "../types";
 import { Field, Modal, NumberInput, useUi } from "./ui";
@@ -65,8 +67,75 @@ export function PetAssetCard({ pet }: { pet: Pet }) {
   const [pushPreview, setPushPreview] = useState<PetAttrSyncPreview | null>(null);
   const [pullPreview, setPullPreview] = useState<PetPullPreview | null>(null);
   const [pullSelected, setPullSelected] = useState<Set<string>>(new Set());
+  const [costTipOpen, setCostTipOpen] = useState(false);
 
   const link = pet.assetLink;
+  const fetchingEquipRef = useRef<Set<string>>(new Set());
+
+  const linkedEquipSummary = useMemo(() => {
+    const map = new Map<string, { price?: number }>();
+    for (const eq of pet.profile.equipments) {
+      if (!eq.inmoodAssetUuid) continue;
+      if (!map.has(eq.inmoodAssetUuid)) {
+        map.set(eq.inmoodAssetUuid, { price: eq.cachedPurchasePrice });
+      }
+    }
+    return {
+      count: map.size,
+      uuids: [...map.keys()],
+    };
+  }, [pet.profile.equipments]);
+
+  // 对历史已绑定但尚未缓存价格/名称的召唤兽装备静默拉取一次
+  useEffect(() => {
+    if (!auth) return;
+    const missing = pet.profile.equipments
+      .filter(
+        (eq) =>
+          eq.inmoodAssetUuid &&
+          (eq.cachedPurchasePrice === undefined || !eq.cachedAssetName) &&
+          !fetchingEquipRef.current.has(eq.inmoodAssetUuid),
+      )
+      .map((eq) => eq.inmoodAssetUuid!);
+    const uniqueMissing = [...new Set(missing)];
+    if (uniqueMissing.length === 0) return;
+
+    for (const uuid of uniqueMissing) fetchingEquipRef.current.add(uuid);
+    let cancelled = false;
+
+    void (async () => {
+      const results = await Promise.allSettled(
+        uniqueMissing.map((uuid) => getInMoodAsset(auth, uuid, updateAuthSession).then((asset) => ({ uuid, asset }))),
+      );
+      if (cancelled) return;
+      const resolved = new Map<string, InMoodAsset>();
+      for (const r of results) {
+        if (r.status === "fulfilled") resolved.set(r.value.uuid, r.value.asset);
+      }
+      if (resolved.size === 0) return;
+      update((d) => {
+        const target = d.pets.find((p) => p.id === pet.id);
+        if (!target) return;
+        for (let i = 0; i < target.profile.equipments.length; i++) {
+          const eq = target.profile.equipments[i];
+          if (!eq.inmoodAssetUuid) continue;
+          const asset = resolved.get(eq.inmoodAssetUuid);
+          if (!asset) continue;
+          if (isPetEquipBlank(eq)) {
+            target.profile.equipments[i] = mapInMoodAssetToPetEquip(asset, eq.slot, eq);
+          } else {
+            eq.cachedAssetName = asset.name;
+            eq.cachedPurchasePrice = toFiniteNumber(asset.purchasePrice);
+          }
+        }
+        target.updatedAt = Date.now();
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [auth, pet.id, pet.profile.equipments, update, updateAuthSession]);
 
   const boundByOtherMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -280,22 +349,49 @@ export function PetAssetCard({ pet }: { pet: Pet }) {
   };
 
   const handleRefreshAsset = async () => {
-    if (!auth || !link) return;
+    if (!auth || (!link && linkedEquipSummary.count === 0)) return;
     setBusy(true);
     try {
-      const latest = await getInMoodAsset(auth, link.assetUuid, updateAuthSession);
+      const [petResult, ...equipResults] = await Promise.allSettled([
+        link ? getInMoodAsset(auth, link.assetUuid, updateAuthSession) : Promise.resolve(null),
+        ...linkedEquipSummary.uuids.map((uuid) => getInMoodAsset(auth, uuid, updateAuthSession)),
+      ]);
+      const latestPet = petResult.status === "fulfilled" ? petResult.value : null;
+      const equipMap = new Map<string, InMoodAsset>();
+      for (const r of equipResults) {
+        if (r.status === "fulfilled") equipMap.set(r.value.uuid, r.value);
+      }
+      if (!latestPet && equipMap.size === 0) {
+        throw new Error("刷新资产失败，请稍后重试");
+      }
       const now = Date.now();
       update((d) => {
         const target = d.pets.find((p) => p.id === pet.id);
-        if (!target || !target.assetLink) return;
-        target.assetLink = {
-          ...target.assetLink,
-          bizId: latest.bizId ?? target.assetLink.bizId,
-          cachedName: latest.name,
-          cachedPurchasePrice: toFiniteNumber(latest.purchasePrice),
-          cachedStatus: latest.status,
-          syncedAt: now,
-        };
+        if (!target) return;
+        if (target.assetLink && latestPet) {
+          target.assetLink = {
+            ...target.assetLink,
+            bizId: latestPet.bizId ?? target.assetLink.bizId,
+            cachedName: latestPet.name,
+            cachedPurchasePrice: toFiniteNumber(latestPet.purchasePrice),
+            cachedStatus: latestPet.status,
+            syncedAt: now,
+          };
+        }
+        if (equipMap.size > 0) {
+          for (let i = 0; i < target.profile.equipments.length; i++) {
+            const eq = target.profile.equipments[i];
+            if (!eq.inmoodAssetUuid) continue;
+            const asset = equipMap.get(eq.inmoodAssetUuid);
+            if (!asset) continue;
+            if (isPetEquipBlank(eq)) {
+              target.profile.equipments[i] = mapInMoodAssetToPetEquip(asset, eq.slot, eq);
+            } else {
+              eq.cachedAssetName = asset.name;
+              eq.cachedPurchasePrice = toFiniteNumber(asset.purchasePrice);
+            }
+          }
+        }
         target.updatedAt = now;
       });
       toast("已刷新 InMood 资产成本与状态");
@@ -404,21 +500,84 @@ export function PetAssetCard({ pet }: { pet: Pet }) {
     toast("已解除关联");
   };
 
+  const costSummary = useMemo(() => {
+    const bodyRow = {
+      label: "召唤兽本体",
+      count: link ? 1 : 0,
+      amount: link?.cachedPurchasePrice !== undefined && Number.isFinite(link.cachedPurchasePrice) ? link.cachedPurchasePrice : 0,
+      hasPrice: link?.cachedPurchasePrice !== undefined && Number.isFinite(link.cachedPurchasePrice),
+    };
+    const seen = new Set<string>();
+    const equipRow = { label: "召唤兽装备", count: 0, amount: 0, hasPrice: false };
+    for (const eq of pet.profile.equipments) {
+      if (!eq.inmoodAssetUuid || seen.has(eq.inmoodAssetUuid)) continue;
+      seen.add(eq.inmoodAssetUuid);
+      equipRow.count += 1;
+      if (eq.cachedPurchasePrice !== undefined && Number.isFinite(eq.cachedPurchasePrice)) {
+        equipRow.amount += eq.cachedPurchasePrice;
+        equipRow.hasPrice = true;
+      }
+    }
+    const rows = [bodyRow, equipRow];
+    const hasAnyPrice = rows.some((r) => r.hasPrice);
+    const total = hasAnyPrice ? rows.reduce((s, r) => s + r.amount, 0) : undefined;
+    return { rows, total };
+  }, [link, pet.profile.equipments]);
+
   if (!auth) return null;
+
+  const hasAnyAsset = Boolean(link) || linkedEquipSummary.count > 0;
 
   return (
     <div className="card" style={{ marginBottom: 14, padding: "10px 16px" }}>
       <div className="row" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
         <div className="row" style={{ gap: 14, flexWrap: "wrap", alignItems: "center" }}>
           <b>InMood 召唤兽资产</b>
-          {link ? (
+          {hasAnyAsset ? (
             <>
-              <span className="muted small">
-                {link.bizId ? `${link.bizId} · ` : ""}
-                {link.cachedName || "梦幻西游召唤兽"}（{statusLabel(link.cachedStatus)}）
-              </span>
-              <span className="small">
-                购入成本 <b>{fmtYuan(link.cachedPurchasePrice)}</b>
+              {link && (
+                <span className="muted small">
+                  {link.bizId ? `${link.bizId} · ` : ""}
+                  {link.cachedName || "梦幻西游召唤兽"}（{statusLabel(link.cachedStatus)}）
+                </span>
+              )}
+              <span className="small cost-summary-inline">
+                <span>
+                  成本 <b>{fmtYuan(costSummary.total)}</b>
+                </span>
+                <span
+                  className="cost-info-wrap"
+                  onMouseEnter={() => setCostTipOpen(true)}
+                  onMouseLeave={() => setCostTipOpen(false)}
+                >
+                  <button
+                    type="button"
+                    className="cost-info-btn"
+                    aria-label="查看成本明细"
+                    onFocus={() => setCostTipOpen(true)}
+                    onBlur={() => setCostTipOpen(false)}
+                  >
+                    !
+                  </button>
+                  {costTipOpen && (
+                    <div className="cost-breakdown-tip" role="tooltip">
+                      <div className="cost-tip-title">资产成本明细</div>
+                      {costSummary.rows.map((r) => (
+                        <div className="cost-tip-row" key={r.label}>
+                          <span className="cost-tip-label">
+                            {r.label}
+                            {r.count > 0 && <span className="muted">（{r.count}）</span>}
+                          </span>
+                          <b className="num">{r.hasPrice ? fmtYuan(r.amount) : "—"}</b>
+                        </div>
+                      ))}
+                      <div className="cost-tip-foot">
+                        <span>合计</span>
+                        <b className="num">{fmtYuan(costSummary.total)}</b>
+                      </div>
+                    </div>
+                  )}
+                </span>
               </span>
             </>
           ) : (
@@ -443,6 +602,11 @@ export function PetAssetCard({ pet }: { pet: Pet }) {
             </>
           ) : (
             <>
+              {linkedEquipSummary.count > 0 && (
+                <button type="button" className="btn small" onClick={handleRefreshAsset} disabled={busy}>
+                  刷新资产
+                </button>
+              )}
               <button type="button" className="btn small" onClick={openBindModal} disabled={busy}>
                 关联已有资产
               </button>

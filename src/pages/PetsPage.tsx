@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { PetEquipHoverTooltip, type PetEquipTooltipState } from "../components/EquipmentHoverTooltip";
 import { PetAssetCard } from "../components/PetAssetCard";
 import { Field, Modal, NumberInput, SegmentedControl, TabBar, useUi } from "../components/ui";
 import {
@@ -69,6 +70,49 @@ export default function PetsPage({
   const [editingSlot, setEditingSlot] = useState<PetEquipSlot | null>(null);
   const [equipDraft, setEquipDraft] = useState<PetEquipItem | null>(null);
   const [petEquipAssets, setPetEquipAssets] = useState<InMoodAsset[]>([]);
+
+  // 召唤兽装备悬浮浮层（180ms 防抖）
+  const [hoverEquipTip, setHoverEquipTip] = useState<PetEquipTooltipState | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+
+  const clearEquipHover = () => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setHoverEquipTip(null);
+  };
+
+  const scheduleEquipHover = (el: HTMLElement, eq: PetEquipItem | undefined, label: string) => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    if (!eq || (isPetEquipBlank(eq) && !eq.inmoodAssetUuid && !eq.cachedAssetName)) {
+      setHoverEquipTip(null);
+      return;
+    }
+    const anchorRect = el.getBoundingClientRect();
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      setHoverEquipTip({ equipment: eq, slotLabel: label, anchorRect });
+    }, 180);
+  };
+
+  useEffect(() => {
+    const hide = () => clearEquipHover();
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, []);
+
+  useEffect(() => {
+    clearEquipHover();
+  }, [tab, selectedId, mode]);
 
   // 从 InMood 导入新建弹窗
   const [importOpen, setImportOpen] = useState(false);
@@ -245,6 +289,7 @@ export default function PetsPage({
   };
 
   const openEquipModal = (slot: PetEquipSlot) => {
+    clearEquipHover();
     if (!currentPet) return;
     const existing = currentPet.profile.equipments.find((e) => e.slot === slot) ?? createEmptyPetEquip(slot);
     setEquipDraft({ ...existing });
@@ -1045,9 +1090,16 @@ export default function PetsPage({
                     <div className="stack" style={{ gap: 10 }}>
                       {PET_EQUIP_SLOTS.map(({ slot, label }) => {
                         const eq = currentPet.profile.equipments.find((e) => e.slot === slot);
-                        const iconUrl = resolvePetEquipIcon(eq?.styleName, slot);
+                        const iconUrl = resolvePetEquipIcon(eq?.styleName, slot, eq?.level);
                         return (
-                          <button key={slot} type="button" className="char-equip-card" onClick={() => openEquipModal(slot)}>
+                          <button
+                            key={slot}
+                            type="button"
+                            className="char-equip-card"
+                            onClick={() => openEquipModal(slot)}
+                            onMouseEnter={(e) => scheduleEquipHover(e.currentTarget, eq, label)}
+                            onMouseLeave={clearEquipHover}
+                          >
                             <div className={`char-equip-slot-box ${iconUrl ? "equipped" : ""}`}>
                               {iconUrl ? (
                                 <>
@@ -1174,7 +1226,7 @@ export default function PetsPage({
             </Field>
             {auth && (
               <div className="field" style={{ gridColumn: "1 / -1" }}>
-                <span>关联 InMood 召唤兽装备资产</span>
+                <span>关联 InMood 召唤兽装备资产（同步后写入 asset_relations）</span>
                 <select
                   value={equipDraft.inmoodAssetUuid ?? ""}
                   onChange={(e) => {
@@ -1209,6 +1261,25 @@ export default function PetsPage({
                     </option>
                   ))}
                 </select>
+                {equipDraft.inmoodAssetUuid && (() => {
+                  const picked = petEquipAssets.find((a) => a.uuid === equipDraft.inmoodAssetUuid);
+                  if (!picked) return null;
+                  return (
+                    <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginTop: 6 }}>
+                      <span className="muted small">已关联：{picked.name}</span>
+                      <button
+                        type="button"
+                        className="btn small"
+                        onClick={() => {
+                          setEquipDraft(mapInMoodAssetToPetEquip(picked, equipDraft.slot, equipDraft));
+                          toast("已从关联资产导入属性");
+                        }}
+                      >
+                        从资产导入属性（覆盖表单）
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -1297,6 +1368,8 @@ export default function PetsPage({
           </div>
         </Modal>
       )}
+
+      <PetEquipHoverTooltip state={hoverEquipTip} />
     </div>
   );
 }
