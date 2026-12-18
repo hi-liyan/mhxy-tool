@@ -10,9 +10,9 @@ import { animate, motion, useMotionValue, useReducedMotion, useSpring, useTransf
 /** 漆木轻扣：用于共享元素滑块（侧边栏 / 分段控件）、指示器落位 */
 export const SPRING_SNAP: Transition = {
   type: "spring",
-  stiffness: 460,
-  damping: 34,
-  mass: 0.7,
+  stiffness: 420,
+  damping: 26,
+  mass: 0.75,
 };
 
 /** 宣纸舒展：用于弹窗、卡片布局变换、展开区域 */

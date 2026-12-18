@@ -4406,6 +4406,9 @@ nav button.active {
     white-space: nowrap;
     gap: 4px;
   }
+  .nav-active-pill {
+    border-radius: var(--radius-pill);
+  }
   .nav-badge {
     min-width: 16px;
     padding: 0 5px;

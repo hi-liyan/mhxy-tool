@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { motion } from "motion/react";
+import { LayoutGroup, motion } from "motion/react";
 import logo from "./assets/mhxy-logo.png";
 import { PageTransition, SPRING_SNAP } from "./components/motion";
 import { TitleBar, WindowControls } from "./components/TitleBar";
@@ -100,24 +100,26 @@ export default function App() {
         <div className="brand">
           <img className="brand-logo" src={logo} alt="梦幻西游" draggable={false} />
         </div>
-        <nav>
-          {PAGES.map((p) => {
-            const activeNav = page === p.key;
-            return (
-              <motion.button
-                key={p.key}
-                className={activeNav ? "active" : ""}
-                onClick={() => navigate(p.key)}
-                whileTap={{ scale: 0.97 }}
-                transition={SPRING_SNAP}
-              >
-                {activeNav && <motion.span className="nav-active-pill" layoutId="sidebar-active-pill" transition={SPRING_SNAP} />}
-                <span className="nav-label">{p.label}</span>
-                {p.key === "settings" && updater.info?.has_update && <span className="nav-badge">新</span>}
-              </motion.button>
-            );
-          })}
-        </nav>
+        <LayoutGroup id="sidebar-nav">
+          <nav>
+            {PAGES.map((p) => {
+              const activeNav = page === p.key;
+              return (
+                <motion.button
+                  key={p.key}
+                  className={activeNav ? "active" : ""}
+                  onClick={() => navigate(p.key)}
+                  whileTap={{ scale: 0.96 }}
+                  transition={SPRING_SNAP}
+                >
+                  {activeNav && <motion.span className="nav-active-pill" layoutId="sidebar-active-pill" transition={SPRING_SNAP} />}
+                  <span className="nav-label">{p.label}</span>
+                  {p.key === "settings" && updater.info?.has_update && <span className="nav-badge">新</span>}
+                </motion.button>
+              );
+            })}
+          </nav>
+        </LayoutGroup>
         <div className="side-foot">
           {active ? (
             <button className="live" onClick={() => navigate("session")}>
@@ -135,7 +137,10 @@ export default function App() {
             type="button"
             className="muted small"
             style={{ textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}
-            onClick={() => navigate("settings")}
+            onClick={() => {
+              setFocusSettingsTab("cloud");
+              navigate("settings");
+            }}
             title={auth ? `账号：${auth.user.email}（内部版本 v${syncedRevision}）` : "点击前往登录开启云同步"}
           >
             {formatSyncStatusLabel(syncStatus, pendingCount, lastSyncedAt)}
