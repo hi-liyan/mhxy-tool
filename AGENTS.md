@@ -63,6 +63,20 @@
 - `resourceId` 只记录已知的上游资源编号，不要把本地 ID 当作上游编号。`source` 记录数据或图片的来源，`sourceIcon` 保存上游图片的原文件名，以便追溯；未知的值填 `null`。图片的使用许可未确认时，保留来源信息并如实说明。
 - `verifiedAt` 只在核对过资料后填写 ISO 日期或时间。不得编造描述、等级、来源或校验时间。
 
+## 藏宝阁静态资源库
+
+除记账掉落使用的 `src/itemCatalog.ts`（`src/assets/items/`）外，其余从藏宝阁拉取的游戏静态资源（角色头像、技能、召唤兽、召唤兽装备、人物装备、灵饰、材料、礼盒礼币、上古玉魄、梦幻币、孩子物品等）必须按以下范式统一维护：
+
+- **统一目录与索引**：资源文件全部存放在 `src/assets/cbg/<分类子目录>/`，索引统一登记在 `src/cbgCatalog.json`（清单说明见 `docs/藏宝阁静态资源目录.md`）。**禁止**在 `src/assets/` 下新建 `equipments/`、`pets/` 等分散目录。
+- **分类与目录映射**：
+  - `role` → `roles/`、`role_big` → `roles_big/`、`role_skill` → `role_skills/`
+  - `pet` → `pets/`、`pet_skill` → `pet_skills/`、`pet_equip` → `pet_equips/`
+  - `equipment` / `ling_shi` → `equipments/`（必须提供合法 `slot` 与 `level`）
+  - `giftbox` → `giftboxes/`、`material` → `materials/`、`yupo` → `yupo/`、`currency` → `currency/`、`child_item` → `child_items/`、`item` → `items/`
+- **文件命名与格式校验**：文件名为 `<id>.<ext>`，扩展名使用小写的 `.gif`、`.png`、`.jpg` 或 `.webp`，且必须与真实文件头魔数一致；不得存在未在 `src/cbgCatalog.json` 登记的孤立文件。
+- **增量排序与文档同步**：增量补充新资源时，`src/cbgCatalog.json` 必须保持按 `category` → `level` → `Number(id)` 升序排列，并同步更新 `docs/藏宝阁静态资源目录.md` 中的数量汇总。
+- **强制 Lint 校验**：任何静态资源增删改后，必须运行 `pnpm lint:assets`（`node tests/catalog.test.mjs && node tests/cbg-catalog.test.mjs`）且全部通过。
+
 ## 常用命令
 
 - `pnpm install`：安装依赖。CI 使用 `--frozen-lockfile`，锁文件必须与依赖同步。
@@ -70,6 +84,8 @@
 - `pnpm dev`：只在浏览器中预览，数据存在 localStorage。URL 加上 `?platform=win` 或 `?platform=mac` 可以模拟自绘标题栏。
 - `pnpm build`：运行 `tsc --noEmit` 和 Vite 构建，相当于本项目的 TypeScript 检查加构建。
 - `pnpm test:catalog`：检查系统目录。直接运行 `node tests/catalog.test.mjs` 时，须在仓库根目录下执行。
+- `pnpm test:cbg`：检查藏宝阁静态资源目录与文件完整性（`node tests/cbg-catalog.test.mjs`）。
+- `pnpm lint:assets`：同时执行 `test:catalog` 与 `test:cbg` 的静态资源 Lint 门禁。
 - `pnpm test:release`：测试定版和发布说明的生成逻辑。
 - `cargo fmt --manifest-path src-tauri/Cargo.toml`、`cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets`、`cargo test --manifest-path src-tauri/Cargo.toml`：Rust 的格式化、静态检查和单元测试（`data_path.rs`、`cbg.rs`、`feeds/` 中有测试）。`cargo test --manifest-path src-tauri/Cargo.toml live_fetch -- --ignored --nocapture` 会真实访问玩家心得的 4 个来源（不写文件），用来检查网站是否改版。
 - `pnpm tauri build`：在本机打包安装包，产物在 `src-tauri/target/release/bundle/`。CI 只打包 Windows x86-64 的 NSIS 和 MSI 安装包。
@@ -78,7 +94,7 @@
 
 CI 会运行目录检查、发布逻辑测试和完整的 Windows 打包（包括 `pnpm build` 和带 `--locked` 的 Cargo 构建），任何一项失败都不会发布。请根据改动范围运行以下检查：
 
-- 系统目录或图片：运行 `pnpm test:catalog`，并人工核对物品内容。脚本只覆盖编号与名称的唯一性、格式、图片命名、文件格式和引用关系，不能代替内容核对。
+- 系统目录或图片：运行 `pnpm lint:assets`（覆盖 `test:catalog` 与 `test:cbg`），并人工核对新增内容。脚本只覆盖编号与名称的唯一性、格式、目录映射、魔数与引用关系，不能代替内容核对。
 - 发布脚本或工作流：运行 `pnpm test:release`。
 - 前端：运行 `pnpm build`。
 - Rust：依次运行 `cargo fmt`、`cargo clippy`、`cargo test`（完整命令见上文），不要引入新的警告，并确认 `pnpm tauri dev` 能正常启动。

@@ -9,6 +9,7 @@
     "build:windows": "tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi",
     "test:catalog": "node tests/catalog.test.mjs",
     "test:cbg": "node tests/cbg-catalog.test.mjs",
+    "lint:assets": "node tests/catalog.test.mjs && node tests/cbg-catalog.test.mjs",
     "test:release": "node --test tests/release.test.mjs",
     "test:session": "node --experimental-strip-types --test tests/session-time.test.mjs",
     "test:damage": "node --experimental-strip-types --test tests/fixed-damage.test.mjs",
