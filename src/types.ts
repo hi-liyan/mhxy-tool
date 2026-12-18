@@ -53,14 +53,20 @@ export interface CharacterEquipment {
   specialEffect?: string;
   runes?: string;
   setEffect?: string;
+  /** 扩展详情（用于藏宝阁/InMood 风格悬浮展示） */
+  durability?: number;
+  failedCount?: number;
+  maker?: string;
+  serverName?: string;
+  equipRole?: string;
+  isExclusive?: boolean;
+  element?: string;
   /** 关联的 InMood 装备/灵饰资产 UUID */
   inmoodAssetUuid?: string;
   /** 缓存的关联资产名称 */
   cachedAssetName?: string;
   /** 缓存的关联资产购入成本 */
   cachedPurchasePrice?: number;
-  /** 缓存的关联资产估值 */
-  cachedEstimatedValue?: number;
 }
 
 export interface CharacterProfile {
@@ -115,6 +121,115 @@ export interface CharacterProfile {
   };
   treasures: CharacterTreasure[];
   equipments: CharacterEquipment[];
+  /** 关联的本地召唤兽 ID 列表（引用 DB.pets[].id） */
+  petIds?: string[];
+  updatedAt: number;
+}
+
+export type PetCategory = "攻宠" | "法宠" | "血/配速宠" | "神兽" | "个性/特殊宠" | "胚子";
+export type PetKind = "宝宝" | "野生" | "变异" | "神兽" | "泡泡灵仙";
+export type PetElement = "金" | "木" | "水" | "火" | "土";
+export type PetEquipSlot = "collar" | "armor" | "bracer";
+
+export interface PetLowNeidanItem {
+  name: string;
+  layer: number | null;
+}
+
+export interface PetEquipItem {
+  slot: PetEquipSlot;
+  styleName?: string;
+  level: number;
+  durability?: number;
+  failedCount?: number;
+  mainStats: string;
+  bonusAttrs?: string;
+  gemAttr?: string;
+  gemLevel: number;
+  gemDesc?: string;
+  setSkill?: string;
+  maker?: string;
+  /** 可选关联 InMood 召唤兽装备资产（pet_equipment） */
+  inmoodAssetUuid?: string;
+  cachedAssetName?: string;
+  cachedPurchasePrice?: number;
+}
+
+export interface PetProfile {
+  basic: {
+    species: string;
+    category?: PetCategory;
+    serverName?: string;
+    level: number;
+    carryLevel?: number;
+    petType: PetKind;
+    element?: PetElement;
+    lifespan?: string;
+    lockStatus?: string;
+    hasOrnament?: boolean;
+    isDyed?: boolean;
+    addPointMode?: string;
+    equipSetSkill?: string;
+  };
+  aptitude: {
+    attackApt: number;
+    defenseApt: number;
+    hpApt: number;
+    manaApt: number;
+    speedApt: number;
+    dodgeApt: number;
+    growth: number;
+    yuanxiaoCount?: number;
+    qianjinluCount?: number;
+    lianshouCount?: number;
+    qinglingCount?: number;
+    huanseDan?: boolean;
+  };
+  skills: {
+    skillCount?: number;
+    certifiedSkill?: string;
+    specialSkills: string[];
+    regularSkills: string[];
+    blessingSkills: string[];
+  };
+  advance: {
+    isAdvanced: boolean;
+    lingxing?: number;
+    historyLingxing?: number;
+    extraPotentialPoints?: number;
+    trait?: string;
+    traitEnabled?: boolean;
+    traitDesc?: string;
+    highNeidan?: string;
+    highNeidanLayer?: number;
+    lowNeidanItems: PetLowNeidanItem[];
+  };
+  stats: {
+    hp?: number;
+    mana?: number;
+    attack?: number;
+    defense?: number;
+    speed?: number;
+    magicPower?: number;
+    magicDefense?: number;
+    constitution?: number;
+    magicStat?: number;
+    strength?: number;
+    endurance?: number;
+    agilityStat?: number;
+    potential?: number;
+  };
+  equipments: PetEquipItem[];
+  note?: string;
+  updatedAt: number;
+}
+
+export interface Pet {
+  id: string;
+  name: string;
+  profile: PetProfile;
+  /** 关联的 InMood 召唤兽资产（可选，手动绑定） */
+  assetLink?: InMoodAssetLink;
   updatedAt: number;
 }
 
@@ -122,10 +237,9 @@ export interface InMoodAssetLink {
   assetUuid: string;
   accountBookUuid: string;
   bizId?: string;
-  /** 只读缓存：用于展示与 ROI 计算，不反向覆盖 InMood */
+  /** 只读缓存：用于展示与投入成本计算，不反向覆盖 InMood */
   cachedName?: string;
   cachedPurchasePrice?: number;
-  cachedEstimatedValue?: number;
   cachedStatus?: "active" | "retired" | "sold";
   syncedAt?: number;
 }
@@ -298,6 +412,7 @@ export interface DB {
   version: 1;
   settings: Settings;
   accounts: Account[];
+  pets: Pet[];
   items: Item[];
   builtinValues: Record<string, number>;
   sessions: Session[];

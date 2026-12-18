@@ -2,7 +2,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check as checkPluginUpdate, type Update } from "@tauri-apps/plugin-updater";
 import { normalizeCharacterProfile } from "./characterData";
-import type { Account, DB, Hotkeys, Item, ItemPriceRecord, Note, NoteCategory, NoteCreateInput, NoteUpdateInput, Settings } from "./types";
+import { normalizePet } from "./petData";
+import type { Account, DB, Hotkeys, Item, ItemPriceRecord, Note, NoteCategory, NoteCreateInput, NoteUpdateInput, Pet, Settings } from "./types";
 import { uid } from "./utils";
 
 const LS_KEY = "mhxy-ledger-data";
@@ -28,6 +29,7 @@ export function defaultDB(): DB {
       name: `${i + 1}号`,
       defaultSelected: true,
     })),
+    pets: [],
     items: [],
     builtinValues: {},
     sessions: [],
@@ -118,6 +120,9 @@ export function normalize(raw: Partial<DB>): DB {
           profile: a.profile ? normalizeCharacterProfile(a.profile) : undefined,
         }))
       : base.accounts,
+    pets: Array.isArray(raw.pets)
+      ? raw.pets.map((p) => normalizePet(p)).filter((p): p is Pet => p !== null)
+      : [],
     items,
     builtinValues: raw.builtinValues && typeof raw.builtinValues === "object" ? raw.builtinValues : {},
     sessions: Array.isArray(raw.sessions)

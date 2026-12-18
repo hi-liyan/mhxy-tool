@@ -448,7 +448,39 @@ impl ToolRegistry {
                             "account_name": { "type": "string", "description": "账号名称，如 1号" },
                             "patch": {
                                 "type": "object",
-                                "description": "要更新的角色档案片段（局部增量更新）。字段说明：basic({nickname, level, sect, school, stage: normal|ascended|tribulation|saint, sanJie, sanJieCap, reserveCoin(梦幻币原值), cashCoin(梦幻币原值), gangContrib, gangHistoryContrib})；charCultivation({attack, defense, magic, magicDefense, hunting})；petCultivation({attack, defense, magic, magicDefense})；sectSkills([{name, level, isMain?}])；gangSkills({qiangShen, mingXiang, qiangZhuang, shenSu, yangSheng, jianShen, lifeSkills:[{name, level}]})；storySkills({availablePoints, learned:[{name, level}]})；meridian({danCount, activeSchool, nodes:[7个整数]})；treasures([{name, tier: 1|2|3|4|'lingbao', level, element?, equipped?, note?}])；equipments([{slot: weapon|helmet|necklace|armor|belt|boots|ring|earring|pendant|bracelet, level?, gemType?, gemLevel?, mainStats?, subStats?, specialSkill?, specialEffect?, runes?, setEffect?}])"
+                                "description": "要更新的角色档案片段（局部增量更新）。字段说明：basic({nickname, level, sect, school, stage: normal|ascended|tribulation|saint, sanJie, sanJieCap, reserveCoin(梦幻币原值), cashCoin(梦幻币原值), gangContrib, gangHistoryContrib})；charCultivation({attack, defense, magic, magicDefense, hunting})；petCultivation({attack, defense, magic, magicDefense})；sectSkills([{name, level, isMain?}])；gangSkills({qiangShen, mingXiang, qiangZhuang, shenSu, yangSheng, jianShen, lifeSkills:[{name, level}]})；storySkills({availablePoints, learned:[{name, level}]})；meridian({danCount, activeSchool, nodes:[7个整数]})；treasures([{name, tier: 1|2|3|4|'lingbao', level, element?, equipped?, note?}])；equipments([{slot: weapon|helmet|necklace|armor|belt|boots|ring|earring|pendant|bracelet, level?, gemType?, gemLevel?, mainStats?, subStats?, specialSkill?, specialEffect?, runes?, setEffect?}])；petIds([召唤兽ID数组])"
+                            }
+                        },
+                        "required": ["patch"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ConfirmRequired,
+                },
+                ToolDefinition {
+                    name: "get_pet_profiles",
+                    description: "获取本地召唤兽档案（造型、用途分类、等级、类型、资质成长、认证/特殊/常规/赐福技能、进阶灵性与特性、内丹、面板属性、召唤兽装备）以及携带角色列表。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "pet_id": { "type": "string", "description": "可选，召唤兽 ID" },
+                            "keyword": { "type": "string", "description": "可选，按名称或造型关键词筛选" },
+                            "account_name": { "type": "string", "description": "可选，按携带角色名称筛选" }
+                        },
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ReadOnly,
+                },
+                ToolDefinition {
+                    name: "update_pet_profile",
+                    description: "新增或增量更新本地召唤兽档案（执行前会在本地弹出确认卡片）。支持录入或修改造型、等级、资质成长、技能、进阶内丹、面板属性与召唤兽装备。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "pet_id": { "type": "string", "description": "可选，已有召唤兽 ID；不传且未匹配到 pet_name 时将新建召唤兽" },
+                            "pet_name": { "type": "string", "description": "召唤兽显示名称（如 全力童子）" },
+                            "patch": {
+                                "type": "object",
+                                "description": "召唤兽档案增量片段：basic({species, category, level, carryLevel?, petType, element?, lifespan?, addPointMode?, equipSetSkill?, serverName?, lockStatus?})；aptitude({attackApt, defenseApt, hpApt, manaApt, speedApt, dodgeApt, growth, yuanxiaoCount?, lianshouCount?})；skills({skillCount?, certifiedSkill?, specialSkills?, regularSkills?, blessingSkills?})；advance({isAdvanced?, lingxing?, historyLingxing?, trait?, traitEnabled?, traitDesc?, highNeidan?, highNeidanLayer?, lowNeidanItems?})；stats({hp?, mana?, attack?, defense?, speed?, magicPower?, magicDefense?})；equipments([{slot: collar|armor|bracer, styleName?, level?, mainStats?, bonusAttrs?, gemAttr?, gemLevel?, setSkill?}])"
                             }
                         },
                         "required": ["patch"],
@@ -505,6 +537,7 @@ impl ToolRegistry {
             "query_items" => exec_query_items(ctx, &db, args),
             "query_todos_and_gold" => exec_query_todos_and_gold(ctx, &db, args),
             "get_character_profiles" => exec_get_character_profiles(&db, args),
+            "get_pet_profiles" => exec_get_pet_profiles(&db, args),
             _ => Err(format!("未实现的同步工具: {name}")),
         }
     }
@@ -747,12 +780,80 @@ pub fn describe_confirm_action(
                     "meridian" => "乾元丹与经脉",
                     "treasures" => "法宝与灵宝",
                     "equipments" => "装备与灵饰",
+                    "petIds" => "关联召唤兽",
                     other => other,
                 })
                 .collect();
             Ok(format!(
                 "更新「{}」的角色档案（{}）",
                 matched.name,
+                section_labels.join("、")
+            ))
+        }
+        "update_pet_profile" => {
+            let pet_id = args
+                .get("pet_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            let pet_name = args
+                .get("pet_name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            let patch = args
+                .get("patch")
+                .and_then(|v| v.as_object())
+                .ok_or("缺少有效的 patch 对象")?;
+            if patch.is_empty() {
+                return Err("patch 不能为空".into());
+            }
+            let db = load_ledger(data_dir)?;
+            let matched = db.pets.iter().find(|p| {
+                (!pet_id.is_empty() && p.id == pet_id)
+                    || (!pet_name.is_empty() && p.name == pet_name)
+            });
+            let species = patch
+                .get("basic")
+                .and_then(|b| b.get("species"))
+                .and_then(|s| s.as_str())
+                .unwrap_or("");
+            let target_label = matched
+                .map(|p| p.name.as_str())
+                .or_else(|| {
+                    if !pet_name.is_empty() {
+                        Some(pet_name)
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    if !species.is_empty() {
+                        Some(species)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or("新召唤兽");
+            let section_labels: Vec<&str> = patch
+                .keys()
+                .map(|k| match k.as_str() {
+                    "basic" => "基础信息",
+                    "aptitude" => "资质与成长",
+                    "skills" => "技能配置",
+                    "advance" => "进阶与内丹",
+                    "stats" => "面板属性",
+                    "equipments" => "召唤兽装备",
+                    other => other,
+                })
+                .collect();
+            let action = if matched.is_some() {
+                "更新"
+            } else {
+                "新建并录入"
+            };
+            Ok(format!(
+                "{action}召唤兽「{target_label}」（{}）",
                 section_labels.join("、")
             ))
         }
@@ -1309,12 +1410,36 @@ fn exec_get_character_profiles(db: &LedgerDB, args: &Value) -> Result<Value, Str
             true
         })
         .map(|a| {
+            let linked_pets: Vec<Value> = a
+                .profile
+                .as_ref()
+                .and_then(|p| p.get("petIds"))
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .filter_map(|pid| db.pets.iter().find(|p| p.id == pid))
+                        .map(|p| {
+                            let basic = p.profile.as_ref().and_then(|pr| pr.get("basic"));
+                            json!({
+                                "id": p.id,
+                                "name": p.name,
+                                "species": basic.and_then(|b| b.get("species")).and_then(|v| v.as_str()),
+                                "level": basic.and_then(|b| b.get("level")).and_then(|v| v.as_u64()),
+                                "category": basic.and_then(|b| b.get("category")).and_then(|v| v.as_str()),
+                                "petType": basic.and_then(|b| b.get("petType")).and_then(|v| v.as_str()),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             json!({
                 "id": a.id,
                 "name": a.name,
                 "defaultSelected": a.default_selected,
                 "hasProfile": a.profile.is_some(),
-                "profile": a.profile
+                "profile": a.profile,
+                "linkedPets": linked_pets
             })
         })
         .collect();
@@ -1322,6 +1447,78 @@ fn exec_get_character_profiles(db: &LedgerDB, args: &Value) -> Result<Value, Str
     Ok(json!({
         "count": accounts.len(),
         "accounts": accounts
+    }))
+}
+
+fn exec_get_pet_profiles(db: &LedgerDB, args: &Value) -> Result<Value, String> {
+    let pet_id = args
+        .get("pet_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let kw = args
+        .get("keyword")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let acc_name = args
+        .get("account_name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let pets: Vec<Value> = db
+        .pets
+        .iter()
+        .filter_map(|p| {
+            if let Some(pid) = pet_id {
+                if p.id != pid {
+                    return None;
+                }
+            }
+            let species = p
+                .profile
+                .as_ref()
+                .and_then(|pr| pr.get("basic"))
+                .and_then(|b| b.get("species"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if let Some(k) = kw {
+                let kl = k.to_lowercase();
+                if !p.name.to_lowercase().contains(&kl) && !species.to_lowercase().contains(&kl) {
+                    return None;
+                }
+            }
+            let carried_by: Vec<String> = db
+                .accounts
+                .iter()
+                .filter(|a| {
+                    a.profile
+                        .as_ref()
+                        .and_then(|pr| pr.get("petIds"))
+                        .and_then(|v| v.as_array())
+                        .map(|arr| arr.iter().any(|x| x.as_str() == Some(p.id.as_str())))
+                        .unwrap_or(false)
+                })
+                .map(|a| a.name.clone())
+                .collect();
+            if let Some(an) = acc_name {
+                if !carried_by.iter().any(|n| n == an) {
+                    return None;
+                }
+            }
+            Some(json!({
+                "id": p.id,
+                "name": p.name,
+                "carriedBy": carried_by,
+                "profile": p.profile
+            }))
+        })
+        .collect();
+
+    Ok(json!({
+        "count": pets.len(),
+        "pets": pets
     }))
 }
 

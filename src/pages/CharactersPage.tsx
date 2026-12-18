@@ -1,5 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  DndContext,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
   buildSectSkillTemplate,
   charXiulianCap,
   createEmptyProfile,
@@ -19,6 +34,7 @@ import { EquipmentHoverTooltip, type EquipmentTooltipState } from "../components
 import { Field, Modal, NumberInput, SegmentedControl, TabBar, useUi, WanInput } from "../components/ui";
 import { ROLE_OPTIONS, resolveRoleAvatar, resolveRoleName, resolveRoleSkillIcon } from "../cbgIcons";
 import { resolveEquipmentIcon } from "../equipmentIcons";
+import { resolvePetAvatar } from "../petIcons";
 import {
   fetchInMoodBooks,
   fetchInMoodMhxyAssets,
@@ -38,7 +54,7 @@ import type {
 import { fmtCoin, fromWan, toWan, uid } from "../utils";
 
 type ViewMode = "overview" | "detail";
-type DetailTab = "basic" | "skills" | "meridian" | "treasures" | "equipments";
+type DetailTab = "basic" | "skills" | "meridian" | "treasures" | "equipments" | "pets";
 
 const DETAIL_TABS: { key: DetailTab; label: string }[] = [
   { key: "basic", label: "基础与修炼" },
@@ -46,6 +62,7 @@ const DETAIL_TABS: { key: DetailTab; label: string }[] = [
   { key: "meridian", label: "剧情与经脉" },
   { key: "treasures", label: "法宝与灵宝" },
   { key: "equipments", label: "装备与灵饰" },
+  { key: "pets", label: "召唤兽" },
 ];
 
 const TIER_OPTIONS: { value: CharacterTreasure["tier"]; label: string }[] = [
@@ -68,7 +85,65 @@ function shortSect(sect: string): string {
   return SECT_LIST.find((s) => s.name === sect)?.shortName ?? (sect || "—");
 }
 
-export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => void }) {
+function SortableSectSkillRow({
+  id,
+  sk,
+  onNameChange,
+  onMainChange,
+  onLevelChange,
+  onDelete,
+}: {
+  id: string;
+  sk: CharacterProfile["sectSkills"][number];
+  onNameChange: (val: string) => void;
+  onMainChange: (checked: boolean) => void;
+  onLevelChange: (n: number) => void;
+  onDelete: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+  const icon = resolveRoleSkillIcon(sk.name);
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={`char-skill-row${isDragging ? " is-dragging" : ""}`}
+      data-tauri-drag-region="false"
+    >
+      <button
+        type="button"
+        className="char-drag-handle"
+        title="拖动调整技能顺序"
+        {...attributes}
+        {...listeners}
+      >
+        ⋮⋮
+      </button>
+      {icon ? <img className="char-skill-icon" src={icon} alt="" /> : null}
+      <input type="text" value={sk.name} onChange={(e) => onNameChange(e.target.value)} />
+      <label className="char-check">
+        <input type="checkbox" checked={Boolean(sk.isMain)} onChange={(e) => onMainChange(e.target.checked)} />
+        主技能
+      </label>
+      <NumberInput className="char-lv-input" min={0} max={180} value={sk.level} onChange={onLevelChange} />
+      <button type="button" className="btn danger ghost" onClick={onDelete}>
+        删
+      </button>
+    </div>
+  );
+}
+
+export default function CharactersPage({
+  onGoAccounts,
+  onOpenPet,
+}: {
+  onGoAccounts: () => void;
+  onOpenPet?: (petId: string) => void;
+}) {
   const { db, auth, update, updateAuthSession } = useStore();
   const { confirm, toast } = useUi();
 
@@ -81,10 +156,13 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
   const [equipDraft, setEquipDraft] = useState<CharacterEquipment | null>(null);
   const [equipAssets, setEquipAssets] = useState<InMoodAsset[]>([]);
   const [copyOpen, setCopyOpen] = useState(false);
+  const [bindPetOpen, setBindPetOpen] = useState(false);
   const [tplPreviewOpen, setTplPreviewOpen] = useState(false);
   const [tplKeepLevels, setTplKeepLevels] = useState(true);
-  const [dragSkillIdx, setDragSkillIdx] = useState<number | null>(null);
-  const [dragOverSkillIdx, setDragOverSkillIdx] = useState<number | null>(null);
+
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+  );
 
   // 快捷新增输入
   const [newLifeName, setNewLifeName] = useState("");
@@ -230,20 +308,16 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
     toast(`已将当前配置设为「${sect}」门派模板`);
   };
 
-  const handleDropSectSkill = (toIdx: number) => {
-    if (dragSkillIdx === null || dragSkillIdx === toIdx) {
-      setDragSkillIdx(null);
-      setDragOverSkillIdx(null);
-      return;
-    }
-    const fromIdx = dragSkillIdx;
+  const handleSectSkillDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const fromIdx = Number(String(active.id).replace("sect-skill-", ""));
+    const toIdx = Number(String(over.id).replace("sect-skill-", ""));
+    if (!Number.isInteger(fromIdx) || !Number.isInteger(toIdx) || fromIdx === toIdx) return;
     updateProfile((p) => {
       if (fromIdx < 0 || fromIdx >= p.sectSkills.length || toIdx < 0 || toIdx >= p.sectSkills.length) return;
-      const [moved] = p.sectSkills.splice(fromIdx, 1);
-      p.sectSkills.splice(toIdx, 0, moved);
+      p.sectSkills = arrayMove(p.sectSkills, fromIdx, toIdx);
     });
-    setDragSkillIdx(null);
-    setDragOverSkillIdx(null);
   };
 
   const openEquipModal = (slot: EquipmentSlot) => {
@@ -837,91 +911,109 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                     尚未添加师门技能。请先选择门派，或点击右上角「使用门派模板」。
                   </div>
                 ) : (
-                  <div className="char-skill-list">
-                    {profile.sectSkills.map((sk, idx) => (
-                      <div
-                        className={`char-skill-row${dragSkillIdx === idx ? " is-dragging" : ""}${dragOverSkillIdx === idx && dragSkillIdx !== idx ? " is-drag-over" : ""}`}
-                        key={`${sk.name}-${idx}`}
-                        draggable
-                        onDragStart={(e) => {
-                          setDragSkillIdx(idx);
-                          e.dataTransfer.effectAllowed = "move";
-                          e.dataTransfer.setData("text/plain", String(idx));
-                        }}
-                        onDragOver={(e) => {
-                          if (dragSkillIdx === null) return;
-                          e.preventDefault();
-                          e.dataTransfer.dropEffect = "move";
-                          if (dragOverSkillIdx !== idx) setDragOverSkillIdx(idx);
-                        }}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          handleDropSectSkill(idx);
-                        }}
-                        onDragEnd={() => {
-                          setDragSkillIdx(null);
-                          setDragOverSkillIdx(null);
-                        }}
-                      >
-                        <span className="char-drag-handle" title="拖动调整技能顺序">
-                          ⋮⋮
-                        </span>
-                        {(() => {
-                          const icon = resolveRoleSkillIcon(sk.name);
-                          return icon ? <img className="char-skill-icon" src={icon} alt="" /> : null;
-                        })()}
-                        <input
-                          type="text"
-                          value={sk.name}
-                          onChange={(e) =>
-                            updateProfile((p) => {
-                              p.sectSkills[idx].name = e.target.value;
-                            })
-                          }
-                        />
-                        <label className="char-check">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(sk.isMain)}
-                            onChange={(e) =>
+                  <DndContext
+                    sensors={dndSensors}
+                    collisionDetection={closestCenter}
+                    onDragEnd={handleSectSkillDragEnd}
+                  >
+                    <SortableContext
+                      items={profile.sectSkills.map((_, idx) => `sect-skill-${idx}`)}
+                      strategy={verticalListSortingStrategy}
+                    >
+                      <div className="char-skill-list" data-tauri-drag-region="false">
+                        {profile.sectSkills.map((sk, idx) => (
+                          <SortableSectSkillRow
+                            key={`sect-skill-${idx}`}
+                            id={`sect-skill-${idx}`}
+                            sk={sk}
+                            onNameChange={(val) =>
                               updateProfile((p) => {
-                                p.sectSkills[idx].isMain = e.target.checked;
+                                p.sectSkills[idx].name = val;
+                              })
+                            }
+                            onMainChange={(checked) =>
+                              updateProfile((p) => {
+                                p.sectSkills[idx].isMain = checked;
+                              })
+                            }
+                            onLevelChange={(n) =>
+                              updateProfile((p) => {
+                                p.sectSkills[idx].level = n;
+                              })
+                            }
+                            onDelete={() =>
+                              updateProfile((p) => {
+                                p.sectSkills.splice(idx, 1);
                               })
                             }
                           />
-                          主技能
-                        </label>
-                        <NumberInput
-                          className="char-lv-input"
-                          min={0}
-                          max={180}
-                          value={sk.level}
-                          onChange={(n) =>
-                            updateProfile((p) => {
-                              p.sectSkills[idx].level = n;
-                            })
-                          }
-                        />
-                        <button
-                          className="btn danger ghost"
-                          onClick={() =>
-                            updateProfile((p) => {
-                              p.sectSkills.splice(idx, 1);
-                            })
-                          }
-                        >
-                          删
-                        </button>
+                        ))}
                       </div>
-                    ))}
-                  </div>
+                    </SortableContext>
+                  </DndContext>
                 )}
               </div>
 
               <div className="card">
-                <div className="card-head">
-                  <h2>帮派辅助与生活技能</h2>
+                <div className="card-head" style={{ gap: 10, flexWrap: "wrap" }}>
+                  <h2 style={{ whiteSpace: "nowrap" }}>帮派辅助与生活技能</h2>
+                  <div className="char-head-add">
+                    <input
+                      type="text"
+                      placeholder="自定义帮派技能名称"
+                      value={newLifeName}
+                      onChange={(e) => setNewLifeName(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() => {
+                        const name = newLifeName.trim();
+                        if (!name) return;
+                        updateProfile((p) => {
+                          if (!p.gangSkills.lifeSkills.some((x) => x.name === name)) {
+                            p.gangSkills.lifeSkills.push({ name, level: 0 });
+                          }
+                        });
+                        setNewLifeName("");
+                      }}
+                    >
+                      添加
+                    </button>
+                  </div>
                 </div>
+                {(() => {
+                  const availPresets = LIFE_SKILL_PRESETS.filter(
+                    (n) => !profile.gangSkills.lifeSkills.some((x) => x.name === n),
+                  );
+                  if (availPresets.length === 0) return null;
+                  return (
+                    <div
+                      className="char-preset-chips-scroll"
+                      data-tauri-drag-region="false"
+                      onWheel={(e) => {
+                        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                          e.currentTarget.scrollLeft += e.deltaY;
+                        }
+                      }}
+                    >
+                      {availPresets.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className="char-chip"
+                          onClick={() =>
+                            updateProfile((p) => {
+                              p.gangSkills.lifeSkills.push({ name: preset, level: 0 });
+                            })
+                          }
+                        >
+                          + {preset}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
                 <div className="char-form-grid">
                   {(
                     [
@@ -988,51 +1080,6 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                     </label>
                     );
                   })}
-                </div>
-
-                <div className="char-subhead">
-                  <h3>添加其他帮派技能</h3>
-                  <div className="char-preset-chips">
-                    {LIFE_SKILL_PRESETS.filter((n) => !profile.gangSkills.lifeSkills.some((x) => x.name === n)).map(
-                      (preset) => (
-                        <button
-                          key={preset}
-                          className="char-chip"
-                          onClick={() =>
-                            updateProfile((p) => {
-                              p.gangSkills.lifeSkills.push({ name: preset, level: 0 });
-                            })
-                          }
-                        >
-                          + {preset}
-                        </button>
-                      ),
-                    )}
-                  </div>
-                </div>
-                <div className="inline-add-row">
-                  <input
-                    type="text"
-                    placeholder="自定义帮派技能名称"
-                    value={newLifeName}
-                    onChange={(e) => setNewLifeName(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => {
-                      const name = newLifeName.trim();
-                      if (!name) return;
-                      updateProfile((p) => {
-                        if (!p.gangSkills.lifeSkills.some((x) => x.name === name)) {
-                          p.gangSkills.lifeSkills.push({ name, level: 0 });
-                        }
-                      });
-                      setNewLifeName("");
-                    }}
-                  >
-                    添加
-                  </button>
                 </div>
               </div>
             </div>
@@ -1445,6 +1492,116 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
               </div>
             </div>
           )}
+
+          {tab === "pets" && (() => {
+            const linkedIds = profile.petIds ?? [];
+            const linkedPets = linkedIds
+              .map((id) => db.pets.find((p) => p.id === id))
+              .filter((p): p is NonNullable<typeof p> => Boolean(p));
+            return (
+              <div className="card">
+                <div className="card-head">
+                  <h2>携带召唤兽（{linkedPets.length} 只）</h2>
+                  <button
+                    type="button"
+                    className="btn small primary"
+                    onClick={() => setBindPetOpen(true)}
+                  >
+                    + 关联召唤兽
+                  </button>
+                </div>
+                {linkedPets.length === 0 ? (
+                  <div className="muted small">
+                    当前角色尚未关联召唤兽。可点击右上角「+ 关联召唤兽」从召唤兽档案中选取，或前往「召唤兽档案」页面新建。
+                  </div>
+                ) : (
+                  <div className="pet-card-grid">
+                    {linkedPets.map((pet) => {
+                      const avatar = resolvePetAvatar(pet.profile.basic.species, pet.profile.basic.petType);
+                      const otherCarriers = db.accounts
+                        .filter((a) => a.id !== currentAccount?.id && a.profile?.petIds?.includes(pet.id))
+                        .map((a) => a.name);
+                      const totalSkills =
+                        pet.profile.skills.skillCount ??
+                        new Set([
+                          ...(pet.profile.skills.certifiedSkill ? [pet.profile.skills.certifiedSkill] : []),
+                          ...pet.profile.skills.specialSkills,
+                          ...pet.profile.skills.regularSkills,
+                        ]).size;
+                      return (
+                        <div key={pet.id} className="card pet-overview-card" style={{ cursor: "default" }}>
+                          <div className="pet-overview-head">
+                            <div className="pet-avatar-box">
+                              {avatar ? (
+                                <img src={avatar} alt={pet.profile.basic.species} />
+                              ) : (
+                                <span className="muted small">{pet.profile.basic.species.slice(0, 2) || "宠"}</span>
+                              )}
+                            </div>
+                            <div className="pet-overview-meta">
+                              <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                                <b>{pet.name}</b>
+                                {pet.profile.basic.category && (
+                                  <span className="char-mini-tag">{pet.profile.basic.category}</span>
+                                )}
+                              </div>
+                              <div className="muted small">
+                                {[
+                                  pet.profile.basic.species || "未填造型",
+                                  pet.profile.basic.level > 0 ? `${pet.profile.basic.level}级` : "",
+                                  pet.profile.basic.petType,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </div>
+                              <div className="muted small">
+                                {pet.profile.aptitude.growth > 0 ? `成长 ${pet.profile.aptitude.growth}` : "成长未填"}
+                                {` · ${totalSkills} 技能`}
+                                {otherCarriers.length > 0 ? ` · 共享：${otherCarriers.join("、")}` : ""}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="pet-overview-foot">
+                            {auth && pet.assetLink?.cachedPurchasePrice !== undefined ? (
+                              <span className="small">
+                                购入 ¥{pet.assetLink.cachedPurchasePrice.toLocaleString("zh-CN")}
+                              </span>
+                            ) : (
+                              <span className="muted small">
+                                {auth && pet.assetLink ? "已关联 InMood" : "本地档案"}
+                              </span>
+                            )}
+                            <div className="row" style={{ gap: 6 }}>
+                              {onOpenPet && (
+                                <button
+                                  type="button"
+                                  className="btn small"
+                                  onClick={() => onOpenPet(pet.id)}
+                                >
+                                  详情
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn small danger ghost"
+                                onClick={() =>
+                                  updateProfile((p) => {
+                                    p.petIds = (p.petIds ?? []).filter((id) => id !== pet.id);
+                                  })
+                                }
+                              >
+                                解绑
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </>
       )}
         </div>
@@ -1548,7 +1705,6 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         inmoodAssetUuid: undefined,
                         cachedAssetName: undefined,
                         cachedPurchasePrice: undefined,
-                        cachedEstimatedValue: undefined,
                       });
                       return;
                     }
@@ -1561,7 +1717,6 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         inmoodAssetUuid: uuid,
                         cachedAssetName: picked.name,
                         cachedPurchasePrice: toFiniteNumber(picked.purchasePrice),
-                        cachedEstimatedValue: toFiniteNumber(picked.estimatedValue),
                       });
                     }
                   }}
@@ -1678,6 +1833,75 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                 </div>
               ))}
           </div>
+        </Modal>
+      )}
+
+      {bindPetOpen && currentAccount && (
+        <Modal title={`关联召唤兽 · ${currentAccount.name}`} onClose={() => setBindPetOpen(false)}>
+          {(() => {
+            const linkedSet = new Set(profile.petIds ?? []);
+            const available = db.pets.filter((p) => !linkedSet.has(p.id));
+            if (db.pets.length === 0) {
+              return <div className="muted">暂无召唤兽档案，请先前往「召唤兽档案」页面创建。</div>;
+            }
+            if (available.length === 0) {
+              return <div className="muted">全部召唤兽均已关联到当前角色。</div>;
+            }
+            return (
+              <div className="stack" style={{ gap: 8, maxHeight: 320, overflowY: "auto" }}>
+                {available.map((pet) => {
+                  const avatar = resolvePetAvatar(pet.profile.basic.species, pet.profile.basic.petType);
+                  const otherCarriers = db.accounts
+                    .filter((a) => a.id !== currentAccount.id && a.profile?.petIds?.includes(pet.id))
+                    .map((a) => a.name);
+                  return (
+                    <div
+                      key={pet.id}
+                      className="row"
+                      style={{
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        padding: "8px 10px",
+                        border: "var(--border-soft)",
+                        borderRadius: "var(--radius-sm)",
+                      }}
+                    >
+                      <div className="row" style={{ gap: 10, alignItems: "center" }}>
+                        {avatar && <img className="char-avatar-sm" src={avatar} alt="" />}
+                        <div>
+                          <b>{pet.name}</b>
+                          <div className="muted small">
+                            {[
+                              pet.profile.basic.species || "未填造型",
+                              pet.profile.basic.level > 0 ? `${pet.profile.basic.level}级` : "",
+                              pet.profile.basic.category ?? "",
+                              otherCarriers.length > 0 ? `已被 ${otherCarriers.join("、")} 携带` : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn small primary"
+                        onClick={() => {
+                          updateProfile((p) => {
+                            const next = new Set(p.petIds ?? []);
+                            next.add(pet.id);
+                            p.petIds = [...next];
+                          });
+                          toast(`已关联「${pet.name}」`);
+                        }}
+                      >
+                        关联
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </Modal>
       )}
 

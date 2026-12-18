@@ -10,7 +10,7 @@ export interface EquipmentTooltipState {
   anchorRect: DOMRect;
 }
 
-function renderSubStatsWithRefine(text: string) {
+function renderLineWithRefine(text: string) {
   const parts = text.split(/(\[\+\d+\])/g);
   return parts.map((part, idx) =>
     /^\[\+\d+\]$/.test(part) ? (
@@ -21,6 +21,30 @@ function renderSubStatsWithRefine(text: string) {
       <Fragment key={idx}>{part}</Fragment>
     ),
   );
+}
+
+/** 将空格/顿号分隔的多条属性拆分为独立行，还原藏宝阁/InMood 逐行排版 */
+function splitStatLines(raw: string): string[] {
+  const text = raw.trim();
+  if (!text) return [];
+  // 先按换行或 · 拆分，再把同一行内的 "属性+数值[+精炼]" 拆成独立条目
+  const chunks = text.split(/\n|·/).map((s) => s.trim()).filter(Boolean);
+  const lines: string[] = [];
+  for (const chunk of chunks) {
+    if (chunk.startsWith("熔炼")) {
+      lines.push(chunk);
+      continue;
+    }
+    const matched = chunk.match(/[^\s+]+(?:\s*\+\s*[\d.%]+(?:\s*\[\+\d+\])?)/g);
+    if (matched && matched.length > 1) {
+      for (const m of matched) {
+        lines.push(m.replace(/\s*\+\s*/, " +"));
+      }
+    } else {
+      lines.push(chunk.replace(/([^\s+])\+(\d)/g, "$1 +$2"));
+    }
+  }
+  return lines;
 }
 
 function fmtYuanShort(val?: number): string | null {
@@ -43,8 +67,8 @@ export function EquipmentHoverTooltip({ state }: { state: EquipmentTooltipState 
     }
     const { anchorRect } = state;
     const tipRect = tipRef.current.getBoundingClientRect();
-    const tipW = tipRect.width || 276;
-    const tipH = tipRect.height || 200;
+    const tipW = tipRect.width || 288;
+    const tipH = tipRect.height || 220;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const gap = 10;
@@ -57,10 +81,8 @@ export function EquipmentHoverTooltip({ state }: { state: EquipmentTooltipState 
     if (left + tipW <= vw - pad) {
       // 优先放在右侧
     } else if (anchorRect.left - gap - tipW >= pad) {
-      // 右侧放不下时翻转到左侧
       left = anchorRect.left - gap - tipW;
     } else {
-      // 极窄窗口回退到卡片下方或上方并水平钳制
       left = Math.max(pad, Math.min(vw - tipW - pad, anchorRect.left));
       if (anchorRect.bottom + gap + tipH <= vh - pad) {
         top = anchorRect.bottom + gap;
@@ -83,12 +105,21 @@ export function EquipmentHoverTooltip({ state }: { state: EquipmentTooltipState 
 
   const { equipment: eq, slotLabel, group } = state;
   const iconInfo = resolveEquipmentIcon(eq, eq.slot);
-  const title = eq.cachedAssetName || eq.styleName || iconInfo?.matchedName || slotLabel;
-  const typeTag = `${group === "lingShi" ? "灵饰" : "装备"} · ${slotLabel}`;
-  const gemText =
-    eq.gemLevel > 0 ? `${eq.gemType || (group === "lingShi" ? "星辉石" : "宝石")} ${eq.gemLevel}段` : "";
+  const title = eq.styleName || iconInfo?.matchedName || eq.cachedAssetName || slotLabel;
+  const typeTag = `梦幻西游 · ${group === "lingShi" ? "灵饰" : "装备"}（${slotLabel}）`;
+  const mainLines = splitStatLines(eq.mainStats);
+  const subLines = splitStatLines(eq.subStats ?? "");
+  const durabilityText =
+    eq.durability !== undefined
+      ? `耐久度 ${eq.durability}${eq.failedCount && eq.failedCount > 0 ? ` 修理失败 ${eq.failedCount}次` : ""}`
+      : "";
+  const gemLine =
+    eq.gemLevel > 0
+      ? group === "lingShi"
+        ? `精炼等级 ${eq.gemLevel}`
+        : `锻炼等级 ${eq.gemLevel}${eq.gemType ? ` 镶嵌宝石 ${eq.gemType}` : ""}`
+      : "";
   const priceText = fmtYuanShort(eq.cachedPurchasePrice);
-  const estText = fmtYuanShort(eq.cachedEstimatedValue);
 
   return createPortal(
     <div
@@ -104,26 +135,43 @@ export function EquipmentHoverTooltip({ state }: { state: EquipmentTooltipState 
           </div>
         )}
         <div className="equip-tip-head-main">
-          <span className="equip-tip-title">{title}</span>
+          <span className="equip-tip-title" title={title}>
+            {title}
+          </span>
           <span className="equip-tip-badge">{typeTag}</span>
         </div>
       </div>
 
       <div className="equip-tip-meta">
+        {eq.serverName && <div>【区服】{eq.serverName}</div>}
         <div>【类型】{slotLabel}</div>
         {eq.level > 0 && <div>【装备条件】等级 {eq.level}</div>}
+        {eq.equipRole && <div>【装备角色】{eq.equipRole}</div>}
+        {eq.isExclusive && <div className="equip-tip-exclusive">玩家专用</div>}
       </div>
 
-      {(eq.level > 0 || eq.mainStats || gemText) && (
+      {(eq.level > 0 || mainLines.length > 0 || durabilityText || gemLine) && (
         <div className="equip-tip-base">
-          {eq.level > 0 && <div>等级 {eq.level}</div>}
-          {eq.mainStats && <div>{eq.mainStats}</div>}
-          {gemText && <div>{gemText}</div>}
+          {(eq.level > 0 || eq.element) && (
+            <div>
+              {eq.level > 0 ? `等级 ${eq.level}` : ""}
+              {eq.element ? `${eq.level > 0 ? " " : ""}五行 ${eq.element}` : ""}
+            </div>
+          )}
+          {mainLines.map((line, idx) => (
+            <div key={idx}>{line}</div>
+          ))}
+          {durabilityText && <div>{durabilityText}</div>}
+          {gemLine && <div>{gemLine}</div>}
         </div>
       )}
 
-      {eq.subStats && (
-        <div className="equip-tip-sub">{renderSubStatsWithRefine(eq.subStats)}</div>
+      {subLines.length > 0 && (
+        <div className="equip-tip-sub">
+          {subLines.map((line, idx) => (
+            <div key={idx}>{renderLineWithRefine(line)}</div>
+          ))}
+        </div>
       )}
 
       {(eq.specialSkill || eq.specialEffect || eq.runes || eq.setEffect) && (
@@ -131,18 +179,13 @@ export function EquipmentHoverTooltip({ state }: { state: EquipmentTooltipState 
           {eq.specialSkill && <div>特技：{eq.specialSkill}</div>}
           {eq.specialEffect && <div>特效：{eq.specialEffect}</div>}
           {eq.runes && <div>符石：{eq.runes}</div>}
-          {eq.setEffect && <div>{group === "lingShi" ? "钟灵石" : "套装"}：{eq.setEffect}</div>}
+          {eq.setEffect && <div>{group === "lingShi" ? "套装效果" : "套装"}：{eq.setEffect}</div>}
         </div>
       )}
 
-      {(priceText || estText) && (
-        <div className="equip-tip-foot">
-          关联资产：
-          {priceText ? `购入 ${priceText}` : ""}
-          {priceText && estText ? " · " : ""}
-          {estText ? `估值 ${estText}` : ""}
-        </div>
-      )}
+      {eq.maker && <div className="equip-tip-maker">制造者：{eq.maker}</div>}
+
+      {priceText && <div className="equip-tip-foot">关联资产：购入 {priceText}</div>}
     </div>,
     document.body,
   );

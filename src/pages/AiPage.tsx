@@ -1,7 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { BUILTIN_CATALOG } from "../itemCatalog";
+import { normalizePetProfile } from "../petData";
 import { applyProfileDraft, type ProfileDraftItem } from "../profileDraft";
+import type { PetProfile } from "../types";
 import { ai, notes as notesApi, type AiConfigView, type AiImage, type AiMessage, type AiSession, type AiSessionSummary, type AiStreamEvent, type AiToolCallLog } from "../storage";
 import { useStore } from "../store";
 import type { Account, NoteCategory } from "../types";
@@ -37,6 +39,8 @@ const TOOL_LABELS: Record<string, string> = {
   calc_gang_skill: "计算帮派技能花费",
   get_character_profiles: "查询角色档案",
   update_character_profile: "更新角色档案",
+  get_pet_profiles: "查询召唤兽档案",
+  update_pet_profile: "更新/录入召唤兽档案",
 };
 
 const QUICK_PROMPTS = [
@@ -707,6 +711,53 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
         notesApi.notifyUpdated();
         resultObj = { ok: true, id: removed.id, title: removed.title };
         toast(`已删除笔记：「${removed.title}」`);
+      } else if (pending.name === "update_pet_profile") {
+        const petId = typeof args.pet_id === "string" ? args.pet_id.trim() : "";
+        const petName = typeof args.pet_name === "string" ? args.pet_name.trim() : "";
+        const patch = (args.patch && typeof args.patch === "object" ? args.patch : {}) as Record<string, unknown>;
+        const existing = db.pets.find((p) => (petId ? p.id === petId : Boolean(petName) && p.name === petName));
+        const now = Date.now();
+        const mergeObj = (base: unknown, extra: unknown) =>
+          extra && typeof extra === "object" && !Array.isArray(extra)
+            ? { ...(base && typeof base === "object" ? (base as Record<string, unknown>) : {}), ...(extra as Record<string, unknown>) }
+            : base;
+        const baseProf = (existing?.profile ?? {}) as Partial<PetProfile>;
+        const mergedRaw = {
+          ...baseProf,
+          basic: mergeObj(baseProf.basic, patch.basic),
+          aptitude: mergeObj(baseProf.aptitude, patch.aptitude),
+          skills: mergeObj(baseProf.skills, patch.skills),
+          advance: mergeObj(baseProf.advance, patch.advance),
+          stats: mergeObj(baseProf.stats, patch.stats),
+          equipments: Array.isArray(patch.equipments) ? patch.equipments : baseProf.equipments,
+          note: typeof patch.note === "string" ? patch.note : baseProf.note,
+          updatedAt: now,
+        };
+        const nextProfile = normalizePetProfile(mergedRaw);
+        nextProfile.updatedAt = now;
+        const resolvedId = existing?.id ?? uid();
+        const resolvedName =
+          petName || existing?.name || nextProfile.basic.species || `召唤兽${db.pets.length + 1}`;
+        update((d) => {
+          const idx = d.pets.findIndex((p) => p.id === resolvedId);
+          if (idx >= 0) {
+            d.pets[idx] = {
+              ...d.pets[idx],
+              name: resolvedName,
+              profile: nextProfile,
+              updatedAt: now,
+            };
+          } else {
+            d.pets.push({
+              id: resolvedId,
+              name: resolvedName,
+              profile: nextProfile,
+              updatedAt: now,
+            });
+          }
+        });
+        resultObj = { ok: true, id: resolvedId, name: resolvedName, created: !existing };
+        toast(`${existing ? "已更新" : "已新增"}召唤兽「${resolvedName}」`);
       }
       await ai.toolConfirm(pending.callId, true, JSON.stringify(resultObj));
     } catch (e) {

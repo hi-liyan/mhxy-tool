@@ -13,6 +13,7 @@ import CalendarPage from "./pages/CalendarPage";
 import AnalysisPage from "./pages/AnalysisPage";
 import ItemsPage from "./pages/ItemsPage";
 import CharactersPage from "./pages/CharactersPage";
+import PetsPage from "./pages/PetsPage";
 import NotesPage from "./pages/NotesPage";
 import ToolsPage from "./pages/ToolsPage";
 import AiPage from "./pages/AiPage";
@@ -29,6 +30,7 @@ const PAGES = [
   { key: "analysis", label: "统计分析" },
   { key: "items", label: "物品库" },
   { key: "characters", label: "角色档案" },
+  { key: "pets", label: "召唤兽档案" },
   { key: "notes", label: "笔记" },
   { key: "tools", label: "工具箱" },
   { key: "ai", label: "AI 助手" },
@@ -53,6 +55,7 @@ export default function App() {
   const now = useNow(1000);
   const active = db.sessions.find((s) => s.endAt === null);
   const [focusSessionId, setFocusSessionId] = useState<string | null>(null);
+  const [focusPetId, setFocusPetId] = useState<string | null>(null);
   const [focusSettingsTab, setFocusSettingsTab] = useState<SettingsTab | null>(null);
   // 进入程序时提醒今日及 2 天内临近的未完成待办
   const remindedRef = useRef(false);
@@ -185,7 +188,16 @@ export default function App() {
                   setFocusSettingsTab("accounts");
                   navigate("settings");
                 }}
+                onOpenPet={(petId) => {
+                  setFocusPetId(petId);
+                  navigate("pets");
+                }}
               />
+            </PageTransition>
+          )}
+          {visited.has("pets") && (
+            <PageTransition active={page === "pets"}>
+              <PetsPage focusPetId={focusPetId} onFocusHandled={() => setFocusPetId(null)} />
             </PageTransition>
           )}
           {visited.has("notes") && (

@@ -1,4 +1,4 @@
-import type { Account, DB, Drop, Item, ItemPriceRecord, Note, Session, TodoItem } from "./types";
+import type { Account, DB, Drop, Item, ItemPriceRecord, Note, Pet, Session, TodoItem } from "./types";
 import { auxStorage, normalize } from "./storage";
 
 export const DEFAULT_API_BASE =
@@ -36,6 +36,9 @@ export type SyncOp =
   | { type: "replaceAccounts"; accounts: Account[] }
   | { type: "upsertAccount"; account: Account }
   | { type: "deleteAccount"; accountId: string }
+  | { type: "replacePets"; pets: Pet[] }
+  | { type: "upsertPet"; pet: Pet }
+  | { type: "deletePet"; petId: string }
   | { type: "upsertItem"; item: Item }
   | { type: "deleteItem"; itemId: string }
   | { type: "upsertSession"; session: Session }
@@ -413,6 +416,7 @@ export function subscribeCloudEvents(
 export function isLocalNonEmpty(db: DB): boolean {
   return (
     db.sessions.length > 0 ||
+    db.pets.length > 0 ||
     db.items.length > 0 ||
     db.todos.length > 0 ||
     db.itemPriceHistory.length > 0 ||
@@ -441,6 +445,20 @@ export function diffDBToSyncOps(prev: DB, next: DB): SyncOp[] {
   }
   if (!eqJson(prev.builtinValues, next.builtinValues)) {
     ops.push({ type: "updateBuiltinValues", builtinValues: next.builtinValues });
+  }
+  // 先同步 pets 再同步 accounts，确保服务端维护角色-召唤兽资产关系时 mhxy_pets 已落库
+  if (!eqJson(prev.pets, next.pets)) {
+    const prevPets = new Map(prev.pets.map((p) => [p.id, p]));
+    const nextPets = new Map(next.pets.map((p) => [p.id, p]));
+    for (const [id] of prevPets) {
+      if (!nextPets.has(id)) ops.push({ type: "deletePet", petId: id });
+    }
+    for (const [id, pet] of nextPets) {
+      const old = prevPets.get(id);
+      if (!old || !eqJson(old, pet)) {
+        ops.push({ type: "upsertPet", pet });
+      }
+    }
   }
   if (!eqJson(prev.accounts, next.accounts)) {
     const prevIds = prev.accounts.map((a) => a.id);
@@ -598,6 +616,22 @@ export function mergeNotes(local: Note[], cloud: Note[]): Note[] {
   );
 }
 
+function mergePet(cloudPet: Pet, localPet: Pet): Pet {
+  const localTs = Math.max(localPet.updatedAt ?? 0, localPet.profile.updatedAt ?? 0);
+  const cloudTs = Math.max(cloudPet.updatedAt ?? 0, cloudPet.profile.updatedAt ?? 0);
+  const preferLocal = localTs > cloudTs;
+  const primary = preferLocal ? localPet : cloudPet;
+  const secondary = preferLocal ? cloudPet : localPet;
+
+  return {
+    ...primary,
+    profile:
+      localPet.profile.updatedAt > cloudPet.profile.updatedAt ? localPet.profile : cloudPet.profile,
+    assetLink: primary.assetLink ?? secondary.assetLink,
+    updatedAt: Math.max(localTs, cloudTs) || Date.now(),
+  };
+}
+
 /** 首次登录或冲突时将本地与云端按 ID 与时间戳智能去重合并 */
 export function mergeDBs(local: DB, cloud: DB): DB {
   const mergeById = <T extends { id: string }>(base: T[], extra: T[]): T[] => {
@@ -615,6 +649,14 @@ export function mergeDBs(local: DB, cloud: DB): DB {
   for (const a of local.accounts) {
     const existing = accountMap.get(a.id);
     accountMap.set(a.id, existing ? mergeAccount(existing, a) : a);
+  }
+
+  // 合并召唤兽：按 updatedAt LWW 合并
+  const petMap = new Map<string, Pet>();
+  for (const p of cloud.pets) petMap.set(p.id, p);
+  for (const p of local.pets) {
+    const existing = petMap.get(p.id);
+    petMap.set(p.id, existing ? mergePet(existing, p) : p);
   }
 
   // 合并场次时，同 ID 场次内部也合并 drops
@@ -636,6 +678,7 @@ export function mergeDBs(local: DB, cloud: DB): DB {
     version: 1,
     settings: cloud.settings,
     accounts: Array.from(accountMap.values()),
+    pets: Array.from(petMap.values()),
     items: mergeById(cloud.items, local.items).map(sanitizeItemForSync),
     builtinValues: { ...local.builtinValues, ...cloud.builtinValues },
     sessions: Array.from(sessionMap.values()).sort((a, b) => a.startAt - b.startAt),

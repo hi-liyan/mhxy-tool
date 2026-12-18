@@ -67,7 +67,6 @@ export function CharacterAssetCard({
   const [createOpen, setCreateOpen] = useState(false);
   const [purchaseDate, setPurchaseDate] = useState<string>(() => todayYmd());
   const [purchasePrice, setPurchasePrice] = useState<number>(0);
-  const [estimatedValue, setEstimatedValue] = useState<number>(0);
   const [serverName, setServerName] = useState<string>("");
   const [syncPreview, setSyncPreview] = useState<CharacterAttrSyncPreview | null>(null);
   const [childRelations, setChildRelations] = useState<InMoodAssetRelationItem[]>([]);
@@ -95,41 +94,29 @@ export function CharacterAssetCard({
 
   // 按 uuid 去重汇总已绑定的装备/灵饰资产
   const linkedEquipSummary = useMemo(() => {
-    const map = new Map<string, { price?: number; est?: number }>();
+    const map = new Map<string, { price?: number }>();
     for (const eq of profile.equipments) {
       if (!eq.inmoodAssetUuid) continue;
       if (!map.has(eq.inmoodAssetUuid)) {
         map.set(eq.inmoodAssetUuid, {
           price: eq.cachedPurchasePrice,
-          est: eq.cachedEstimatedValue,
         });
-      }
-    }
-    let priceSum = 0;
-    let hasPrice = false;
-    let estSum = 0;
-    let hasEst = false;
-    for (const item of map.values()) {
-      if (item.price !== undefined && Number.isFinite(item.price)) {
-        priceSum += item.price;
-        hasPrice = true;
-      }
-      if (item.est !== undefined && Number.isFinite(item.est)) {
-        estSum += item.est;
-        hasEst = true;
       }
     }
     return {
       count: map.size,
       uuids: [...map.keys()],
-      priceSum,
-      hasPrice,
-      estSum,
-      hasEst,
     };
   }, [profile.equipments]);
 
-  // 对历史已绑定但尚未缓存价格的装备/灵饰静默拉取一次价格与估值
+  // 当前角色本地关联的召唤兽（用于成本汇总与刷新资产）
+  const linkedPets = useMemo(() => {
+    const ids = new Set(profile.petIds ?? []);
+    if (ids.size === 0) return [];
+    return db.pets.filter((p) => ids.has(p.id) && p.assetLink?.assetUuid);
+  }, [db.pets, profile.petIds]);
+
+  // 对历史已绑定但尚未缓存价格的装备/灵饰静默拉取一次名称与购入价
   useEffect(() => {
     if (!auth) return;
     const missing = profile.equipments
@@ -169,7 +156,6 @@ export function CharacterAssetCard({
           } else {
             eq.cachedAssetName = asset.name;
             eq.cachedPurchasePrice = toFiniteNumber(asset.purchasePrice);
-            eq.cachedEstimatedValue = toFiniteNumber(asset.estimatedValue);
           }
         }
         acc.updatedAt = Date.now();
@@ -244,7 +230,6 @@ export function CharacterAssetCard({
     }
     setPurchaseDate(todayYmd());
     setPurchasePrice(0);
-    setEstimatedValue(0);
     setServerName(db.settings.cbgServer ? `${db.settings.cbgServer.areaName}-${db.settings.cbgServer.name}` : "");
     setCreateOpen(true);
     try {
@@ -295,7 +280,6 @@ export function CharacterAssetCard({
           bizId: latest.bizId ?? undefined,
           cachedName: latest.name,
           cachedPurchasePrice: toFiniteNumber(latest.purchasePrice),
-          cachedEstimatedValue: toFiniteNumber(latest.estimatedValue),
           cachedStatus: latest.status,
           syncedAt: now,
         };
@@ -329,7 +313,6 @@ export function CharacterAssetCard({
           profile,
           purchaseDate,
           purchasePrice,
-          estimatedValue: estimatedValue > 0 ? estimatedValue : undefined,
           serverName,
         },
         updateAuthSession,
@@ -345,7 +328,6 @@ export function CharacterAssetCard({
           bizId: created.bizId ?? undefined,
           cachedName: created.name,
           cachedPurchasePrice: toFiniteNumber(created.purchasePrice),
-          cachedEstimatedValue: toFiniteNumber(created.estimatedValue),
           cachedStatus: created.status,
           syncedAt: now,
         };
@@ -361,21 +343,23 @@ export function CharacterAssetCard({
   };
 
   const handleRefreshAsset = async () => {
-    if (!auth || (!link && linkedEquipSummary.count === 0)) return;
+    if (!auth || (!link && linkedEquipSummary.count === 0 && linkedPets.length === 0)) return;
     setBusy(true);
     try {
-      const [charResult, ...equipResults] = await Promise.allSettled([
+      const petUuids = [...new Set(linkedPets.map((p) => p.assetLink!.assetUuid))];
+      const allChildUuids = [...new Set([...linkedEquipSummary.uuids, ...petUuids])];
+      const [charResult, ...childResults] = await Promise.allSettled([
         link ? getInMoodAssetDetail(auth, link.assetUuid, updateAuthSession) : Promise.resolve(null),
-        ...linkedEquipSummary.uuids.map((uuid) => getInMoodAsset(auth, uuid, updateAuthSession)),
+        ...allChildUuids.map((uuid) => getInMoodAsset(auth, uuid, updateAuthSession)),
       ]);
       const latestDetail = charResult.status === "fulfilled" ? charResult.value : null;
       const latestChar = latestDetail?.asset ?? null;
       if (latestDetail) setChildRelations(latestDetail.childRelations);
-      const equipMap = new Map<string, InMoodAsset>();
-      for (const r of equipResults) {
-        if (r.status === "fulfilled") equipMap.set(r.value.uuid, r.value);
+      const childMap = new Map<string, InMoodAsset>();
+      for (const r of childResults) {
+        if (r.status === "fulfilled") childMap.set(r.value.uuid, r.value);
       }
-      if (!latestChar && equipMap.size === 0) {
+      if (!latestChar && childMap.size === 0) {
         throw new Error("刷新资产失败，请稍后重试");
       }
       const now = Date.now();
@@ -388,29 +372,42 @@ export function CharacterAssetCard({
             bizId: latestChar.bizId ?? acc.assetLink.bizId,
             cachedName: latestChar.name,
             cachedPurchasePrice: toFiniteNumber(latestChar.purchasePrice),
-            cachedEstimatedValue: toFiniteNumber(latestChar.estimatedValue),
             cachedStatus: latestChar.status,
             syncedAt: now,
           };
         }
-        if (acc.profile && equipMap.size > 0) {
+        if (acc.profile && childMap.size > 0) {
           for (let i = 0; i < acc.profile.equipments.length; i++) {
             const eq = acc.profile.equipments[i];
             if (!eq.inmoodAssetUuid) continue;
-            const asset = equipMap.get(eq.inmoodAssetUuid);
+            const asset = childMap.get(eq.inmoodAssetUuid);
             if (!asset) continue;
             if (isEquipmentBlank(eq)) {
               acc.profile.equipments[i] = mapInMoodAssetToEquipment(asset, eq.slot, eq);
             } else {
               eq.cachedAssetName = asset.name;
               eq.cachedPurchasePrice = toFiniteNumber(asset.purchasePrice);
-              eq.cachedEstimatedValue = toFiniteNumber(asset.estimatedValue);
             }
           }
         }
+        for (const pet of d.pets) {
+          const puuid = pet.assetLink?.assetUuid;
+          if (!puuid) continue;
+          const latestPet = childMap.get(puuid);
+          if (!latestPet || !pet.assetLink) continue;
+          pet.assetLink = {
+            ...pet.assetLink,
+            bizId: latestPet.bizId ?? pet.assetLink.bizId,
+            cachedName: latestPet.name,
+            cachedPurchasePrice: toFiniteNumber(latestPet.purchasePrice),
+            cachedStatus: latestPet.status,
+            syncedAt: now,
+          };
+          pet.updatedAt = now;
+        }
         acc.updatedAt = now;
       });
-      toast("已刷新 InMood 资产估值与状态");
+      toast("已刷新 InMood 资产成本与状态");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
     } finally {
@@ -444,7 +441,6 @@ export function CharacterAssetCard({
           ...acc.assetLink,
           cachedName: updated.name,
           cachedPurchasePrice: toFiniteNumber(updated.purchasePrice),
-          cachedEstimatedValue: toFiniteNumber(updated.estimatedValue),
           cachedStatus: updated.status,
           syncedAt: now,
         };
@@ -501,8 +497,6 @@ export function CharacterAssetCard({
     }
 
     const seenUuids = new Set<string>();
-    let extraChildEst = 0;
-    let hasExtraChildEst = false;
 
     for (const eq of profile.equipments) {
       if (!eq.inmoodAssetUuid || seenUuids.has(eq.inmoodAssetUuid)) continue;
@@ -513,6 +507,18 @@ export function CharacterAssetCard({
       if (eq.cachedPurchasePrice !== undefined && Number.isFinite(eq.cachedPurchasePrice)) {
         buckets[cat].amount += eq.cachedPurchasePrice;
         buckets[cat].hasPrice = true;
+      }
+    }
+
+    for (const pet of linkedPets) {
+      const puuid = pet.assetLink?.assetUuid;
+      if (!puuid || seenUuids.has(puuid)) continue;
+      seenUuids.add(puuid);
+      buckets.pet.count += 1;
+      const p = pet.assetLink?.cachedPurchasePrice;
+      if (p !== undefined && Number.isFinite(p)) {
+        buckets.pet.amount += p;
+        buckets.pet.hasPrice = true;
       }
     }
 
@@ -533,11 +539,6 @@ export function CharacterAssetCard({
         buckets[cat].amount += p;
         buckets[cat].hasPrice = true;
       }
-      const est = toFiniteNumber(rel.relatedEstimatedValue ?? undefined);
-      if (est !== undefined) {
-        extraChildEst += est;
-        hasExtraChildEst = true;
-      }
     }
 
     const rows = [
@@ -551,16 +552,8 @@ export function CharacterAssetCard({
     const hasAnyPrice = rows.some((r) => r.hasPrice);
     const total = hasAnyPrice ? rows.reduce((s, r) => s + r.amount, 0) : undefined;
     const totalChildCount = seenUuids.size;
-    return { rows, total, totalChildCount, extraChildEst, hasExtraChildEst };
-  }, [link, profile.equipments, childRelations]);
-
-  const hasCharEst = link?.cachedEstimatedValue !== undefined && Number.isFinite(link.cachedEstimatedValue);
-  const totalEstimatedValue =
-    hasCharEst || linkedEquipSummary.hasEst || costSummary.hasExtraChildEst
-      ? (hasCharEst ? link!.cachedEstimatedValue! : 0) +
-        linkedEquipSummary.estSum +
-        costSummary.extraChildEst
-      : undefined;
+    return { rows, total, totalChildCount };
+  }, [link, profile.equipments, linkedPets, childRelations]);
 
   const hasAnyAsset = Boolean(link) || costSummary.totalChildCount > 0;
 
@@ -615,9 +608,6 @@ export function CharacterAssetCard({
                   )}
                 </span>
               </span>
-              <span className="small">
-                估值 <b>{fmtYuan(totalEstimatedValue)}</b>
-              </span>
             </>
           ) : (
             <span className="muted small">未关联</span>
@@ -627,7 +617,7 @@ export function CharacterAssetCard({
           {link ? (
             <>
               <button type="button" className="btn small" onClick={handleRefreshAsset} disabled={busy}>
-                刷新估值
+                刷新资产
               </button>
               <button type="button" className="btn small" onClick={handleOpenSyncConfirm} disabled={busy}>
                 同步属性
@@ -638,9 +628,9 @@ export function CharacterAssetCard({
             </>
           ) : (
             <>
-              {linkedEquipSummary.count > 0 && (
+              {(linkedEquipSummary.count > 0 || linkedPets.length > 0) && (
                 <button type="button" className="btn small" onClick={handleRefreshAsset} disabled={busy}>
-                  刷新估值
+                  刷新资产
                 </button>
               )}
               <button type="button" className="btn small" onClick={openBindModal} disabled={busy}>
@@ -766,9 +756,6 @@ export function CharacterAssetCard({
             <Field label="购入价格（元 RMB）">
               <NumberInput min={0} value={purchasePrice} onChange={setPurchasePrice} />
             </Field>
-            <Field label="当前估值（元 RMB，0 表示暂不填）">
-              <NumberInput min={0} value={estimatedValue} onChange={setEstimatedValue} />
-            </Field>
             <Field label="所属区服（选填）">
               <input
                 type="text"
@@ -793,7 +780,7 @@ export function CharacterAssetCard({
         <Modal title={`确认同步属性到 InMood · ${account.name}`} onClose={() => !busy && setSyncPreview(null)}>
           <div className="stack" style={{ gap: 12 }}>
             <div className="muted small">
-              以下为 InMood 服务端当前数据与本地角色档案的差异对比。确认后仅更新这些游戏属性字段，购入价、估值与资产状态等财务字段保持不变。
+              以下为 InMood 服务端当前数据与本地角色档案的差异对比。确认后仅更新这些游戏属性字段，购入价与资产状态等财务字段保持不变。
             </div>
             {syncPreview.diffs.length === 0 ? (
               <div className="muted" style={{ padding: "12px 0" }}>

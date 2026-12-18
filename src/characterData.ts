@@ -439,10 +439,15 @@ export function normalizeCharacterProfile(raw: unknown): CharacterProfile {
         typeof e.cachedPurchasePrice === "number" && Number.isFinite(e.cachedPurchasePrice)
           ? e.cachedPurchasePrice
           : undefined;
-      const cachedEstimatedValue =
-        typeof e.cachedEstimatedValue === "number" && Number.isFinite(e.cachedEstimatedValue)
-          ? e.cachedEstimatedValue
-          : undefined;
+      const durability =
+        typeof e.durability === "number" && Number.isFinite(e.durability) ? Math.trunc(e.durability) : undefined;
+      const failedCount =
+        typeof e.failedCount === "number" && Number.isFinite(e.failedCount) ? Math.trunc(e.failedCount) : undefined;
+      const maker = str(e.maker).trim() || undefined;
+      const serverName = str(e.serverName).trim() || undefined;
+      const equipRole = str(e.equipRole).trim() || undefined;
+      const isExclusive = typeof e.isExclusive === "boolean" ? e.isExclusive : undefined;
+      const element = str(e.element).trim() || undefined;
       bySlot.set(slot, {
         slot,
         level: intNum(e.level),
@@ -454,14 +459,28 @@ export function normalizeCharacterProfile(raw: unknown): CharacterProfile {
         specialEffect: str(e.specialEffect).trim(),
         runes: str(e.runes).trim(),
         setEffect: str(e.setEffect).trim(),
+        ...(durability !== undefined ? { durability } : {}),
+        ...(failedCount !== undefined ? { failedCount } : {}),
+        ...(maker ? { maker } : {}),
+        ...(serverName ? { serverName } : {}),
+        ...(equipRole ? { equipRole } : {}),
+        ...(isExclusive !== undefined ? { isExclusive } : {}),
+        ...(element ? { element } : {}),
         ...(inmoodAssetUuid ? { inmoodAssetUuid } : {}),
         ...(styleName ? { styleName } : {}),
         ...(cachedAssetName ? { cachedAssetName } : {}),
         ...(cachedPurchasePrice !== undefined ? { cachedPurchasePrice } : {}),
-        ...(cachedEstimatedValue !== undefined ? { cachedEstimatedValue } : {}),
       });
     }
     base.equipments = base.equipments.map((def) => bySlot.get(def.slot) ?? def);
+  }
+
+  if (Array.isArray(r.petIds)) {
+    const seen = new Set<string>();
+    base.petIds = r.petIds
+      .filter((x): x is string => typeof x === "string")
+      .map((x) => x.trim())
+      .filter((x) => x.length > 0 && !seen.has(x) && (seen.add(x), true));
   }
 
   base.updatedAt = intNum(r.updatedAt);

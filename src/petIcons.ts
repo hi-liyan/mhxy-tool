@@ -1,0 +1,120 @@
+import rawCatalog from "./cbgCatalog.json";
+import type { PetEquipSlot, PetKind } from "./types";
+
+interface CbgCatalogRow {
+  id: string;
+  category: string;
+  subCategory: string;
+  slot: string | null;
+  level: number | null;
+  name: string;
+  variant: boolean | null;
+  iconPath: string;
+}
+
+const CATALOG = rawCatalog as CbgCatalogRow[];
+
+const PET_MODULES = import.meta.glob("./assets/cbg/pets/*.{gif,png,jpg,webp}", {
+  eager: true,
+  import: "default",
+}) as Record<string, string>;
+
+const PET_SKILL_MODULES = import.meta.glob("./assets/cbg/pet_skills/*.{gif,png,jpg,webp}", {
+  eager: true,
+  import: "default",
+}) as Record<string, string>;
+
+const PET_EQUIP_MODULES = import.meta.glob("./assets/cbg/pet_equips/*.{gif,png,jpg,webp}", {
+  eager: true,
+  import: "default",
+}) as Record<string, string>;
+
+const PET_NORMAL_BY_NAME = new Map<string, string>();
+const PET_VARIANT_BY_NAME = new Map<string, string>();
+const PET_SKILL_BY_NAME = new Map<string, string>();
+const PET_EQUIP_ENTRIES: { id: string; name: string; url: string }[] = [];
+
+const speciesSet = new Set<string>();
+const skillSet = new Set<string>();
+
+for (const row of CATALOG) {
+  if (row.category === "pet") {
+    const url = PET_MODULES[row.iconPath];
+    if (url) {
+      speciesSet.add(row.name);
+      if (row.variant) {
+        if (!PET_VARIANT_BY_NAME.has(row.name)) PET_VARIANT_BY_NAME.set(row.name, url);
+      } else {
+        if (!PET_NORMAL_BY_NAME.has(row.name)) PET_NORMAL_BY_NAME.set(row.name, url);
+      }
+    }
+  } else if (row.category === "pet_skill") {
+    const url = PET_SKILL_MODULES[row.iconPath];
+    if (url) {
+      skillSet.add(row.name);
+      if (!PET_SKILL_BY_NAME.has(row.name)) PET_SKILL_BY_NAME.set(row.name, url);
+    }
+  } else if (row.category === "pet_equip") {
+    const url = PET_EQUIP_MODULES[row.iconPath];
+    if (url) {
+      PET_EQUIP_ENTRIES.push({ id: row.id, name: row.name, url });
+    }
+  }
+}
+
+export const PET_SPECIES_OPTIONS: string[] = Array.from(speciesSet).sort((a, b) => a.localeCompare(b, "zh-CN"));
+export const PET_SKILL_OPTIONS: string[] = Array.from(skillSet).sort((a, b) => a.localeCompare(b, "zh-CN"));
+export const PET_EQUIP_STYLE_OPTIONS: string[] = Array.from(new Set(PET_EQUIP_ENTRIES.map((e) => e.name)));
+
+/** 解析召唤兽造型头像 URL（变异类型优先匹配 variant=true 条目） */
+export function resolvePetAvatar(species?: string, petType?: PetKind): string | null {
+  const key = (species ?? "").trim();
+  if (!key) return null;
+  if (petType === "变异") {
+    const v = PET_VARIANT_BY_NAME.get(key);
+    if (v) return v;
+  }
+  const exact = PET_NORMAL_BY_NAME.get(key) ?? PET_VARIANT_BY_NAME.get(key);
+  if (exact) return exact;
+  for (const [name, url] of PET_NORMAL_BY_NAME.entries()) {
+    if (key.includes(name) || name.includes(key)) return url;
+  }
+  return null;
+}
+
+/** 解析召唤兽技能图标 URL（支持常规/特殊/认证/赐福超级技能） */
+export function resolvePetSkillIcon(skillName: string): string | null {
+  const key = skillName.trim();
+  if (!key) return null;
+  const exact = PET_SKILL_BY_NAME.get(key);
+  if (exact) return exact;
+  if (key.startsWith("超级")) {
+    const stripped = key.slice(2);
+    const base = PET_SKILL_BY_NAME.get(stripped);
+    if (base) return base;
+  }
+  for (const [name, url] of PET_SKILL_BY_NAME.entries()) {
+    if (key.includes(name) || name.includes(key)) return url;
+  }
+  return null;
+}
+
+const SLOT_KEYWORDS: Record<PetEquipSlot, string[]> = {
+  collar: ["项圈", "环", "圈"],
+  armor: ["甲", "衣", "袍", "铠"],
+  bracer: ["腕", "护腕"],
+};
+
+/** 解析召唤兽装备图标 URL */
+export function resolvePetEquipIcon(styleName: string | undefined, slot: PetEquipSlot): string | null {
+  const style = (styleName ?? "").trim();
+  if (style) {
+    const exact = PET_EQUIP_ENTRIES.find((e) => e.name === style);
+    if (exact) return exact.url;
+    const fuzzy = PET_EQUIP_ENTRIES.find((e) => style.includes(e.name) || e.name.includes(style));
+    if (fuzzy) return fuzzy.url;
+  }
+  const kws = SLOT_KEYWORDS[slot];
+  const fallback = PET_EQUIP_ENTRIES.find((e) => kws.some((k) => e.name.includes(k)));
+  return fallback?.url ?? null;
+}

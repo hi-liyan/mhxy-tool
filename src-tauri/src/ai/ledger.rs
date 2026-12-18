@@ -19,6 +19,15 @@ pub struct Account {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
+pub struct Pet {
+    pub id: String,
+    pub name: String,
+    pub profile: Option<serde_json::Value>,
+    pub updated_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Item {
     pub id: String,
     pub name: String,
@@ -162,6 +171,7 @@ pub struct LedgerDB {
     pub version: u32,
     pub settings: Settings,
     pub accounts: Vec<Account>,
+    pub pets: Vec<Pet>,
     pub items: Vec<Item>,
     pub builtin_values: HashMap<String, f64>,
     pub sessions: Vec<Session>,
