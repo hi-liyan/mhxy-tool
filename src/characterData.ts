@@ -430,6 +430,15 @@ export function normalizeCharacterProfile(raw: unknown): CharacterProfile {
       const e = item as Record<string, unknown>;
       const slot = EQUIPMENT_SLOTS.find((s) => s.slot === e.slot)?.slot;
       if (!slot) continue;
+      const inmoodAssetUuid = str(e.inmoodAssetUuid).trim() || undefined;
+      const cachedPurchasePrice =
+        typeof e.cachedPurchasePrice === "number" && Number.isFinite(e.cachedPurchasePrice)
+          ? e.cachedPurchasePrice
+          : undefined;
+      const cachedEstimatedValue =
+        typeof e.cachedEstimatedValue === "number" && Number.isFinite(e.cachedEstimatedValue)
+          ? e.cachedEstimatedValue
+          : undefined;
       bySlot.set(slot, {
         slot,
         level: intNum(e.level),
@@ -441,6 +450,9 @@ export function normalizeCharacterProfile(raw: unknown): CharacterProfile {
         specialEffect: str(e.specialEffect).trim(),
         runes: str(e.runes).trim(),
         setEffect: str(e.setEffect).trim(),
+        ...(inmoodAssetUuid ? { inmoodAssetUuid } : {}),
+        ...(cachedPurchasePrice !== undefined ? { cachedPurchasePrice } : {}),
+        ...(cachedEstimatedValue !== undefined ? { cachedEstimatedValue } : {}),
       });
     }
     base.equipments = base.equipments.map((def) => bySlot.get(def.slot) ?? def);
