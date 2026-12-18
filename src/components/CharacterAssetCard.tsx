@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   applyInMoodAssetToProfile,
+  commitCharacterAttrSync,
   createInMoodCharacterAsset,
   fetchInMoodBooks,
   fetchInMoodMhxyAssets,
   getInMoodAsset,
+  prepareCharacterAttrSync,
   syncCharacterAttrsToInMood,
   toFiniteNumber,
+  type CharacterAttrSyncPreview,
   type InMoodAccountBook,
   type InMoodAsset,
 } from "../inmoodAssets";
@@ -62,6 +65,7 @@ export function CharacterAssetCard({
   const [purchasePrice, setPurchasePrice] = useState<number>(0);
   const [estimatedValue, setEstimatedValue] = useState<number>(0);
   const [serverName, setServerName] = useState<string>("");
+  const [syncPreview, setSyncPreview] = useState<CharacterAttrSyncPreview | null>(null);
 
   const link = account.assetLink;
   const fetchingEquipRef = useRef<Set<string>>(new Set());
@@ -372,17 +376,24 @@ export function CharacterAssetCard({
     }
   };
 
-  const handlePushAttrs = async () => {
+  const handleOpenSyncConfirm = async () => {
     if (!auth || !link) return;
     setBusy(true);
     try {
-      const updated = await syncCharacterAttrsToInMood(
-        auth,
-        link.assetUuid,
-        account,
-        profile,
-        updateAuthSession,
-      );
+      const preview = await prepareCharacterAttrSync(auth, link.assetUuid, account, profile, updateAuthSession);
+      setSyncPreview(preview);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmPushAttrs = async () => {
+    if (!auth || !link || !syncPreview) return;
+    setBusy(true);
+    try {
+      const updated = await commitCharacterAttrSync(auth, syncPreview, updateAuthSession);
       const now = Date.now();
       update((d) => {
         const acc = d.accounts.find((a) => a.id === account.id);
@@ -397,6 +408,7 @@ export function CharacterAssetCard({
         };
         acc.updatedAt = now;
       });
+      setSyncPreview(null);
       toast("已将角色属性同步到 InMood（财务字段保持不变）");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
@@ -469,7 +481,7 @@ export function CharacterAssetCard({
               <button type="button" className="btn small" onClick={handleRefreshAsset} disabled={busy}>
                 刷新估值
               </button>
-              <button type="button" className="btn small" onClick={handlePushAttrs} disabled={busy}>
+              <button type="button" className="btn small" onClick={handleOpenSyncConfirm} disabled={busy}>
                 同步属性
               </button>
               <button type="button" className="btn small danger" onClick={handleUnlink} disabled={busy}>
@@ -624,6 +636,54 @@ export function CharacterAssetCard({
               <button type="button" className="btn primary" disabled={busy || !selectedBookUuid} onClick={handleConfirmCreate}>
                 {busy ? "创建中…" : "创建并关联"}
               </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {syncPreview && (
+        <Modal title={`确认同步属性到 InMood · ${account.name}`} onClose={() => !busy && setSyncPreview(null)}>
+          <div className="stack" style={{ gap: 12 }}>
+            <div className="muted small">
+              以下为 InMood 服务端当前数据与本地角色档案的差异对比。确认后仅更新这些游戏属性字段，购入价、估值与资产状态等财务字段保持不变。
+            </div>
+            {syncPreview.diffs.length === 0 ? (
+              <div className="muted" style={{ padding: "12px 0" }}>
+                InMood 服务端属性与当前本地档案完全一致，没有需要修改的字段。
+              </div>
+            ) : (
+              <div className="table-wrap" style={{ maxHeight: 300, overflowY: "auto" }}>
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>修改字段</th>
+                      <th>InMood 当前值</th>
+                      <th>本地同步值</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {syncPreview.diffs.map((d) => (
+                      <tr key={d.key}>
+                        <td>{d.label}</td>
+                        <td className="muted">{d.before}</td>
+                        <td>
+                          <b>{d.after}</b>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="btn" disabled={busy} onClick={() => setSyncPreview(null)}>
+                {syncPreview.diffs.length === 0 ? "关闭" : "取消"}
+              </button>
+              {syncPreview.diffs.length > 0 && (
+                <button type="button" className="btn primary" disabled={busy} onClick={handleConfirmPushAttrs}>
+                  {busy ? "同步中…" : `确认同步（${syncPreview.diffs.length} 项）`}
+                </button>
+              )}
             </div>
           </div>
         </Modal>

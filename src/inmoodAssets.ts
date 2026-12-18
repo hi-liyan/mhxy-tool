@@ -20,6 +20,7 @@ export interface InMoodAsset {
   status: "active" | "retired" | "sold";
   purchaseDate: string;
   purchasePrice: string | number;
+  targetDailyUseCost?: string | number | null;
   estimatedValue?: string | number | null;
   valuedAt?: string | null;
   retiredDate?: string | null;
@@ -28,6 +29,11 @@ export interface InMoodAsset {
   editVersion: number;
   tags?: string[];
   notes?: string | null;
+  location?: unknown;
+  fileUuids?: string[];
+  subscriptionCycleUnit?: string | null;
+  subscriptionCycleCount?: number | null;
+  nextRenewalDate?: string | null;
   domainCode?: string | null;
   domainCategory?: string | null;
   domainSubCategory?: string | null;
@@ -219,22 +225,100 @@ export async function createInMoodCharacterAsset(
   );
 }
 
-/** 仅更新 InMood 资产的梦幻西游属性字段，完整保留其现有财务字段（购入价、估值、状态等） */
-export async function syncCharacterAttrsToInMood(
+export interface AttrSyncDiffItem {
+  key: string;
+  label: string;
+  before: string;
+  after: string;
+}
+
+export interface CharacterAttrSyncPreview {
+  current: InMoodAsset;
+  domainSubCategory?: string;
+  domainAttributes: Record<string, unknown>;
+  diffs: AttrSyncDiffItem[];
+}
+
+const ATTR_LABELS: Record<string, string> = {
+  domainSubCategory: "资产子分类",
+  roleName: "角色昵称",
+  race: "种族",
+  sect: "门派",
+  level: "等级",
+  realm: "成长阶段",
+  humanCultivation: "人物四修",
+  petCultivation: "召唤兽修炼",
+  schoolSkills: "师门技能",
+  lifeSkills: "帮派生活技能",
+  qianyuandan: "乾元丹",
+  carrySummary: "携带现金/储备",
+  serverName: "服务器",
+};
+
+function formatAttrValue(val: unknown): string {
+  if (val === undefined || val === null || val === "") return "（空）";
+  if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") return String(val);
+  return JSON.stringify(val);
+}
+
+/** 拉取远端资产并生成待同步的属性差异清单（不执行写入） */
+export async function prepareCharacterAttrSync(
   session: AuthSession,
   assetUuid: string,
   account: Account,
   profile: CharacterProfile,
   onSessionUpdated: (s: AuthSession) => void,
-): Promise<InMoodAsset> {
+): Promise<CharacterAttrSyncPreview> {
   const current = await getInMoodAsset(session, assetUuid, onSessionUpdated);
   const { domainSubCategory, domainAttributes } = buildCharacterDomainPayload(account, profile, {
     existingAttrs: current.domainAttributes,
   });
+  const nextSubCategory = domainSubCategory ?? current.domainSubCategory ?? undefined;
 
+  const diffs: AttrSyncDiffItem[] = [];
+  if ((current.domainSubCategory ?? null) !== (nextSubCategory ?? null)) {
+    diffs.push({
+      key: "domainSubCategory",
+      label: ATTR_LABELS.domainSubCategory,
+      before: formatAttrValue(current.domainSubCategory),
+      after: formatAttrValue(nextSubCategory),
+    });
+  }
+
+  const prevAttrs = current.domainAttributes ?? {};
+  const orderedKeys = [
+    ...Object.keys(ATTR_LABELS).filter((k) => k !== "domainSubCategory"),
+    ...Object.keys(domainAttributes).filter((k) => !(k in ATTR_LABELS)),
+    ...Object.keys(prevAttrs).filter((k) => !(k in ATTR_LABELS) && !(k in domainAttributes)),
+  ];
+
+  for (const key of orderedKeys) {
+    const beforeVal = prevAttrs[key];
+    const afterVal = domainAttributes[key];
+    if (JSON.stringify(beforeVal ?? null) !== JSON.stringify(afterVal ?? null)) {
+      diffs.push({
+        key,
+        label: ATTR_LABELS[key] ?? key,
+        before: formatAttrValue(beforeVal),
+        after: formatAttrValue(afterVal),
+      });
+    }
+  }
+
+  return { current, domainSubCategory: nextSubCategory, domainAttributes, diffs };
+}
+
+/** 将确认后的属性变更写入 InMood，完整保留财务、图片、位置与订阅等原有字段 */
+export async function commitCharacterAttrSync(
+  session: AuthSession,
+  preview: CharacterAttrSyncPreview,
+  onSessionUpdated: (s: AuthSession) => void,
+): Promise<InMoodAsset> {
+  const { current, domainSubCategory, domainAttributes } = preview;
+  const isSold = current.status === "sold";
   return authedFetch<InMoodAsset>(
     session,
-    `/api/assets/${encodeURIComponent(assetUuid)}`,
+    `/api/assets/${encodeURIComponent(current.uuid)}`,
     {
       method: "PUT",
       body: JSON.stringify({
@@ -243,21 +327,39 @@ export async function syncCharacterAttrsToInMood(
         itemType: current.itemType,
         purchaseDate: current.purchaseDate,
         purchasePrice: current.purchasePrice,
+        targetDailyUseCost: current.targetDailyUseCost ?? null,
         status: current.status,
         retiredDate: current.retiredDate ?? null,
-        soldDate: current.soldDate ?? null,
-        soldPrice: current.soldPrice ?? null,
+        soldDate: isSold ? null : (current.soldDate ?? null),
+        soldPrice: isSold ? null : (current.soldPrice ?? null),
         editVersion: current.editVersion,
         tagNames: current.tags ?? [],
         notes: current.notes ?? null,
+        location: current.location ?? null,
+        fileUuids: current.fileUuids ?? [],
+        subscriptionCycleUnit: current.subscriptionCycleUnit ?? null,
+        subscriptionCycleCount: current.subscriptionCycleCount ?? null,
+        nextRenewalDate: current.nextRenewalDate ?? null,
         domainCode: current.domainCode ?? "mhxy",
         domainCategory: current.domainCategory ?? "character",
-        domainSubCategory: domainSubCategory ?? current.domainSubCategory ?? null,
+        domainSubCategory: domainSubCategory ?? null,
         domainAttributes,
       }),
     },
     onSessionUpdated,
   );
+}
+
+/** 仅更新 InMood 资产的梦幻西游属性字段，完整保留其现有财务字段（购入价、估值、状态等） */
+export async function syncCharacterAttrsToInMood(
+  session: AuthSession,
+  assetUuid: string,
+  account: Account,
+  profile: CharacterProfile,
+  onSessionUpdated: (s: AuthSession) => void,
+): Promise<InMoodAsset> {
+  const preview = await prepareCharacterAttrSync(session, assetUuid, account, profile, onSessionUpdated);
+  return commitCharacterAttrSync(session, preview, onSessionUpdated);
 }
 
 export function applyInMoodAssetToProfile(asset: InMoodAsset, base?: CharacterProfile): CharacterProfile {
