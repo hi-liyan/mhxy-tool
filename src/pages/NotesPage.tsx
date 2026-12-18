@@ -227,6 +227,19 @@ export default function NotesPage({
   const listRef = useRef<Note[]>([]);
   listRef.current = list;
   const dirtyRef = useRef(false);
+  const decryptedNoteIdRef = useRef<string | null>(null);
+  decryptedNoteIdRef.current = decryptedNoteId;
+  const selfMutatingRef = useRef(0);
+  const saveSeqRef = useRef(0);
+
+  const runSelfNoteMutation = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
+    selfMutatingRef.current += 1;
+    try {
+      return await fn();
+    } finally {
+      selfMutatingRef.current -= 1;
+    }
+  }, []);
 
   const refreshVaultStatus = useCallback(async () => {
     if (!vault.available) return;
@@ -273,14 +286,20 @@ export default function NotesPage({
       return;
     }
 
-    setTags([]);
-    setContent("");
-    setDecryptedNoteId(null);
-    if (!vault.available) return;
+    const alreadyDecrypted = decryptedNoteIdRef.current === note.id;
+    if (!alreadyDecrypted) {
+      setTags([]);
+      setContent("");
+      setDecryptedNoteId(null);
+    }
+    if (!vault.available) {
+      setDecryptedNoteId(null);
+      return;
+    }
 
     try {
       const plain = await vault.decryptNote(note.content);
-      if (selectedIdRef.current !== note.id) return;
+      if (selectedIdRef.current !== note.id || dirtyRef.current) return;
       setTags(plain.tags);
       setContent(plain.content);
       setDecryptedNoteId(note.id);
@@ -296,6 +315,7 @@ export default function NotesPage({
   const refreshList = useCallback(async (preferredId?: string | null) => {
     try {
       setLoadError(null);
+      const prevById = new Map(listRef.current.map((n) => [n.id, n]));
       const data = await notesApi.list();
       setList(data);
       const targetId =
@@ -303,11 +323,23 @@ export default function NotesPage({
         (selectedIdRef.current && data.some((n) => n.id === selectedIdRef.current) && selectedIdRef.current) ||
         data[0]?.id ||
         null;
+      const targetNote = data.find((n) => n.id === targetId) ?? null;
       if (targetId !== selectedIdRef.current) {
         setSelectedId(targetId);
-        hydrateDraft(data.find((n) => n.id === targetId) ?? null);
-      } else if (targetId && !dirtyRef.current) {
-        hydrateDraft(data.find((n) => n.id === targetId) ?? null);
+        hydrateDraft(targetNote);
+      } else if (targetNote && !dirtyRef.current && saveTimerRef.current === null) {
+        const prevNote = prevById.get(targetNote.id);
+        const isPrivate = isPrivateNoteContent(targetNote.content);
+        const unchanged =
+          prevNote &&
+          prevNote.updatedAt === targetNote.updatedAt &&
+          prevNote.content === targetNote.content &&
+          prevNote.category === targetNote.category &&
+          prevNote.pinned === targetNote.pinned &&
+          (!isPrivate || decryptedNoteIdRef.current === targetNote.id);
+        if (!unchanged) {
+          hydrateDraft(targetNote);
+        }
       } else if (!targetId) {
         setSelectedId(null);
         hydrateDraft(null);
@@ -322,6 +354,7 @@ export default function NotesPage({
   useEffect(() => {
     refreshList();
     const onExternalUpdate = () => {
+      if (selfMutatingRef.current > 0) return;
       refreshList();
     };
     window.addEventListener(notesApi.EVENT, onExternalUpdate);
@@ -344,25 +377,27 @@ export default function NotesPage({
       id: string,
       draft: { category: NoteCategory; tags: string[]; content: string; pinned: boolean },
     ) => {
+      const seq = ++saveSeqRef.current;
       const targetNote = listRef.current.find((n) => n.id === id);
       const isPrivate = Boolean(targetNote && isPrivateNoteContent(targetNote.content));
       const { title: derivedTitle } = deriveNoteTitle(draft.content);
       setSaveState("saving");
       try {
-        let updated: Note;
-        if (isPrivate) {
-          const encryptedContent = await vault.encryptNote(derivedTitle, draft.tags, draft.content);
-          updated = await notesApi.update({
-            id,
-            title: PRIVATE_NOTE_PLACEHOLDER_TITLE,
-            category: draft.category,
-            tags: [],
-            content: encryptedContent,
-            pinned: draft.pinned,
-          });
-          setDecryptedTitles((prev) => ({ ...prev, [id]: derivedTitle }));
-        } else {
-          updated = await notesApi.update({
+        const updated = await runSelfNoteMutation(async () => {
+          if (isPrivate) {
+            const encryptedContent = await vault.encryptNote(derivedTitle, draft.tags, draft.content);
+            const res = await notesApi.update({
+              id,
+              title: PRIVATE_NOTE_PLACEHOLDER_TITLE,
+              category: draft.category,
+              tags: [],
+              content: encryptedContent,
+              pinned: draft.pinned,
+            });
+            setDecryptedTitles((prev) => ({ ...prev, [id]: derivedTitle }));
+            return res;
+          }
+          return notesApi.update({
             id,
             title: derivedTitle,
             category: draft.category,
@@ -370,24 +405,24 @@ export default function NotesPage({
             content: draft.content,
             pinned: draft.pinned,
           });
-        }
+        });
         setList((prev) =>
           [...prev.map((n) => (n.id === updated.id ? updated : n))].sort(
             (a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt,
           ),
         );
-        if (selectedIdRef.current === id) {
+        if (selectedIdRef.current === id && saveSeqRef.current === seq && saveTimerRef.current === null) {
           dirtyRef.current = false;
           setSaveState("saved");
         }
       } catch (e) {
-        if (selectedIdRef.current === id) {
+        if (selectedIdRef.current === id && saveSeqRef.current === seq) {
           setSaveState("error");
         }
         toast(String(e), "err");
       }
     },
-    [toast],
+    [runSelfNoteMutation, toast],
   );
 
   const scheduleSave = useCallback(
@@ -459,13 +494,15 @@ export default function NotesPage({
     ].join("\n");
     try {
       const encrypted = await vault.encryptNote("加密记录", baseTags, templateContent);
-      const created = await notesApi.create({
-        title: PRIVATE_NOTE_PLACEHOLDER_TITLE,
-        category: defaultCat,
-        tags: [],
-        content: encrypted,
-        pinned: false,
-      });
+      const created = await runSelfNoteMutation(() =>
+        notesApi.create({
+          title: PRIVATE_NOTE_PLACEHOLDER_TITLE,
+          category: defaultCat,
+          tags: [],
+          content: encrypted,
+          pinned: false,
+        }),
+      );
       setList((prev) =>
         [created, ...prev].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt),
       );
@@ -525,14 +562,16 @@ export default function NotesPage({
       const { title: realTitle } = deriveNoteTitle(content);
       try {
         const encrypted = await vault.encryptNote(realTitle, tags, content);
-        const updated = await notesApi.update({
-          id: selectedNote.id,
-          title: PRIVATE_NOTE_PLACEHOLDER_TITLE,
-          category,
-          tags: [],
-          content: encrypted,
-          pinned,
-        });
+        const updated = await runSelfNoteMutation(() =>
+          notesApi.update({
+            id: selectedNote.id,
+            title: PRIVATE_NOTE_PLACEHOLDER_TITLE,
+            category,
+            tags: [],
+            content: encrypted,
+            pinned,
+          }),
+        );
         setList((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
         setDecryptedTitles((prev) => ({ ...prev, [updated.id]: realTitle }));
         setDecryptedNoteId(updated.id);
@@ -556,14 +595,16 @@ export default function NotesPage({
     if (!ok) return;
     const { title: realTitle } = deriveNoteTitle(content);
     try {
-      const updated = await notesApi.update({
-        id: selectedNote.id,
-        title: realTitle,
-        category,
-        tags,
-        content,
-        pinned,
-      });
+      const updated = await runSelfNoteMutation(() =>
+        notesApi.update({
+          id: selectedNote.id,
+          title: realTitle,
+          category,
+          tags,
+          content,
+          pinned,
+        }),
+      );
       setList((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
       setDecryptedNoteId(null);
       toast("已转为普通笔记");
@@ -599,13 +640,15 @@ export default function NotesPage({
     const defaultCat: NoteCategory = tpl ? tpl.category : categoryFilter === "all" ? "memo" : categoryFilter;
     const baseTags = tpl ? tpl.tags : tagFilter ? [tagFilter] : [];
     try {
-      const created = await notesApi.create({
-        title: tpl ? tpl.title : "未命名笔记",
-        category: defaultCat,
-        tags: baseTags,
-        content: tpl ? tpl.content : "",
-        pinned: false,
-      });
+      const created = await runSelfNoteMutation(() =>
+        notesApi.create({
+          title: tpl ? tpl.title : "未命名笔记",
+          category: defaultCat,
+          tags: baseTags,
+          content: tpl ? tpl.content : "",
+          pinned: false,
+        }),
+      );
       setList((prev) =>
         [created, ...prev].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt),
       );
@@ -632,7 +675,7 @@ export default function NotesPage({
       saveTimerRef.current = null;
     }
     try {
-      await notesApi.remove(target.id);
+      await runSelfNoteMutation(() => notesApi.remove(target.id));
       const nextList = list.filter((n) => n.id !== target.id);
       setList(nextList);
       const nextNote = nextList[0] ?? null;
