@@ -431,6 +431,7 @@ export function normalizeCharacterProfile(raw: unknown): CharacterProfile {
       const slot = EQUIPMENT_SLOTS.find((s) => s.slot === e.slot)?.slot;
       if (!slot) continue;
       const inmoodAssetUuid = str(e.inmoodAssetUuid).trim() || undefined;
+      const cachedAssetName = str(e.cachedAssetName).trim() || undefined;
       const cachedPurchasePrice =
         typeof e.cachedPurchasePrice === "number" && Number.isFinite(e.cachedPurchasePrice)
           ? e.cachedPurchasePrice
@@ -451,6 +452,7 @@ export function normalizeCharacterProfile(raw: unknown): CharacterProfile {
         runes: str(e.runes).trim(),
         setEffect: str(e.setEffect).trim(),
         ...(inmoodAssetUuid ? { inmoodAssetUuid } : {}),
+        ...(cachedAssetName ? { cachedAssetName } : {}),
         ...(cachedPurchasePrice !== undefined ? { cachedPurchasePrice } : {}),
         ...(cachedEstimatedValue !== undefined ? { cachedEstimatedValue } : {}),
       });

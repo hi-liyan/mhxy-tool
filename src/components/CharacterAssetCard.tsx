@@ -6,6 +6,8 @@ import {
   fetchInMoodBooks,
   fetchInMoodMhxyAssets,
   getInMoodAsset,
+  isEquipmentBlank,
+  mapInMoodAssetToEquipment,
   prepareCharacterAttrSync,
   syncCharacterAttrsToInMood,
   toFiniteNumber,
@@ -110,7 +112,12 @@ export function CharacterAssetCard({
   useEffect(() => {
     if (!auth) return;
     const missing = profile.equipments
-      .filter((eq) => eq.inmoodAssetUuid && eq.cachedPurchasePrice === undefined && !fetchingEquipRef.current.has(eq.inmoodAssetUuid))
+      .filter(
+        (eq) =>
+          eq.inmoodAssetUuid &&
+          (eq.cachedPurchasePrice === undefined || !eq.cachedAssetName) &&
+          !fetchingEquipRef.current.has(eq.inmoodAssetUuid),
+      )
       .map((eq) => eq.inmoodAssetUuid!);
     const uniqueMissing = [...new Set(missing)];
     if (uniqueMissing.length === 0) return;
@@ -131,12 +138,18 @@ export function CharacterAssetCard({
       update((d) => {
         const acc = d.accounts.find((a) => a.id === account.id);
         if (!acc?.profile) return;
-        for (const eq of acc.profile.equipments) {
+        for (let i = 0; i < acc.profile.equipments.length; i++) {
+          const eq = acc.profile.equipments[i];
           if (!eq.inmoodAssetUuid) continue;
           const asset = resolved.get(eq.inmoodAssetUuid);
           if (!asset) continue;
-          eq.cachedPurchasePrice = toFiniteNumber(asset.purchasePrice);
-          eq.cachedEstimatedValue = toFiniteNumber(asset.estimatedValue);
+          if (isEquipmentBlank(eq)) {
+            acc.profile.equipments[i] = mapInMoodAssetToEquipment(asset, eq.slot, eq);
+          } else {
+            eq.cachedAssetName = asset.name;
+            eq.cachedPurchasePrice = toFiniteNumber(asset.purchasePrice);
+            eq.cachedEstimatedValue = toFiniteNumber(asset.estimatedValue);
+          }
         }
         acc.updatedAt = Date.now();
       });
@@ -358,12 +371,18 @@ export function CharacterAssetCard({
           };
         }
         if (acc.profile && equipMap.size > 0) {
-          for (const eq of acc.profile.equipments) {
+          for (let i = 0; i < acc.profile.equipments.length; i++) {
+            const eq = acc.profile.equipments[i];
             if (!eq.inmoodAssetUuid) continue;
             const asset = equipMap.get(eq.inmoodAssetUuid);
             if (!asset) continue;
-            eq.cachedPurchasePrice = toFiniteNumber(asset.purchasePrice);
-            eq.cachedEstimatedValue = toFiniteNumber(asset.estimatedValue);
+            if (isEquipmentBlank(eq)) {
+              acc.profile.equipments[i] = mapInMoodAssetToEquipment(asset, eq.slot, eq);
+            } else {
+              eq.cachedAssetName = asset.name;
+              eq.cachedPurchasePrice = toFiniteNumber(asset.purchasePrice);
+              eq.cachedEstimatedValue = toFiniteNumber(asset.estimatedValue);
+            }
           }
         }
         acc.updatedAt = now;

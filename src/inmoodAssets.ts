@@ -1,6 +1,6 @@
 import { SECT_LIST, createEmptyProfile } from "./characterData";
 import { authedFetch, type AuthSession } from "./cloudSync";
-import type { Account, CharacterProfile, GrowthStage } from "./types";
+import type { Account, CharacterEquipment, CharacterProfile, EquipmentSlot, GrowthStage } from "./types";
 
 export interface InMoodAccountBook {
   uuid: string;
@@ -365,5 +365,152 @@ export function applyInMoodAssetToProfile(asset: InMoodAsset, base?: CharacterPr
     next.meridian.danCount = Math.trunc(dan);
   }
   next.updatedAt = Date.now();
+  return next;
+}
+
+export function isEquipmentBlank(eq: Pick<CharacterEquipment, "level" | "gemLevel" | "mainStats" | "subStats" | "specialSkill" | "specialEffect" | "runes" | "setEffect">): boolean {
+  return (
+    eq.level <= 0 &&
+    eq.gemLevel <= 0 &&
+    !eq.mainStats.trim() &&
+    !(eq.subStats ?? "").trim() &&
+    !(eq.specialSkill ?? "").trim() &&
+    !(eq.specialEffect ?? "").trim() &&
+    !(eq.runes ?? "").trim() &&
+    !(eq.setEffect ?? "").trim()
+  );
+}
+
+function fmtAttrItem(item: unknown): string {
+  if (!item || typeof item !== "object") return "";
+  const r = item as Record<string, unknown>;
+  const name = typeof r.attrName === "string" ? r.attrName.trim() : "";
+  const val = toFiniteNumber(r.value as string | number | undefined);
+  if (!name || val === undefined) return "";
+  const bonus = toFiniteNumber(r.refineBonus as string | number | undefined);
+  return bonus !== undefined && bonus > 0 ? `${name}+${val}[+${bonus}]` : `${name}+${val}`;
+}
+
+/** 将 InMood 装备/灵饰资产的 domainAttributes 映射为本地 CharacterEquipment 结构 */
+export function mapInMoodAssetToEquipment(
+  asset: InMoodAsset,
+  slot: EquipmentSlot,
+  base?: CharacterEquipment,
+): CharacterEquipment {
+  const attrs = (asset.domainAttributes && typeof asset.domainAttributes === "object"
+    ? asset.domainAttributes
+    : {}) as Record<string, unknown>;
+
+  const next: CharacterEquipment = {
+    slot,
+    level: base?.level ?? 0,
+    gemType: base?.gemType ?? "",
+    gemLevel: base?.gemLevel ?? 0,
+    mainStats: base?.mainStats ?? "",
+    subStats: base?.subStats ?? "",
+    specialSkill: base?.specialSkill ?? "",
+    specialEffect: base?.specialEffect ?? "",
+    runes: base?.runes ?? "",
+    setEffect: base?.setEffect ?? "",
+    inmoodAssetUuid: asset.uuid,
+    cachedAssetName: asset.name,
+    cachedPurchasePrice: toFiniteNumber(asset.purchasePrice),
+    cachedEstimatedValue: toFiniteNumber(asset.estimatedValue),
+  };
+
+  const lv = toFiniteNumber(attrs.level as string | number | undefined);
+  if (lv !== undefined && lv > 0) next.level = Math.trunc(lv);
+
+  if (asset.domainCategory === "ling_shi") {
+    const refine = toFiniteNumber(attrs.refineLevel as string | number | undefined);
+    if (refine !== undefined && refine > 0) {
+      next.gemType = "星辉石";
+      next.gemLevel = Math.trunc(refine);
+    }
+    const mainName = typeof attrs.mainAttrName === "string" ? attrs.mainAttrName.trim() : "";
+    const mainVal = toFiniteNumber(attrs.mainAttrValue as string | number | undefined);
+    if (mainName && mainVal !== undefined) {
+      next.mainStats = `${mainName}+${mainVal}`;
+    } else if (mainName) {
+      next.mainStats = mainName;
+    }
+
+    if (Array.isArray(attrs.extraAttrs) && attrs.extraAttrs.length > 0) {
+      const joined = attrs.extraAttrs.map(fmtAttrItem).filter(Boolean).join(" ");
+      if (joined) next.subStats = joined;
+    } else if (typeof attrs.summaryTag === "string" && attrs.summaryTag.trim()) {
+      next.subStats = attrs.summaryTag.trim();
+    }
+
+    if (typeof attrs.specialEffect === "string") {
+      const se = attrs.specialEffect.trim();
+      if (se && se !== "无") next.specialEffect = se;
+    }
+
+    const zlName = typeof attrs.zhonglingName === "string" ? attrs.zhonglingName.trim() : "";
+    const zlLv = toFiniteNumber(attrs.zhonglingLevel as string | number | undefined);
+    if (zlName) {
+      next.setEffect = zlLv !== undefined && zlLv > 0 ? `${zlName} ${Math.trunc(zlLv)}级` : zlName;
+    }
+    return next;
+  }
+
+  // 人物装备（equipment）
+  if (typeof attrs.gemType === "string" && attrs.gemType.trim()) {
+    next.gemType = attrs.gemType.trim();
+  }
+  const gemLv = toFiniteNumber(attrs.gemLevel as string | number | undefined);
+  if (gemLv !== undefined && gemLv > 0) {
+    next.gemLevel = Math.trunc(gemLv);
+  }
+
+  const mainParts: string[] = [];
+  const pushNumAttr = (key: string, label: string) => {
+    const v = toFiniteNumber(attrs[key] as string | number | undefined);
+    if (v !== undefined && v > 0) mainParts.push(`${label}+${v}`);
+  };
+  pushNumAttr("damage", "伤害");
+  pushNumAttr("hit", "命中");
+  pushNumAttr("defense", "防御");
+  pushNumAttr("magicPower", "灵力");
+  pushNumAttr("hp", "气血");
+  pushNumAttr("mana", "魔法");
+  pushNumAttr("agility", "敏捷");
+  if (mainParts.length > 0) next.mainStats = mainParts.join(" ");
+
+  const subParts: string[] = [];
+  if (typeof attrs.bonusAttrs === "string" && attrs.bonusAttrs.trim()) {
+    subParts.push(attrs.bonusAttrs.trim());
+  } else if (Array.isArray(attrs.bonusAttrItems) && attrs.bonusAttrItems.length > 0) {
+    const joined = attrs.bonusAttrItems.map(fmtAttrItem).filter(Boolean).join(" ");
+    if (joined) subParts.push(joined);
+  }
+  if (typeof attrs.meltAttrs === "string" && attrs.meltAttrs.trim()) {
+    subParts.push(`熔炼 ${attrs.meltAttrs.trim()}`);
+  }
+  if (subParts.length > 0) next.subStats = subParts.join(" · ");
+
+  if (typeof attrs.stunt === "string" && attrs.stunt.trim() && attrs.stunt.trim() !== "无") {
+    next.specialSkill = attrs.stunt.trim();
+  }
+  if (Array.isArray(attrs.specialEffects) && attrs.specialEffects.length > 0) {
+    const list = attrs.specialEffects
+      .filter((x): x is string => typeof x === "string" && x.trim().length > 0 && x.trim() !== "无")
+      .map((x) => x.trim());
+    if (list.length > 0) next.specialEffect = list.join("、");
+  }
+
+  const holes = toFiniteNumber(attrs.holes as string | number | undefined);
+  const combo = typeof attrs.runestoneCombo === "string" ? attrs.runestoneCombo.trim() : "";
+  if ((holes !== undefined && holes > 0) || combo) {
+    next.runes = [holes && holes > 0 ? `${Math.trunc(holes)}孔` : "", combo].filter(Boolean).join(" ");
+  }
+
+  const setType = typeof attrs.setType === "string" ? attrs.setType.trim() : "";
+  const setName = typeof attrs.setName === "string" ? attrs.setName.trim() : "";
+  if (setType || setName) {
+    next.setEffect = [setType, setName].filter(Boolean).join("·");
+  }
+
   return next;
 }
