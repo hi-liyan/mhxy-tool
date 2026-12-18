@@ -92,7 +92,7 @@ export function CloudSyncCard() {
     <section className="card span-2">
       <div className="card-head">
         <h2>云同步与账号</h2>
-        <span className="muted small" title={auth ? `内部版本 v${syncedRevision}` : undefined}>
+        <span className="muted small sync-status-label" title={auth ? `内部版本 v${syncedRevision}` : undefined}>
           {formatSyncStatusLabel(syncStatus, pendingCount, lastSyncedAt, syncErrorKind)}
         </span>
       </div>
@@ -143,15 +143,22 @@ export function CloudSyncCard() {
               </div>
             </div>
             <div className="row">
-              <button type="button" className="btn" onClick={handleSyncNow} disabled={busy || syncStatus === "syncing"}>
-                {syncStatus === "syncing" ? "同步中…" : "立即同步"}
+              <button
+                type="button"
+                className="btn sync-now-btn"
+                onClick={handleSyncNow}
+                disabled={busy || syncStatus === "syncing"}
+              >
+                {busy || syncStatus === "syncing" ? "同步中…" : "立即同步"}
               </button>
               <button type="button" className="btn danger" onClick={handleLogout} disabled={busy}>
                 退出登录
               </button>
             </div>
           </div>
-          {syncError && <p className="muted small">同步提示：{syncError}</p>}
+          <p className="muted small sync-error-slot" aria-live="polite">
+            {syncError ? `同步提示：${syncError}` : "\u00A0"}
+          </p>
         </div>
       )}
     </section>

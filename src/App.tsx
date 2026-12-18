@@ -135,7 +135,7 @@ export default function App() {
           </div>
           <button
             type="button"
-            className="muted small"
+            className="muted small sync-sidebar-status"
             style={{ textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}
             onClick={() => {
               setFocusSettingsTab("cloud");

@@ -110,6 +110,7 @@ export default function SettingsPage({
     if (key === "cloud") {
       if (!auth) return { label: "未登录", tone: "muted" };
       if (syncStatus === "auth_expired" || syncStatus === "conflict") return { label: "需处理", tone: "warn" };
+      if (syncStatus === "syncing") return { label: "同步中", tone: "muted" };
       if (syncStatus === "offline" || syncStatus === "pending") return { label: "待同步", tone: "warn" };
       return { label: "已登录", tone: "ok" };
     }

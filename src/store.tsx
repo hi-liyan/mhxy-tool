@@ -137,7 +137,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setAuth(nextAuth);
   }, []);
 
-  const flushOutbox = useCallback(async (pullIfIdle = false, throwOnError = false) => {
+  const flushOutbox = useCallback(async (pullIfIdle = false, throwOnError = false, silent = false) => {
     if (flushingRef.current) {
       if (!throwOnError) return;
       if (flushingPromiseRef.current) {
@@ -152,12 +152,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     flushingRef.current = true;
     clearRetryTimer();
 
+    // 非静默同步时延迟 250ms 再切到 syncing，避免短请求或快速失败引起界面闪烁；
+    // 后台自动重试（silent）保持当前状态，且不提前清空 syncError，避免卡片高度跳动。
+    let syncingTimer: number | null = null;
+    const scheduleSyncingBadge = () => {
+      if (silent || syncingTimer !== null) return;
+      syncingTimer = window.setTimeout(() => {
+        if (flushingRef.current) {
+          setSyncStatus("syncing");
+        }
+      }, 250);
+    };
+
     const run = (async () => {
       try {
         if (cs.pendingBatches.length > 0) {
-          setSyncStatus("syncing");
-          setSyncError(null);
-          setSyncErrorKind(null);
+          scheduleSyncingBadge();
 
           while (cs.pendingBatches.length > 0) {
             const currentSession = authRef.current;
@@ -180,9 +190,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             setPendingCount(cs.pendingBatches.length);
           }
         } else if (pullIfIdle && dirtyBaseSnapshotRef.current === null) {
-          setSyncStatus("syncing");
-          setSyncError(null);
-          setSyncErrorKind(null);
+          scheduleSyncingBadge();
           const remote = await fetchCloudLedger(session, updateAuthState);
           if (
             remote.revision !== cs.syncedRevision &&
@@ -268,11 +276,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const delayMs = Math.min(30_000, 2_000 * Math.pow(2, retryAttemptRef.current));
           retryAttemptRef.current = Math.min(retryAttemptRef.current + 1, 4);
           retryTimerRef.current = window.setTimeout(() => {
-            void flushOutbox(false);
+            void flushOutbox(false, false, true);
           }, delayMs);
           if (throwOnError) throw e;
         }
       } finally {
+        if (syncingTimer !== null) {
+          window.clearTimeout(syncingTimer);
+          syncingTimer = null;
+        }
         flushingRef.current = false;
         flushingPromiseRef.current = null;
       }
