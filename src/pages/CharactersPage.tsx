@@ -464,7 +464,7 @@ export default function CharactersPage({
 
         {mode === "detail" && (
           <>
-            <div className="card char-account-bar">
+            <div className="char-account-bar">
               <SegmentedControl
                 layoutId="char-acc-seg"
                 value={currentAccount?.id ?? ""}

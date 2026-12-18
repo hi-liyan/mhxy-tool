@@ -5862,7 +5862,7 @@ nav button.active {
 }
 .char-fixed-top .char-account-bar {
   margin-bottom: 0;
-  padding: 8px 12px;
+  padding: 0;
 }
 .tool-fixed-top .page-head {
   margin-bottom: 0;

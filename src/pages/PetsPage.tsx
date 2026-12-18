@@ -390,7 +390,7 @@ export default function PetsPage({
 
         {mode === "detail" && db.pets.length > 0 && currentPet && (
           <>
-            <div className="card char-account-bar">
+            <div className="char-account-bar">
               <SegmentedControl
                 layoutId="pet-acc-seg"
                 value={currentPet.id}
