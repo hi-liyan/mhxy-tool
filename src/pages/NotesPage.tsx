@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { NoteEditor } from "../components/NoteEditor";
+import { VaultUnlockModal } from "../components/VaultUnlockModal";
 import { Modal, useUi } from "../components/ui";
-import { notes as notesApi } from "../storage";
-import type { Note, NoteCategory } from "../types";
+import {
+  isPrivateNoteContent,
+  notes as notesApi,
+  PRIVATE_NOTE_PLACEHOLDER_TITLE,
+  vault,
+} from "../storage";
+import type { Note, NoteCategory, VaultStatus } from "../types";
 import { fmtDateTime } from "../utils";
 
 interface NoteTemplate {
@@ -151,6 +157,31 @@ const CATEGORY_LABEL: Record<NoteCategory, string> = {
 
 type ViewMode = "wysiwyg" | "source";
 
+interface SecretField {
+  label: string;
+  value: string;
+}
+
+function extractSecretFields(markdown: string): SecretField[] {
+  const fields: SecretField[] = [];
+  const seen = new Set<string>();
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const cleaned = rawLine.replace(/^[\s\-*>#]+/, "").replace(/\*\*/g, "").trim();
+    const m = cleaned.match(/^([^：:]{1,20})[：:]\s*(.+)$/);
+    if (!m) continue;
+    const label = m[1].trim();
+    const value = m[2].trim();
+    if (!value) continue;
+    if (!/(密码|口令|安全码|将军令|二级|密钥|token|key)/i.test(label)) continue;
+    const key = `${label}\0${value}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    fields.push({ label, value });
+    if (fields.length >= 6) break;
+  }
+  return fields;
+}
+
 export default function NotesPage({ active }: { active: boolean }) {
   const { confirm, toast } = useUi();
   const [list, setList] = useState<Note[]>([]);
@@ -172,15 +203,46 @@ export default function NotesPage({ active }: { active: boolean }) {
   const [content, setContent] = useState("");
   const [pinned, setPinned] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "dirty" | "saving" | "error">("saved");
+  const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
+  const [unlockOpen, setUnlockOpen] = useState(false);
+  const [pendingPrivateCreate, setPendingPrivateCreate] = useState(false);
+  const [decryptedNoteId, setDecryptedNoteId] = useState<string | null>(null);
+  const [decryptedTitles, setDecryptedTitles] = useState<Record<string, string>>({});
 
   const saveTimerRef = useRef<number | null>(null);
+  const clipTimerRef = useRef<number | null>(null);
   const tagBarRef = useRef<HTMLDivElement | null>(null);
   const tagScrollTimerRef = useRef<number | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedId;
+  const listRef = useRef<Note[]>([]);
+  listRef.current = list;
   const dirtyRef = useRef(false);
 
-  const hydrateDraft = useCallback((note: Note | null) => {
+  const refreshVaultStatus = useCallback(async () => {
+    if (!vault.available) return;
+    try {
+      const st = await vault.status();
+      setVaultStatus(st);
+      if (!st.unlocked) {
+        setDecryptedNoteId(null);
+        setDecryptedTitles({});
+      }
+    } catch {
+      // ignore status errors
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshVaultStatus();
+    const onVaultUpdate = () => {
+      void refreshVaultStatus();
+    };
+    window.addEventListener(vault.EVENT, onVaultUpdate);
+    return () => window.removeEventListener(vault.EVENT, onVaultUpdate);
+  }, [refreshVaultStatus]);
+
+  const hydrateDraft = useCallback(async (note: Note | null) => {
     dirtyRef.current = false;
     setSaveState("saved");
     setTagDraft("");
@@ -189,13 +251,38 @@ export default function NotesPage({ active }: { active: boolean }) {
       setTags([]);
       setContent("");
       setPinned(false);
+      setDecryptedNoteId(null);
       return;
     }
     setCategory(note.category);
-    setTags(note.tags);
-    setContent(note.content);
     setPinned(note.pinned);
-  }, []);
+
+    if (!isPrivateNoteContent(note.content)) {
+      setDecryptedNoteId(null);
+      setTags(note.tags);
+      setContent(note.content);
+      return;
+    }
+
+    setTags([]);
+    setContent("");
+    setDecryptedNoteId(null);
+    if (!vault.available) return;
+
+    try {
+      const plain = await vault.decryptNote(note.content);
+      if (selectedIdRef.current !== note.id) return;
+      setTags(plain.tags);
+      setContent(plain.content);
+      setDecryptedNoteId(note.id);
+      setDecryptedTitles((prev) => ({ ...prev, [note.id]: plain.title || PRIVATE_NOTE_PLACEHOLDER_TITLE }));
+      void refreshVaultStatus();
+    } catch {
+      if (selectedIdRef.current === note.id) {
+        setDecryptedNoteId(null);
+      }
+    }
+  }, [refreshVaultStatus]);
 
   const refreshList = useCallback(async (preferredId?: string | null) => {
     try {
@@ -235,25 +322,46 @@ export default function NotesPage({ active }: { active: boolean }) {
   useEffect(() => {
     if (active && !dirtyRef.current) {
       refreshList();
+      void refreshVaultStatus();
+    } else if (!active && vault.available && vaultStatus?.config.lockPolicy === "on_close" && vaultStatus.unlocked) {
+      setDecryptedNoteId(null);
+      setDecryptedTitles({});
+      void vault.lock();
     }
-  }, [active, refreshList]);
+  }, [active, refreshList, refreshVaultStatus, vaultStatus?.config.lockPolicy, vaultStatus?.unlocked]);
 
   const flushSave = useCallback(
     async (
       id: string,
       draft: { category: NoteCategory; tags: string[]; content: string; pinned: boolean },
     ) => {
+      const targetNote = listRef.current.find((n) => n.id === id);
+      const isPrivate = Boolean(targetNote && isPrivateNoteContent(targetNote.content));
       const { title: derivedTitle } = deriveNoteTitle(draft.content);
       setSaveState("saving");
       try {
-        const updated = await notesApi.update({
-          id,
-          title: derivedTitle,
-          category: draft.category,
-          tags: draft.tags,
-          content: draft.content,
-          pinned: draft.pinned,
-        });
+        let updated: Note;
+        if (isPrivate) {
+          const encryptedContent = await vault.encryptNote(derivedTitle, draft.tags, draft.content);
+          updated = await notesApi.update({
+            id,
+            title: PRIVATE_NOTE_PLACEHOLDER_TITLE,
+            category: draft.category,
+            tags: [],
+            content: encryptedContent,
+            pinned: draft.pinned,
+          });
+          setDecryptedTitles((prev) => ({ ...prev, [id]: derivedTitle }));
+        } else {
+          updated = await notesApi.update({
+            id,
+            title: derivedTitle,
+            category: draft.category,
+            tags: draft.tags,
+            content: draft.content,
+            pinned: draft.pinned,
+          });
+        }
         setList((prev) =>
           [...prev.map((n) => (n.id === updated.id ? updated : n))].sort(
             (a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt,
@@ -295,6 +403,9 @@ export default function NotesPage({ active }: { active: boolean }) {
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
       }
+      if (clipTimerRef.current !== null) {
+        window.clearTimeout(clipTimerRef.current);
+      }
     };
   }, []);
 
@@ -306,13 +417,152 @@ export default function NotesPage({ active }: { active: boolean }) {
   });
 
   const handleSelectNote = (note: Note) => {
+    const prevNote = list.find((n) => n.id === selectedIdRef.current);
     if (saveTimerRef.current !== null && selectedIdRef.current) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
-      flushSave(selectedIdRef.current, currentDraft());
+      void flushSave(selectedIdRef.current, currentDraft());
+    }
+    if (
+      prevNote &&
+      isPrivateNoteContent(prevNote.content) &&
+      !isPrivateNoteContent(note.content) &&
+      vaultStatus?.config.lockPolicy === "on_close" &&
+      vaultStatus.unlocked
+    ) {
+      setDecryptedNoteId(null);
+      setDecryptedTitles({});
+      void vault.lock();
     }
     setSelectedId(note.id);
-    hydrateDraft(note);
+    void hydrateDraft(note);
+  };
+
+  const createPrivateNoteNow = async () => {
+    const defaultCat: NoteCategory = categoryFilter === "all" ? "memo" : categoryFilter;
+    const baseTags = tagFilter ? [tagFilter] : ["私密"];
+    const templateContent = [
+      "# 私密记录",
+      "",
+      "- **账号**：",
+      "- **密码**：",
+      "- **安全码 / 备注**：",
+    ].join("\n");
+    try {
+      const encrypted = await vault.encryptNote("私密记录", baseTags, templateContent);
+      const created = await notesApi.create({
+        title: PRIVATE_NOTE_PLACEHOLDER_TITLE,
+        category: defaultCat,
+        tags: [],
+        content: encrypted,
+        pinned: false,
+      });
+      setList((prev) =>
+        [created, ...prev].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt),
+      );
+      setSelectedId(created.id);
+      void hydrateDraft(created);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "err");
+    }
+  };
+
+  const handleCreatePrivateNote = async () => {
+    if (!vault.available) {
+      toast("私密笔记加解密需在桌面端应用中使用", "err");
+      return;
+    }
+    if (!vaultStatus?.unlocked) {
+      setPendingPrivateCreate(true);
+      setUnlockOpen(true);
+      return;
+    }
+    await createPrivateNoteNow();
+  };
+
+  const handleTogglePrivate = async () => {
+    if (!selectedNote) return;
+    if (!vault.available) {
+      toast("私密笔记加解密需在桌面端应用中使用", "err");
+      return;
+    }
+    const currentlyPrivate = isPrivateNoteContent(selectedNote.content);
+    if (!currentlyPrivate) {
+      if (!vaultStatus?.unlocked) {
+        toast("请先解锁 Vaultwarden 保险库后再加密笔记", "err");
+        setUnlockOpen(true);
+        return;
+      }
+      const { title: realTitle } = deriveNoteTitle(content);
+      try {
+        const encrypted = await vault.encryptNote(realTitle, tags, content);
+        const updated = await notesApi.update({
+          id: selectedNote.id,
+          title: PRIVATE_NOTE_PLACEHOLDER_TITLE,
+          category,
+          tags: [],
+          content: encrypted,
+          pinned,
+        });
+        setList((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+        setDecryptedTitles((prev) => ({ ...prev, [updated.id]: realTitle }));
+        setDecryptedNoteId(updated.id);
+        toast("已加密为私密笔记");
+      } catch (e) {
+        toast(e instanceof Error ? e.message : String(e), "err");
+      }
+      return;
+    }
+
+    if (decryptedNoteId !== selectedNote.id) {
+      setUnlockOpen(true);
+      return;
+    }
+    const ok = await confirm({
+      title: "转为普通笔记",
+      message: "转为普通笔记后，本地和云端将以明文保存该笔记。确定继续吗？",
+      danger: true,
+    });
+    if (!ok) return;
+    const { title: realTitle } = deriveNoteTitle(content);
+    try {
+      const updated = await notesApi.update({
+        id: selectedNote.id,
+        title: realTitle,
+        category,
+        tags,
+        content,
+        pinned,
+      });
+      setList((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+      setDecryptedNoteId(null);
+      toast("已转为普通笔记");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "err");
+    }
+  };
+
+  const copySecretWithAutoClear = async (field: SecretField) => {
+    try {
+      await navigator.clipboard.writeText(field.value);
+      toast(`已复制「${field.label}」，30 秒后自动清空剪贴板`);
+      if (clipTimerRef.current !== null) {
+        window.clearTimeout(clipTimerRef.current);
+      }
+      const copied = field.value;
+      clipTimerRef.current = window.setTimeout(async () => {
+        try {
+          const current = await navigator.clipboard.readText();
+          if (current === copied) {
+            await navigator.clipboard.writeText("");
+          }
+        } catch {
+          // ignore clipboard permission errors
+        }
+      }, 30_000);
+    } catch {
+      toast("复制失败，请手动选中复制", "err");
+    }
   };
 
   const handleCreateNote = async (tpl?: NoteTemplate) => {
@@ -435,7 +685,13 @@ export default function NotesPage({ active }: { active: boolean }) {
   }, [list, categoryFilter, tagFilter, search]);
 
   const selectedNote = list.find((n) => n.id === selectedId) ?? null;
+  const isSelectedPrivate = Boolean(selectedNote && isPrivateNoteContent(selectedNote.content));
+  const isSelectedLocked = isSelectedPrivate && decryptedNoteId !== selectedNote?.id;
   const titleInfo = useMemo(() => deriveNoteTitle(content), [content]);
+  const secretFields = useMemo(
+    () => (isSelectedPrivate && !isSelectedLocked ? extractSecretFields(content) : []),
+    [isSelectedPrivate, isSelectedLocked, content],
+  );
 
   return (
     <div className="page notes-page">
@@ -452,6 +708,14 @@ export default function NotesPage({ active }: { active: boolean }) {
             <div className="notes-sidebar-actions">
               <button type="button" className="btn small" onClick={() => setShowTemplates(true)}>
                 模板
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                onClick={handleCreatePrivateNote}
+                title="新建 AES-256-GCM 加密的私密笔记"
+              >
+                🔒 私密
               </button>
               <button type="button" className="btn primary small" onClick={() => handleCreateNote()}>
                 ＋ 新建
@@ -538,7 +802,11 @@ export default function NotesPage({ active }: { active: boolean }) {
                   <div className="notes-item-top">
                     <span className="notes-item-title">
                       {n.pinned && <span className="notes-pin-mark" title="已置顶">置顶</span>}
-                      {n.title}
+                      {isPrivateNoteContent(n.content)
+                        ? decryptedTitles[n.id]
+                          ? `🔒 ${decryptedTitles[n.id]}`
+                          : n.title
+                        : n.title}
                     </span>
                     <span className="notes-item-cat">{CATEGORY_LABEL[n.category]}</span>
                   </div>
@@ -648,6 +916,28 @@ export default function NotesPage({ active }: { active: boolean }) {
                   </div>
                   <button
                     type="button"
+                    className={`btn small${isSelectedPrivate ? " primary" : ""}`}
+                    onClick={handleTogglePrivate}
+                    title={isSelectedPrivate ? "解密并转为普通明文笔记" : "使用 Vaultwarden 密钥加密为私密笔记"}
+                  >
+                    {isSelectedPrivate ? "🔒 私密" : "加密"}
+                  </button>
+                  {vault.available && vaultStatus?.unlocked && (
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() => {
+                        setDecryptedNoteId(null);
+                        setDecryptedTitles({});
+                        void vault.lock().then(() => toast("已立即锁定私密笔记"));
+                      }}
+                      title="立即清除内存中的解密密钥"
+                    >
+                      锁定
+                    </button>
+                  )}
+                  <button
+                    type="button"
                     className={`btn small${pinned ? " primary" : ""}`}
                     onClick={() => {
                       const nextPinned = !pinned;
@@ -664,26 +954,69 @@ export default function NotesPage({ active }: { active: boolean }) {
               </div>
 
               <div className={`notes-body mode-${viewMode}`}>
-                {viewMode === "wysiwyg" ? (
-                  <NoteEditor
-                    noteKey={selectedNote.id}
-                    value={content}
-                    onChange={(md) => {
-                      setContent(md);
-                      scheduleSave(currentDraft({ content: md }));
-                    }}
-                  />
+                {isSelectedLocked ? (
+                  <div className="notes-editor-empty">
+                    <div style={{ fontSize: 28 }}>🔒</div>
+                    <div><strong>这是一条端到端加密的私密笔记</strong></div>
+                    <p className="muted small" style={{ maxWidth: 380, textAlign: "center" }}>
+                      {vault.available
+                        ? "本地与云端仅保存密文。请输入 Bitwarden 主密码从自部署 Vaultwarden 获取密钥后在内存中解密查看。"
+                        : "私密笔记加解密需在桌面端应用中使用，浏览器预览模式暂不支持。"}
+                    </p>
+                    {vault.available && (
+                      <button type="button" className="btn primary" onClick={() => setUnlockOpen(true)}>
+                        输入主密码解锁
+                      </button>
+                    )}
+                  </div>
                 ) : (
-                  <textarea
-                    className="notes-textarea"
-                    placeholder="直接编辑 Markdown 源码…"
-                    value={content}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setContent(v);
-                      scheduleSave(currentDraft({ content: v }));
-                    }}
-                  />
+                  <>
+                    {secretFields.length > 0 && (
+                      <div
+                        className="row"
+                        style={{
+                          gap: 8,
+                          flexWrap: "wrap",
+                          padding: "8px 12px",
+                          borderBottom: "1px solid var(--border)",
+                          alignItems: "center",
+                        }}
+                      >
+                        <span className="muted small">敏感字段快捷复制（30秒后自动清空剪贴板）：</span>
+                        {secretFields.map((sf) => (
+                          <button
+                            key={`${sf.label}-${sf.value}`}
+                            type="button"
+                            className="btn small"
+                            onClick={() => void copySecretWithAutoClear(sf)}
+                          >
+                            复制 {sf.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {viewMode === "wysiwyg" ? (
+                      <NoteEditor
+                        noteKey={selectedNote.id}
+                        value={content}
+                        onChange={(md) => {
+                          setContent(md);
+                          scheduleSave(currentDraft({ content: md }));
+                        }}
+                      />
+                    ) : (
+                      <textarea
+                        className="notes-textarea"
+                        placeholder="直接编辑 Markdown 源码…"
+                        value={content}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setContent(v);
+                          scheduleSave(currentDraft({ content: v }));
+                        }}
+                      />
+                    )}
+                  </>
                 )}
               </div>
             </>
@@ -711,6 +1044,24 @@ export default function NotesPage({ active }: { active: boolean }) {
           </div>
         </Modal>
       )}
+      <VaultUnlockModal
+        open={unlockOpen}
+        status={vaultStatus}
+        onClose={() => {
+          setUnlockOpen(false);
+          setPendingPrivateCreate(false);
+        }}
+        onUnlocked={(next) => {
+          setVaultStatus(next);
+          setUnlockOpen(false);
+          if (pendingPrivateCreate) {
+            setPendingPrivateCreate(false);
+            void createPrivateNoteNow();
+          } else if (selectedNote && isPrivateNoteContent(selectedNote.content)) {
+            void hydrateDraft(selectedNote);
+          }
+        }}
+      />
     </div>
   );
 }

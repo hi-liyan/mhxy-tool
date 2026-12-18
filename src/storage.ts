@@ -3,7 +3,22 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check as checkPluginUpdate, type Update } from "@tauri-apps/plugin-updater";
 import { normalizeCharacterProfile } from "./characterData";
 import { normalizePet } from "./petData";
-import type { Account, DB, Hotkeys, Item, ItemPriceRecord, Note, NoteCategory, NoteCreateInput, NoteUpdateInput, Pet, Settings } from "./types";
+import type {
+  Account,
+  DB,
+  Hotkeys,
+  Item,
+  ItemPriceRecord,
+  Note,
+  NoteCategory,
+  NoteCreateInput,
+  NoteUpdateInput,
+  Pet,
+  PrivateNotePayload,
+  Settings,
+  VaultConfig,
+  VaultStatus,
+} from "./types";
 import { uid } from "./utils";
 
 const LS_KEY = "mhxy-ledger-data";
@@ -535,6 +550,84 @@ export const notes = {
       return;
     }
     writeLocalNotes(sortNotes(list));
+  },
+};
+
+// ---------- 私密笔记与 Vaultwarden 保险库 ----------
+
+export const PRIVATE_NOTE_ENC_PREFIX = "__MHXY_ENC_V1__:";
+export const PRIVATE_NOTE_PLACEHOLDER_TITLE = "🔒 私密笔记";
+
+export function isPrivateNoteContent(content: string): boolean {
+  return typeof content === "string" && content.startsWith(PRIVATE_NOTE_ENC_PREFIX);
+}
+
+const VAULT_LABEL = "私密笔记加解密";
+
+export const vault = {
+  available: inTauri,
+  EVENT: "mhxy-vault-updated",
+  notifyUpdated(): void {
+    window.dispatchEvent(new CustomEvent("mhxy-vault-updated"));
+  },
+  async status(): Promise<VaultStatus> {
+    requireTauri(VAULT_LABEL);
+    return invoke<VaultStatus>("vault_status");
+  },
+  async saveConfig(config: VaultConfig): Promise<VaultStatus> {
+    requireTauri(VAULT_LABEL);
+    const st = await invoke<VaultStatus>("vault_save_config", { config });
+    vault.notifyUpdated();
+    return st;
+  },
+  async unlock(input: {
+    serverUrl?: string;
+    email?: string;
+    masterPassword: string;
+    twoFactorCode?: string;
+  }): Promise<VaultStatus> {
+    requireTauri(VAULT_LABEL);
+    const st = await invoke<VaultStatus>("vault_unlock", { input });
+    vault.notifyUpdated();
+    return st;
+  },
+  async lock(): Promise<VaultStatus> {
+    requireTauri(VAULT_LABEL);
+    const st = await invoke<VaultStatus>("vault_lock");
+    vault.notifyUpdated();
+    return st;
+  },
+  async clearCachedDek(): Promise<VaultStatus> {
+    requireTauri(VAULT_LABEL);
+    const st = await invoke<VaultStatus>("vault_clear_cached_dek");
+    vault.notifyUpdated();
+    return st;
+  },
+  async logout(): Promise<VaultStatus> {
+    requireTauri(VAULT_LABEL);
+    const st = await invoke<VaultStatus>("vault_bw_logout");
+    vault.notifyUpdated();
+    return st;
+  },
+  async decryptNote(content: string): Promise<PrivateNotePayload> {
+    requireTauri(VAULT_LABEL);
+    return invoke<PrivateNotePayload>("vault_decrypt_note", { content });
+  },
+  async encryptNote(title: string, tags: string[], content: string): Promise<string> {
+    requireTauri(VAULT_LABEL);
+    return invoke<string>("vault_encrypt_note", { title, tags, content });
+  },
+  async migrateServer(input: {
+    newServerUrl: string;
+    newEmail: string;
+    newMasterPassword: string;
+    twoFactorCode?: string;
+  }): Promise<Note[]> {
+    requireTauri(VAULT_LABEL);
+    const updated = await invoke<Note[]>("vault_migrate_server", { input });
+    vault.notifyUpdated();
+    notes.notifyUpdated();
+    return updated;
   },
 };
 

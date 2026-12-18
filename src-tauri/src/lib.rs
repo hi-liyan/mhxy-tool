@@ -10,6 +10,7 @@ mod data_path;
 mod desktop;
 mod notes;
 mod updater;
+mod vault;
 
 const DATA_FILE: &str = "data.json";
 const REPORT_DIR: &str = "梦幻记账";
@@ -262,6 +263,15 @@ pub fn run() {
             notes::notes_update,
             notes::notes_delete,
             notes::notes_replace_all,
+            vault::vault_status,
+            vault::vault_save_config,
+            vault::vault_unlock,
+            vault::vault_lock,
+            vault::vault_clear_cached_dek,
+            vault::vault_bw_logout,
+            vault::vault_decrypt_note,
+            vault::vault_encrypt_note,
+            vault::vault_migrate_server,
             desktop::tray_update,
             desktop::main_show,
             desktop::main_toggle,
@@ -308,6 +318,15 @@ pub fn run() {
         notes::notes_update,
         notes::notes_delete,
         notes::notes_replace_all,
+        vault::vault_status,
+        vault::vault_save_config,
+        vault::vault_unlock,
+        vault::vault_lock,
+        vault::vault_clear_cached_dek,
+        vault::vault_bw_logout,
+        vault::vault_decrypt_note,
+        vault::vault_encrypt_note,
+        vault::vault_migrate_server,
         updater::get_app_version,
         updater::open_release_page
     ]);

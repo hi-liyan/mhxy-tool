@@ -18,6 +18,11 @@ serde_json = "1"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "http2", "charset", "gzip", "json", "system-proxy"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["time", "sync", "macros"] }
+aes-gcm = "0.10"
+base64 = "0.22"
+zeroize = "1.8"
+rand = "0.8"
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "2"

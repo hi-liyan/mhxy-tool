@@ -450,3 +450,32 @@ export interface NoteUpdateInput {
   appendContent?: string;
   pinned?: boolean;
 }
+
+export type VaultLockPolicy = "on_close" | "15m" | "1h" | "4h" | "until_exit";
+
+export interface VaultConfig {
+  serverUrl?: string | null;
+  bwPath?: string | null;
+  email?: string | null;
+  lockPolicy: VaultLockPolicy;
+  cacheDekDpapi: boolean;
+}
+
+export interface VaultStatus {
+  unlocked: boolean;
+  hasCachedDek: boolean;
+  bwAvailable: boolean;
+  bwResolvedPath?: string | null;
+  bwAuthStatus: string;
+  bwServerUrl?: string | null;
+  bwUserEmail?: string | null;
+  expiresInSecs?: number | null;
+  config: VaultConfig;
+}
+
+export interface PrivateNotePayload {
+  v: number;
+  title: string;
+  tags: string[];
+  content: string;
+}

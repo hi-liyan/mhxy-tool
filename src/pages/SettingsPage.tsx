@@ -9,17 +9,19 @@ import type { GoldQuote } from "../storage";
 import { HotkeySettings } from "../components/hotkeys";
 import { AiSettingsCard } from "../components/AiSettingsCard";
 import { CloudSyncCard } from "../components/CloudSyncCard";
+import { VaultSettingsCard } from "../components/VaultSettingsCard";
 import { UpdateSettingsCard, type UpdaterController } from "../components/UpdateModal";
 import type { HotkeyErrors } from "../useDesktop";
 
 type GoldInputMode = "ratio" | "unit";
-export type SettingsTab = "cloud" | "rates" | "accounts" | "cbg" | "ai" | "hotkeys" | "data" | "about";
+export type SettingsTab = "cloud" | "vault" | "rates" | "accounts" | "cbg" | "ai" | "hotkeys" | "data" | "about";
 
 const GOLD_MODE_KEY = "mhxy-gold-input-mode";
 const SETTINGS_TAB_KEY = "mhxy-settings-tab";
 
 const SETTINGS_TABS: { key: SettingsTab; label: string; desc: string }[] = [
   { key: "cloud", label: "云同步与账号", desc: "登录状态与云端同步" },
+  { key: "vault", label: "私密笔记保险库", desc: "Vaultwarden 密钥与锁定策略" },
   { key: "rates", label: "金价与点卡", desc: "梦幻币汇率与点卡消耗" },
   { key: "accounts", label: "账号管理", desc: "多开角色列表与排序" },
   { key: "cbg", label: "藏宝阁", desc: "区服绑定与登录会话" },
@@ -368,6 +370,8 @@ export default function SettingsPage({
             )}
 
             {tab === "ai" && <AiSettingsCard />}
+
+            {tab === "vault" && <VaultSettingsCard />}
 
             {tab === "accounts" && (
               <section className="card">

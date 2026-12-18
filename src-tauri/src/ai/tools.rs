@@ -717,6 +717,9 @@ pub fn describe_confirm_action(
                 .filter(|s| !s.is_empty())
                 .ok_or("缺少笔记 ID")?;
             let existing = load_note_by_id(data_dir, note_id)?;
+            if crate::vault::is_encrypted_content(&existing.content) {
+                return Err("该笔记为私密加密笔记，AI 助手无权修改。".into());
+            }
             let action = if args
                 .get("append_content")
                 .and_then(|v| v.as_str())
@@ -865,6 +868,9 @@ pub fn describe_confirm_action(
                 .filter(|s| !s.is_empty())
                 .ok_or("缺少笔记 ID")?;
             let existing = load_note_by_id(data_dir, note_id)?;
+            if crate::vault::is_encrypted_content(&existing.content) {
+                return Err("该笔记为私密加密笔记，AI 助手无权删除。".into());
+            }
             Ok(format!(
                 "删除笔记：「{}」（删除后不可恢复）",
                 existing.title
@@ -1653,6 +1659,9 @@ fn exec_get_note(ctx: &ToolContext<'_>, args: &Value) -> Result<Value, String> {
         .and_then(|v| v.as_str())
         .ok_or_else(|| "缺少 note_id".to_string())?;
     let note = load_note_by_id(ctx.data_dir, note_id)?;
+    if crate::vault::is_encrypted_content(&note.content) {
+        return Err("该笔记为私密加密笔记，AI 助手无权读取。".into());
+    }
     Ok(json!({
         "id": note.id,
         "title": note.title,

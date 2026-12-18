@@ -233,7 +233,11 @@ pub fn create_note(data_dir: &Path, input: NoteCreateInput) -> Result<Note, Stri
             .map(normalize_category)
             .unwrap_or_else(default_category),
         tags: normalize_tags(input.tags.unwrap_or_default()),
-        content: truncate_chars(&input.content, MAX_CONTENT_CHARS),
+        content: if crate::vault::is_encrypted_content(&input.content) {
+            input.content
+        } else {
+            truncate_chars(&input.content, MAX_CONTENT_CHARS)
+        },
         pinned: input.pinned,
         created_at: now,
         updated_at: now,
@@ -268,8 +272,15 @@ pub fn update_note(data_dir: &Path, input: NoteUpdateInput) -> Result<Note, Stri
         note.tags = normalize_tags(tags);
     }
     if let Some(content) = input.content {
-        note.content = truncate_chars(&content, MAX_CONTENT_CHARS);
+        note.content = if crate::vault::is_encrypted_content(&content) {
+            content
+        } else {
+            truncate_chars(&content, MAX_CONTENT_CHARS)
+        };
     } else if let Some(append) = input.append_content {
+        if crate::vault::is_encrypted_content(&note.content) {
+            return Err("私密笔记不支持直接追加内容".into());
+        }
         let trimmed = append.trim();
         if !trimmed.is_empty() {
             let combined = if note.content.trim().is_empty() {
@@ -372,6 +383,9 @@ pub fn search_notes(
 
     let mut hits: Vec<NoteSearchHit> = Vec::new();
     for n in notes {
+        if crate::vault::is_encrypted_content(&n.content) {
+            continue;
+        }
         if query.pinned_only && !n.pinned {
             continue;
         }
