@@ -113,6 +113,7 @@ export interface StackDatum {
   stack: { key: string; label: string; value: number; color: string }[];
   negative: { label: string; value: number; color: string };
   line: { label: string; value: number | null; color: string };
+  topExtra?: TipRow[];
   extra?: TipRow[];
 }
 
@@ -273,6 +274,7 @@ export function StackChart({ data, height = 280, fmt }: { data: StackDatum[]; he
             width={width}
             title={data[hover].fullLabel}
             rows={[
+              ...(data[hover].topExtra ?? []),
               ...(data[hover].line.value === null ? [] : [{ label: data[hover].line.label, value: fmt(data[hover].line.value!), color: VIZ.ink, strong: true }]),
               ...data[hover].stack.map((s) => ({ label: s.label, value: fmt(s.value), color: s.color })),
               { label: data[hover].negative.label, value: `-${fmt(data[hover].negative.value)}`, color: data[hover].negative.color },

@@ -280,7 +280,7 @@ function Insight({
   );
 }
 
-type ProfitSortKey = "start" | "count" | "duration" | "coin" | "regular" | "windfall" | "cost" | "profit";
+type ProfitSortKey = "start" | "count" | "duration" | "coin" | "regular" | "windfall" | "income" | "cost" | "profit";
 
 function ProfitTrend({ buckets }: { buckets: ReturnType<typeof buildBuckets> }) {
   const [sortKey, setSortKey] = useState<ProfitSortKey>("start");
@@ -308,10 +308,11 @@ function ProfitTrend({ buckets }: { buckets: ReturnType<typeof buildBuckets> }) 
           coin: acc.coin + b.coin,
           regular: acc.regular + b.regular,
           windfall: acc.windfall + b.windfall,
+          income: acc.income + b.income,
           cost: acc.cost + b.cost,
           profit: acc.profit + b.profit,
         }),
-        { count: 0, duration: 0, coin: 0, regular: 0, windfall: 0, cost: 0, profit: 0 },
+        { count: 0, duration: 0, coin: 0, regular: 0, windfall: 0, income: 0, cost: 0, profit: 0 },
       ),
     [buckets],
   );
@@ -326,6 +327,7 @@ function ProfitTrend({ buckets }: { buckets: ReturnType<typeof buildBuckets> }) 
     ],
     negative: { label: "点卡成本", value: b.cost, color: VIZ.cost },
     line: { label: "净收益", value: b.count > 0 ? b.profit : null, color: VIZ.ink },
+    topExtra: [{ label: "总收益", value: fmtCoin(b.income), strong: true }],
   }));
   return (
     <ChartCard
@@ -353,6 +355,7 @@ function ProfitTrend({ buckets }: { buckets: ReturnType<typeof buildBuckets> }) 
               <SortHeader label="梦幻币" col="coin" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
               <SortHeader label="常规物品" col="regular" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
               <SortHeader label="偶然高价值" col="windfall" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
+              <SortHeader label="总收益" col="income" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
               <SortHeader label="点卡成本" col="cost" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
               <SortHeader label="净收益" col="profit" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} numeric />
             </tr>
@@ -366,6 +369,7 @@ function ProfitTrend({ buckets }: { buckets: ReturnType<typeof buildBuckets> }) 
                 <td className={`num ${b.coin === 0 ? "is-zero" : ""}`}>{fmtCoin(b.coin)}</td>
                 <td className={`num ${b.regular === 0 ? "is-zero" : ""}`}>{fmtCoin(b.regular)}</td>
                 <td className={`num ${b.windfall === 0 ? "is-zero" : "windfall-text"}`}>{fmtCoin(b.windfall)}</td>
+                <td className={`num strong ${b.income === 0 ? "is-zero" : ""}`}>{fmtCoin(b.income)}</td>
                 <td className={`num ${b.cost === 0 ? "is-zero" : ""}`}>{fmtCoin(b.cost)}</td>
                 <td className={`num strong ${b.count ? profitTone(b.profit) : "is-zero"}`}>{b.count ? fmtCoin(b.profit) : "—"}</td>
               </motion.tr>
@@ -379,6 +383,7 @@ function ProfitTrend({ buckets }: { buckets: ReturnType<typeof buildBuckets> }) 
               <td className="num">{fmtCoin(totals.coin)}</td>
               <td className="num">{fmtCoin(totals.regular)}</td>
               <td className="num">{fmtCoin(totals.windfall)}</td>
+              <td className="num strong">{fmtCoin(totals.income)}</td>
               <td className="num">{fmtCoin(totals.cost)}</td>
               <td className={`num strong ${totals.count ? profitTone(totals.profit) : ""}`}>{totals.count ? fmtCoin(totals.profit) : "—"}</td>
             </tr>
