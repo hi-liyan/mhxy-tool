@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildSectSkillTemplate,
   charXiulianCap,
@@ -15,10 +15,13 @@ import {
   STORY_SKILL_PRESETS,
 } from "../characterData";
 import { CharacterAssetCard } from "../components/CharacterAssetCard";
+import { EquipmentHoverTooltip, type EquipmentTooltipState } from "../components/EquipmentHoverTooltip";
 import { Field, Modal, NumberInput, SegmentedControl, TabBar, useUi, WanInput } from "../components/ui";
 import {
   fetchInMoodBooks,
   fetchInMoodMhxyAssets,
+  isEquipmentBlank,
+  mapInMoodAssetToEquipment,
   toFiniteNumber,
   type InMoodAsset,
 } from "../inmoodAssets";
@@ -86,6 +89,54 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
   const [newStoryName, setNewStoryName] = useState("");
   const [newTreasureName, setNewTreasureName] = useState("");
   const [newTreasureTier, setNewTreasureTier] = useState<CharacterTreasure["tier"]>(1);
+
+  // 装备悬浮属性浮层（带 180ms 防抖）
+  const [hoverEquipTip, setHoverEquipTip] = useState<EquipmentTooltipState | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+
+  const clearEquipHover = () => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setHoverEquipTip(null);
+  };
+
+  const scheduleEquipHover = (
+    el: HTMLElement,
+    eq: CharacterEquipment | undefined,
+    label: string,
+    group: "gear" | "lingShi",
+  ) => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    if (!eq || (isEquipmentBlank(eq) && !eq.inmoodAssetUuid && !eq.cachedAssetName)) {
+      setHoverEquipTip(null);
+      return;
+    }
+    const anchorRect = el.getBoundingClientRect();
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      setHoverEquipTip({ equipment: eq, slotLabel: label, group, anchorRect });
+    }, 180);
+  };
+
+  useEffect(() => {
+    const hide = () => clearEquipHover();
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, []);
+
+  useEffect(() => {
+    clearEquipHover();
+  }, [tab, selectedId, mode]);
 
   const currentAccount: Account | undefined = useMemo(
     () => db.accounts.find((a) => a.id === selectedId) ?? db.accounts[0],
@@ -194,6 +245,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
   };
 
   const openEquipModal = (slot: EquipmentSlot) => {
+    clearEquipHover();
     const found = profile.equipments.find((e) => e.slot === slot) ?? {
       slot,
       level: 0,
@@ -1286,7 +1338,13 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                   {EQUIPMENT_SLOTS.filter((s) => s.group === "gear").map(({ slot, label }) => {
                     const eq = profile.equipments.find((e) => e.slot === slot);
                     return (
-                      <button key={slot} className="char-equip-card" onClick={() => openEquipModal(slot)}>
+                      <button
+                        key={slot}
+                        className="char-equip-card"
+                        onClick={() => openEquipModal(slot)}
+                        onMouseEnter={(e) => scheduleEquipHover(e.currentTarget, eq, label, "gear")}
+                        onMouseLeave={clearEquipHover}
+                      >
                         <div className="char-equip-title">
                           <b>{label}</b>
                           <span className="muted small">
@@ -1296,7 +1354,9 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                           </span>
                         </div>
                         <div className="char-equip-body small">
-                          {eq?.mainStats || <span className="muted">点击填写属性、特技、符石</span>}
+                          {eq?.mainStats || eq?.cachedAssetName || (
+                            <span className="muted">点击填写属性、特技、符石</span>
+                          )}
                         </div>
                         {(eq?.specialSkill || eq?.specialEffect || eq?.setEffect) && (
                           <div className="char-equip-tags small">
@@ -1317,7 +1377,13 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                   {EQUIPMENT_SLOTS.filter((s) => s.group === "lingShi").map(({ slot, label }) => {
                     const eq = profile.equipments.find((e) => e.slot === slot);
                     return (
-                      <button key={slot} className="char-equip-card" onClick={() => openEquipModal(slot)}>
+                      <button
+                        key={slot}
+                        className="char-equip-card"
+                        onClick={() => openEquipModal(slot)}
+                        onMouseEnter={(e) => scheduleEquipHover(e.currentTarget, eq, label, "lingShi")}
+                        onMouseLeave={clearEquipHover}
+                      >
                         <div className="char-equip-title">
                           <b>{label}</b>
                           <span className="muted small">
@@ -1327,7 +1393,9 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                           </span>
                         </div>
                         <div className="char-equip-body small">
-                          {eq?.mainStats || <span className="muted">点击填写主属性、下排属性</span>}
+                          {eq?.mainStats || eq?.cachedAssetName || (
+                            <span className="muted">点击填写主属性、下排属性</span>
+                          )}
                         </div>
                         {(eq?.subStats || eq?.specialEffect || eq?.setEffect) && (
                           <div className="char-equip-tags small">
@@ -1431,19 +1499,35 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
               />
             </label>
             {auth && (
-              <label className="field" style={{ gridColumn: "1 / -1" }}>
+              <div className="field" style={{ gridColumn: "1 / -1" }}>
                 <span>关联 InMood 装备/灵饰资产（手动绑定，同步后写入 asset_relations）</span>
                 <select
                   value={equipDraft.inmoodAssetUuid ?? ""}
                   onChange={(e) => {
                     const uuid = e.target.value || undefined;
                     const picked = uuid ? equipAssets.find((a) => a.uuid === uuid) : undefined;
-                    setEquipDraft({
-                      ...equipDraft,
-                      inmoodAssetUuid: uuid,
-                      cachedPurchasePrice: picked ? toFiniteNumber(picked.purchasePrice) : undefined,
-                      cachedEstimatedValue: picked ? toFiniteNumber(picked.estimatedValue) : undefined,
-                    });
+                    if (!picked) {
+                      setEquipDraft({
+                        ...equipDraft,
+                        inmoodAssetUuid: undefined,
+                        cachedAssetName: undefined,
+                        cachedPurchasePrice: undefined,
+                        cachedEstimatedValue: undefined,
+                      });
+                      return;
+                    }
+                    if (isEquipmentBlank(equipDraft)) {
+                      setEquipDraft(mapInMoodAssetToEquipment(picked, equipDraft.slot, equipDraft));
+                      toast("已自动带入关联资产属性");
+                    } else {
+                      setEquipDraft({
+                        ...equipDraft,
+                        inmoodAssetUuid: uuid,
+                        cachedAssetName: picked.name,
+                        cachedPurchasePrice: toFiniteNumber(picked.purchasePrice),
+                        cachedEstimatedValue: toFiniteNumber(picked.estimatedValue),
+                      });
+                    }
                   }}
                 >
                   <option value="">不关联</option>
@@ -1460,7 +1544,26 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                     </option>
                   ))}
                 </select>
-              </label>
+                {equipDraft.inmoodAssetUuid && (() => {
+                  const picked = equipAssets.find((a) => a.uuid === equipDraft.inmoodAssetUuid);
+                  if (!picked) return null;
+                  return (
+                    <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginTop: 6 }}>
+                      <span className="muted small">已关联：{picked.name}</span>
+                      <button
+                        type="button"
+                        className="btn small"
+                        onClick={() => {
+                          setEquipDraft(mapInMoodAssetToEquipment(picked, equipDraft.slot, equipDraft));
+                          toast("已从关联资产导入属性");
+                        }}
+                      >
+                        从资产导入属性（覆盖表单）
+                      </button>
+                    </div>
+                  );
+                })()}
+              </div>
             )}
           </div>
           <div className="row" style={{ justifyContent: "flex-end", marginTop: 14 }}>
@@ -1541,6 +1644,8 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
           </div>
         </Modal>
       )}
+
+      <EquipmentHoverTooltip state={hoverEquipTip} />
     </div>
   );
 }

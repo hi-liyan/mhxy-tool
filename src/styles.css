@@ -5974,6 +5974,84 @@ nav button.active {
 .char-equip-tags {
   color: var(--gold);
 }
+/* 梦幻西游装备悬浮属性卡片（参考 InMood 深青蓝面板） */
+.equip-hover-tip {
+  position: fixed;
+  z-index: 2500;
+  width: 276px;
+  max-width: calc(100vw - 24px);
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #2c5364;
+  background: linear-gradient(180deg, #1a3a4a 0%, #132a36 100%);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 12.5px;
+  line-height: 1.55;
+  box-shadow: 0 12px 28px rgba(10, 24, 32, 0.42);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.equip-hover-tip.ready {
+  opacity: 1;
+  transform: translateY(0);
+}
+.equip-tip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+.equip-tip-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #fde047;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.equip-tip-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #bae6fd;
+  font-size: 11px;
+}
+.equip-tip-meta {
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 12px;
+}
+.equip-tip-base {
+  color: #fde047;
+  font-weight: 500;
+}
+.equip-tip-sub {
+  color: #4ade80;
+  font-weight: 500;
+  word-break: break-word;
+}
+.equip-tip-refine {
+  color: #e879f9;
+  font-weight: 600;
+}
+.equip-tip-extra {
+  color: #38bdf8;
+  font-size: 12px;
+}
+.equip-tip-foot {
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11.5px;
+}
 @media (max-width: 960px) {
   .char-meridian-row {
     grid-template-columns: repeat(4, minmax(0, 1fr));
