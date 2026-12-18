@@ -1120,7 +1120,10 @@ export default function PetsPage({
                     <div className="stack" style={{ gap: 10 }}>
                       {PET_EQUIP_SLOTS.map(({ slot, label }) => {
                         const eq = currentPet.profile.equipments.find((e) => e.slot === slot);
-                        const iconUrl = resolvePetEquipIcon(eq?.styleName, slot, eq?.level);
+                        const hasContent = Boolean(
+                          eq && (!isPetEquipBlank(eq) || eq.inmoodAssetUuid || eq.cachedAssetName),
+                        );
+                        const iconUrl = hasContent ? resolvePetEquipIcon(eq?.styleName, slot, eq?.level) : null;
                         return (
                           <button
                             key={slot}
