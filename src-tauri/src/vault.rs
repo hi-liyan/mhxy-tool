@@ -475,7 +475,8 @@ fn ensure_bw_server(
 
 fn is_two_factor_error(msg: &str) -> bool {
     let lower = msg.to_lowercase();
-    lower.contains("two-step")
+    lower.contains("code is required")
+        || lower.contains("two-step")
         || lower.contains("two-factor")
         || lower.contains("two factor")
         || lower.contains("2fa")
