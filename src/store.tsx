@@ -54,6 +54,8 @@ interface StoreValue {
   cancelFirstLogin: () => Promise<void>;
 }
 
+const SYNC_DEBOUNCE_MS = 2_000;
+
 const StoreCtx = createContext<StoreValue | null>(null);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
@@ -74,6 +76,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const flushingRef = useRef(false);
   const retryTimerRef = useRef<number | null>(null);
   const retryAttemptRef = useRef(0);
+  const syncDebounceTimerRef = useRef<number | null>(null);
+  const dirtyBaseSnapshotRef = useRef<DB | null>(null);
+  const pendingRemotePullRef = useRef(false);
 
   const items = useMemo(() => db ? [
     ...BUILTIN_CATALOG.map((item): Item => ({
@@ -90,6 +95,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       retryTimerRef.current = null;
     }
   };
+
+  const clearDebounceTimer = useCallback(() => {
+    if (syncDebounceTimerRef.current !== null) {
+      window.clearTimeout(syncDebounceTimerRef.current);
+      syncDebounceTimerRef.current = null;
+    }
+  }, []);
 
   const applyActiveDB = useCallback((next: DB) => {
     dbRef.current = next;
@@ -133,11 +145,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           setSyncedRevision(cs.syncedRevision);
           setPendingCount(cs.pendingBatches.length);
         }
-      } else if (pullIfIdle) {
+      } else if (pullIfIdle && dirtyBaseSnapshotRef.current === null) {
         setSyncStatus("syncing");
         setSyncError(null);
         const remote = await fetchCloudLedger(session, updateAuthState);
-        if (remote.revision !== cs.syncedRevision && cs.pendingBatches.length === 0) {
+        if (
+          remote.revision !== cs.syncedRevision &&
+          cs.pendingBatches.length === 0 &&
+          dirtyBaseSnapshotRef.current === null
+        ) {
           cs.syncedRevision = remote.revision;
           cs.snapshot = remote.ledger;
           await saveCloudState(cs);
@@ -147,7 +163,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
 
       retryAttemptRef.current = 0;
-      setSyncStatus("synced");
+      if (dirtyBaseSnapshotRef.current !== null || cs.pendingBatches.length > 0) {
+        setSyncStatus("pending");
+      } else {
+        setSyncStatus("synced");
+      }
       setSyncError(null);
     } catch (e) {
       if (e instanceof AuthExpiredError) {
@@ -158,6 +178,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         try {
           const currentSession = authRef.current;
           if (currentSession) {
+            clearDebounceTimer();
+            dirtyBaseSnapshotRef.current = null;
             const remote = await fetchCloudLedger(currentSession, updateAuthState);
             const merged = mergeDBs(cs.snapshot, remote.ledger);
             const diffOps = diffDBToSyncOps(remote.ledger, merged);
@@ -193,7 +215,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       flushingRef.current = false;
     }
-  }, [applyActiveDB, updateAuthState]);
+  }, [applyActiveDB, clearDebounceTimer, updateAuthState]);
+
+  const commitPendingEdits = useCallback(async (): Promise<boolean> => {
+    clearDebounceTimer();
+    const cs = cloudStateRef.current;
+    const base = dirtyBaseSnapshotRef.current;
+    if (!cs || !base) return false;
+    dirtyBaseSnapshotRef.current = null;
+
+    const ops = diffDBToSyncOps(base, cs.snapshot);
+    if (ops.length > 0) {
+      cs.pendingBatches.push({ opId: newOpId(), ops, createdAt: Date.now() });
+      setPendingCount(cs.pendingBatches.length);
+      setSyncStatus("pending");
+    }
+    await saveCloudState(cs);
+    return ops.length > 0;
+  }, [clearDebounceTimer]);
 
   // 初始化：优先检查是否有已登录的云端会话；未登录则保持纯本地模式
   useEffect(() => {
@@ -245,8 +284,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
       clearRetryTimer();
+      clearDebounceTimer();
     };
-  }, [applyActiveDB, flushOutbox, updateAuthState]);
+  }, [applyActiveDB, clearDebounceTimer, flushOutbox, updateAuthState]);
+
+  // 页面隐藏或即将关闭时，立即将防抖中的变更落盘并触发同步，避免丢失最近输入
+  useEffect(() => {
+    const flushNow = () => {
+      if (!authRef.current || dirtyBaseSnapshotRef.current === null) return;
+      commitPendingEdits()
+        .then((hasOps) => {
+          const shouldPull = pendingRemotePullRef.current;
+          pendingRemotePullRef.current = false;
+          if (hasOps || shouldPull) void flushOutbox(shouldPull);
+        })
+        .catch((e) => setSaveError(String(e)));
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") flushNow();
+    };
+    window.addEventListener("beforeunload", flushNow);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("beforeunload", flushNow);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [commitPendingEdits, flushOutbox]);
 
   // 已登录且完成首次引导后，建立 SSE 实时推送订阅，收到远端版本变更立即自动拉取/合并
   useEffect(() => {
@@ -257,6 +320,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const cs = cloudStateRef.current;
         if (!cs) return;
         if (remoteRev > cs.syncedRevision) {
+          // 正在编辑（存在未提交的防抖变更）时先记下远端有更新，待输入停顿后一起同步合并，避免打断中文输入法
+          if (dirtyBaseSnapshotRef.current !== null) {
+            pendingRemotePullRef.current = true;
+            return;
+          }
           void flushOutbox(true);
         }
       },
@@ -284,20 +352,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    // 已登录：计算增量操作并写入本地 Outbox，随后异步串行同步
-    const ops = diffDBToSyncOps(prev, next);
-    cs.snapshot = next;
-    if (ops.length > 0) {
-      cs.pendingBatches.push({ opId: newOpId(), ops, createdAt: Date.now() });
-      setPendingCount(cs.pendingBatches.length);
+    // 已登录：先更新内存快照并标记待同步，停顿一段时间后再合并增量、写盘并后台静默同步
+    if (dirtyBaseSnapshotRef.current === null) {
+      dirtyBaseSnapshotRef.current = prev;
       setSyncStatus("pending");
     }
-    saveCloudState(cs)
-      .then(() => {
-        if (ops.length > 0) void flushOutbox(false);
-      })
-      .catch((e) => setSaveError(String(e)));
-  }, [applyActiveDB, flushOutbox]);
+    cs.snapshot = next;
+    clearDebounceTimer();
+    syncDebounceTimerRef.current = window.setTimeout(() => {
+      syncDebounceTimerRef.current = null;
+      commitPendingEdits()
+        .then((hasOps) => {
+          const shouldPull = pendingRemotePullRef.current;
+          pendingRemotePullRef.current = false;
+          if (hasOps || shouldPull) void flushOutbox(shouldPull);
+        })
+        .catch((e) => setSaveError(String(e)));
+    }, SYNC_DEBOUNCE_MS);
+  }, [applyActiveDB, clearDebounceTimer, commitPendingEdits, flushOutbox]);
 
   const activateCloudState = useCallback(async (session: AuthSession, revision: number, ledger: DB) => {
     const state: CloudState = {
@@ -400,16 +472,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [activateCloudState, firstLoginChoice, updateAuthState]);
 
   const cancelFirstLogin = useCallback(async () => {
+    clearDebounceTimer();
+    dirtyBaseSnapshotRef.current = null;
+    pendingRemotePullRef.current = false;
     setFirstLoginChoice(null);
     await clearAuthSession();
     updateAuthState(null);
     cloudStateRef.current = null;
     setSyncStatus("local");
     setSyncError(null);
-  }, [updateAuthState]);
+  }, [clearDebounceTimer, updateAuthState]);
 
   const logout = useCallback(async () => {
     clearRetryTimer();
+    clearDebounceTimer();
+    dirtyBaseSnapshotRef.current = null;
+    pendingRemotePullRef.current = false;
     await clearAuthSession();
     updateAuthState(null);
     cloudStateRef.current = null;
@@ -420,12 +498,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSyncStatus("local");
     const localDb = await loadDB();
     applyActiveDB(localDb);
-  }, [applyActiveDB, updateAuthState]);
+  }, [applyActiveDB, clearDebounceTimer, updateAuthState]);
 
   const syncNow = useCallback(async () => {
     if (!authRef.current) return;
+    await commitPendingEdits();
+    pendingRemotePullRef.current = false;
     await flushOutbox(true);
-  }, [flushOutbox]);
+  }, [commitPendingEdits, flushOutbox]);
 
   if (loadError) {
     return (
