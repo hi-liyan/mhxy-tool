@@ -1,4 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check as checkPluginUpdate, type Update } from "@tauri-apps/plugin-updater";
 import { normalizeCharacterProfile } from "./characterData";
 import type { Account, DB, Hotkeys, Item, ItemPriceRecord, Note, NoteCategory, NoteCreateInput, NoteUpdateInput, Settings } from "./types";
 import { uid } from "./utils";
@@ -513,14 +515,12 @@ export interface UpdateInfo {
   release_url: string;
   published_at: string | null;
   notes: string;
-  asset_name: string | null;
-  asset_size: number | null;
-  download_url: string | null;
-  checksum_url: string | null;
+  can_install: boolean;
+  _update: Update | null;
 }
 
 export interface UpdateProgress {
-  stage: "downloading" | "verifying" | "launching";
+  stage: "downloading" | "launching";
   downloaded: number;
   total: number | null;
 }
@@ -530,19 +530,59 @@ const RELEASE_FALLBACK_URL = "https://github.com/hi-liyan/mhxy-tool/releases/lat
 
 export const appUpdater = {
   available: inTauri,
-  EVENT: "update-progress",
   getVersion: async (): Promise<string> => (inTauri ? invoke<string>("get_app_version") : ""),
-  check: async (): Promise<UpdateInfo> => (requireTauri(UPDATER_LABEL), invoke<UpdateInfo>("check_for_update")),
-  downloadAndInstall: async (info: UpdateInfo): Promise<void> => {
+  check: async (): Promise<UpdateInfo> => {
     requireTauri(UPDATER_LABEL);
-    if (!info.download_url || !info.asset_name) {
-      throw new Error("当前版本暂未提供可用的 Windows 安装包");
+    const [currentVersion, update] = await Promise.all([
+      invoke<string>("get_app_version"),
+      checkPluginUpdate(),
+    ]);
+    if (!update) {
+      return {
+        current_version: currentVersion,
+        latest_version: currentVersion,
+        has_update: false,
+        release_url: RELEASE_FALLBACK_URL,
+        published_at: null,
+        notes: "",
+        can_install: false,
+        _update: null,
+      };
     }
-    return invoke<void>("download_and_install_update", {
-      downloadUrl: info.download_url,
-      assetName: info.asset_name,
-      checksumUrl: info.checksum_url,
+    return {
+      current_version: update.currentVersion || currentVersion,
+      latest_version: update.version,
+      has_update: true,
+      release_url: `https://github.com/hi-liyan/mhxy-tool/releases/tag/v${update.version}`,
+      published_at: update.date ?? null,
+      notes: update.body ?? "",
+      can_install: true,
+      _update: update,
+    };
+  },
+  downloadAndInstall: async (
+    info: UpdateInfo,
+    onProgress?: (p: UpdateProgress) => void,
+  ): Promise<void> => {
+    requireTauri(UPDATER_LABEL);
+    if (!info._update) {
+      throw new Error("当前版本暂无可自动安装的更新包");
+    }
+    let downloaded = 0;
+    let total: number | null = null;
+    await info._update.downloadAndInstall((event) => {
+      if (event.event === "Started") {
+        total = event.data.contentLength ?? null;
+        downloaded = 0;
+        onProgress?.({ stage: "downloading", downloaded, total });
+      } else if (event.event === "Progress") {
+        downloaded += event.data.chunkLength;
+        onProgress?.({ stage: "downloading", downloaded, total });
+      } else if (event.event === "Finished") {
+        onProgress?.({ stage: "launching", downloaded, total });
+      }
     });
+    await relaunch();
   },
   openReleasePage: async (url?: string): Promise<void> => {
     if (inTauri) {

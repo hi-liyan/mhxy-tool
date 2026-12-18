@@ -202,6 +202,8 @@ pub fn run() {
             desktop::show_main_window(app);
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(
@@ -263,8 +265,6 @@ pub fn run() {
             desktop::main_show,
             desktop::main_toggle,
             updater::get_app_version,
-            updater::check_for_update,
-            updater::download_and_install_update,
             updater::open_release_page
         ]);
 
@@ -307,8 +307,6 @@ pub fn run() {
         notes::notes_update,
         notes::notes_delete,
         updater::get_app_version,
-        updater::check_for_update,
-        updater::download_and_install_update,
         updater::open_release_page
     ]);
 

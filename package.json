@@ -17,6 +17,8 @@
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/plugin-global-shortcut": "^2.4.1",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "@tiptap/extension-placeholder": "^3.35.2",
     "@tiptap/extension-table": "^3.35.2",
     "@tiptap/extension-task-item": "^3.35.2",

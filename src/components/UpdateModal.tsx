@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
 import { AnimatePresence } from "motion/react";
 import { appUpdater, type UpdateInfo, type UpdateProgress } from "../storage";
 import { fmtDateTime } from "../utils";
@@ -39,19 +38,18 @@ function fmtPublishedAt(iso: string | null): string {
 
 function progressLabel(progress: UpdateProgress | null): string {
   if (!progress) return "准备下载…";
-  if (progress.stage === "verifying") return "正在校验安装包 SHA-256…";
-  if (progress.stage === "launching") return "校验通过，正在启动安装程序…";
+  if (progress.stage === "launching") return "下载并校验完成，正在静默安装并重启…";
   const done = fmtBytes(progress.downloaded);
   if (progress.total && progress.total > 0) {
     const pct = Math.min(100, Math.round((progress.downloaded / progress.total) * 100));
-    return `正在下载安装包… ${done} / ${fmtBytes(progress.total)} (${pct}%)`;
+    return `正在下载更新… ${done} / ${fmtBytes(progress.total)} (${pct}%)`;
   }
-  return `正在下载安装包… ${done}`;
+  return `正在下载更新… ${done}`;
 }
 
 function progressPercent(progress: UpdateProgress | null): number {
   if (!progress) return 0;
-  if (progress.stage === "verifying" || progress.stage === "launching") return 100;
+  if (progress.stage === "launching") return 100;
   if (!progress.total || progress.total <= 0) return 0;
   return Math.min(100, Math.round((progress.downloaded / progress.total) * 100));
 }
@@ -88,18 +86,6 @@ export function useAppUpdater(): UpdaterController {
   useEffect(() => {
     if (!appUpdater.available) return;
     appUpdater.getVersion().then(setVersion).catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    if (!appUpdater.available) return;
-    let active = true;
-    const unlistenPromise = listen<UpdateProgress>(appUpdater.EVENT, (e) => {
-      if (active) setProgress(e.payload);
-    });
-    return () => {
-      active = false;
-      unlistenPromise.then((fn) => fn()).catch(() => {});
-    };
   }, []);
 
   const checkNow = useCallback(
@@ -165,9 +151,9 @@ export function useAppUpdater(): UpdaterController {
     if (!info || downloading) return;
     setDownloading(true);
     setError(null);
-    setProgress({ stage: "downloading", downloaded: 0, total: info.asset_size });
+    setProgress({ stage: "downloading", downloaded: 0, total: null });
     try {
-      await appUpdater.downloadAndInstall(info);
+      await appUpdater.downloadAndInstall(info, setProgress);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setError(msg);
@@ -223,7 +209,7 @@ export function UpdateModal({ updater }: { updater: UpdaterController }) {
               >
                 去浏览器下载
               </button>
-              {info.download_url && (
+              {info.can_install && (
                 <button className="btn primary" onClick={() => void installNow()} disabled={downloading}>
                   {downloading ? "更新中…" : "立即更新"}
                 </button>
@@ -235,7 +221,6 @@ export function UpdateModal({ updater }: { updater: UpdaterController }) {
             <span>
               当前版本：<b>v{info.current_version}</b> → 最新版本：<b className="gold">v{info.latest_version}</b>
             </span>
-            {info.asset_size ? <span className="muted small">安装包大小：{fmtBytes(info.asset_size)}</span> : null}
             {info.published_at ? <span className="muted small">发布于：{fmtPublishedAt(info.published_at)}</span> : null}
           </div>
 
@@ -254,9 +239,9 @@ export function UpdateModal({ updater }: { updater: UpdaterController }) {
 
           {error && <div className="update-err">{error}</div>}
 
-          {!info.download_url && (
+          {!info.can_install && (
             <p className="muted small" style={{ marginTop: 10 }}>
-              本次发布未附带可直接运行的 Windows 安装包，请点击「去浏览器下载」手动更新。
+              本次发布未附带可直接自动安装的更新包，请点击「去浏览器下载」手动更新。
             </p>
           )}
         </Modal>
@@ -309,13 +294,12 @@ export function UpdateSettingsCard({ updater }: { updater: UpdaterController }) 
           <div className="update-banner-head">
             <div>
               发现新版本 <b className="gold">v{info.latest_version}</b>
-              {info.asset_size ? <span className="muted small">（{fmtBytes(info.asset_size)}）</span> : null}
             </div>
             <div className="row">
               <button className="btn" onClick={openModal} disabled={downloading}>
                 查看详情
               </button>
-              {info.download_url && (
+              {info.can_install && (
                 <button className="btn primary" onClick={() => void installNow()} disabled={downloading}>
                   {downloading ? "更新中…" : "立即更新"}
                 </button>

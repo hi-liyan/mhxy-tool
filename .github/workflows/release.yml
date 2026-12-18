@@ -74,18 +74,42 @@ jobs:
 
       - name: Build Windows x86-64 installers
         # Tauri's beforeBuildCommand includes TypeScript checking and Vite build.
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build --target x86_64-pc-windows-msvc --bundles 'nsis,msi' -- --locked
 
       - name: Collect installers
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force .release/assets | Out-Null
+          $ver = '${{ steps.version.outputs.version }}'
+          $tag = '${{ steps.version.outputs.tag }}'
           $bundleRoot = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle'
           $exe = @(Get-ChildItem "$bundleRoot/nsis/*.exe")
           $msi = @(Get-ChildItem "$bundleRoot/msi/*.msi")
           if ($exe.Count -ne 1 -or $msi.Count -ne 1) { throw 'Expected one EXE and one MSI installer' }
-          Copy-Item $exe[0].FullName '.release/assets/mhxy-ledger_${{ steps.version.outputs.version }}_windows_x86_64-setup.exe'
-          Copy-Item $msi[0].FullName '.release/assets/mhxy-ledger_${{ steps.version.outputs.version }}_windows_x86_64.msi'
+          $exeAsset = "mhxy-ledger_${ver}_windows_x86_64-setup.exe"
+          $msiAsset = "mhxy-ledger_${ver}_windows_x86_64.msi"
+          Copy-Item $exe[0].FullName ".release/assets/$exeAsset"
+          Copy-Item $msi[0].FullName ".release/assets/$msiAsset"
+          $exeSigPath = "$($exe[0].FullName).sig"
+          if (-not (Test-Path $exeSigPath)) { throw "Missing updater signature: $exeSigPath" }
+          Copy-Item $exeSigPath ".release/assets/$exeAsset.sig"
+          $msiSigPath = "$($msi[0].FullName).sig"
+          if (Test-Path $msiSigPath) { Copy-Item $msiSigPath ".release/assets/$msiAsset.sig" }
+          $latest = [ordered]@{
+            version  = $ver
+            notes    = (Get-Content -Raw -Encoding utf8 '.release/notes.md').Trim()
+            pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            platforms = @{
+              'windows-x86_64' = @{
+                signature = (Get-Content -Raw -Encoding utf8 $exeSigPath).Trim()
+                url       = "https://github.com/$env:GH_REPO/releases/download/$tag/$exeAsset"
+              }
+            }
+          }
+          $latest | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 '.release/assets/latest.json'
           Get-ChildItem .release/assets | ForEach-Object {
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
