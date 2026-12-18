@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { FixedDamageTool } from "../components/FixedDamageTool";
+import { FixedDamageWeaponCompareTool } from "../components/FixedDamageWeaponCompareTool";
 import { FixedDamageGuide } from "../components/FixedDamageGuide";
 import { SectRushGuide } from "../components/SectRushGuide";
 import { CixinTool } from "../components/CixinTool";
@@ -7,13 +8,20 @@ import { CharacterXiulianTool } from "../components/CharacterXiulianTool";
 import { PetXiulianTool } from "../components/PetXiulianTool";
 import { GangSkillTool } from "../components/GangSkillTool";
 
-type ToolKey = "damage" | "characterXiulian" | "petXiulian" | "gangSkill" | "guide" | "sectRush" | "cixin" | "price";
+type ToolKey = "damage" | "weaponCompare" | "characterXiulian" | "petXiulian" | "gangSkill" | "guide" | "sectRush" | "cixin" | "price";
 
 const TOOLS: { key: ToolKey; title: string; desc: string; tag: string; ready: boolean }[] = [
   {
     key: "damage",
     title: "固伤计算器",
     desc: "地府、普陀、无底洞、女儿村对 NPC 的固伤；装备对比、提升收益排序。",
+    tag: "计算",
+    ready: true,
+  },
+  {
+    key: "weaponCompare",
+    title: "固伤武器对比",
+    desc: "输入多把武器的伤害与敏捷，按社区实测公式对齐折算，对比点选与副秒固伤结果。",
     tag: "计算",
     ready: true,
   },
@@ -83,6 +91,7 @@ export default function ToolsPage() {
           </button>
         </div>
         {current.key === "damage" && <FixedDamageTool />}
+        {current.key === "weaponCompare" && <FixedDamageWeaponCompareTool />}
         {current.key === "characterXiulian" && <CharacterXiulianTool />}
         {current.key === "petXiulian" && <PetXiulianTool />}
         {current.key === "gangSkill" && <GangSkillTool />}

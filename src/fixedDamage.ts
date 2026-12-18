@@ -312,6 +312,101 @@ export function marginalGains(key: SkillKey, input: DamageInput): Gain[] {
     .sort((a, b) => b.total - a.total);
 }
 
+export interface WeaponAlignmentRates {
+  dmgPerWeaponPrimary: number;
+  dmgPerWeaponSecondary: number;
+  dmgPerAgiPrimary: number;
+  dmgPerAgiSecondary: number;
+  /** 点选目标：1 点敏捷等效于多少点武器伤害（无武器伤害加成时为 null） */
+  agiToWeaponPrimary: number | null;
+  /** 副秒目标：1 点敏捷等效于多少点武器伤害（无武器副秒加成或秒 1 时为 null） */
+  agiToWeaponSecondary: number | null;
+}
+
+export interface WeaponCompareResult {
+  targets: number;
+  /** 点选对齐后的等效纯武器伤害 */
+  alignedPrimaryDmg: number | null;
+  /** 副秒对齐后的等效纯武器伤害 */
+  alignedSecondaryDmg: number | null;
+  /** 武器自身贡献的点选固伤增量 */
+  deltaPrimary: number;
+  /** 武器自身贡献的每个副秒固伤增量 */
+  deltaSecondary: number;
+  /** 武器自身贡献的单回合总固伤增量 */
+  deltaTotal: number;
+  /** 含角色底子后的最终点选伤害 */
+  finalPrimary: number;
+  /** 含角色底子后的最终每个副秒伤害 */
+  finalSecondary: number;
+  /** 含角色底子后的最终单回合总伤 */
+  finalTotal: number;
+}
+
+/** 计算当前门派与底子条件下，武器伤害与敏捷对点选/副秒的对齐换算比例 */
+export function calcWeaponAlignmentRates(key: SkillKey, baseInput: DamageInput): WeaponAlignmentRates {
+  const n = resolveTargets(key, baseInput);
+  const zeroWeapon: DamageInput = { ...baseInput, weapon: 0, targets: n };
+  const base = raw(key, zeroWeapon, n);
+  const plusDmg = raw(key, { ...zeroWeapon, weapon: 1 }, n);
+  const plusAgi = raw(key, { ...zeroWeapon, agility: zeroWeapon.agility + 1 }, n);
+
+  const dmgPerWeaponPrimary = plusDmg.primary - base.primary;
+  const dmgPerWeaponSecondary = n > 1 ? plusDmg.secondary - base.secondary : 0;
+  const dmgPerAgiPrimary = plusAgi.primary - base.primary;
+  const dmgPerAgiSecondary = n > 1 ? plusAgi.secondary - base.secondary : 0;
+
+  return {
+    dmgPerWeaponPrimary,
+    dmgPerWeaponSecondary,
+    dmgPerAgiPrimary,
+    dmgPerAgiSecondary,
+    agiToWeaponPrimary: dmgPerWeaponPrimary > 1e-9 ? dmgPerAgiPrimary / dmgPerWeaponPrimary : null,
+    agiToWeaponSecondary: dmgPerWeaponSecondary > 1e-9 ? dmgPerAgiSecondary / dmgPerWeaponSecondary : null,
+  };
+}
+
+/** 评估单把武器（伤害 + 敏捷）在指定门派与底子下的对齐等效值、武器增量及最终点选/副秒伤害 */
+export function evaluateFixedDamageWeapon(
+  key: SkillKey,
+  baseInput: DamageInput,
+  weaponDamage: number,
+  weaponAgility: number,
+): WeaponCompareResult {
+  const n = resolveTargets(key, baseInput);
+  const zeroWeapon: DamageInput = { ...baseInput, weapon: 0, targets: n };
+  const withWeapon: DamageInput = {
+    ...baseInput,
+    weapon: weaponDamage,
+    agility: baseInput.agility + weaponAgility,
+    targets: n,
+  };
+
+  const rBase = raw(key, zeroWeapon, n);
+  const rWith = raw(key, withWeapon, n);
+  const rates = calcWeaponAlignmentRates(key, zeroWeapon);
+
+  const deltaPrimary = rWith.primary - rBase.primary;
+  const deltaSecondary = n > 1 ? rWith.secondary - rBase.secondary : 0;
+  const deltaTotal = deltaPrimary + (n > 1 ? deltaSecondary * (n - 1) : 0);
+
+  const finalPrimary = floor0(rWith.primary);
+  const finalSecondary = n > 1 ? floor0(rWith.secondary) : 0;
+
+  return {
+    targets: n,
+    alignedPrimaryDmg: rates.agiToWeaponPrimary !== null ? weaponDamage + weaponAgility * rates.agiToWeaponPrimary : null,
+    alignedSecondaryDmg:
+      rates.agiToWeaponSecondary !== null ? weaponDamage + weaponAgility * rates.agiToWeaponSecondary : null,
+    deltaPrimary,
+    deltaSecondary,
+    deltaTotal,
+    finalPrimary,
+    finalSecondary,
+    finalTotal: finalPrimary + finalSecondary * (n - 1),
+  };
+}
+
 export const FIXED_DAMAGE_SOURCES = [
   {
     title: "233乐园《梦幻西游》固定伤害全门派公式解析（2026-07-11）",

@@ -2,7 +2,16 @@
 // 期望值按 src/fixedDamage.ts 注明来源的公式手算，用来防止系数抄错或写错位置。
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_INPUT, autoTargets, calcFixedDamage, marginalGains, nextTargetLevel, resolveTargets } from "../src/fixedDamage.ts";
+import {
+  DEFAULT_INPUT,
+  autoTargets,
+  calcFixedDamage,
+  calcWeaponAlignmentRates,
+  evaluateFixedDamageWeapon,
+  marginalGains,
+  nextTargetLevel,
+  resolveTargets,
+} from "../src/fixedDamage.ts";
 
 const input = (over) => ({ ...DEFAULT_INPUT, ...over });
 
@@ -113,4 +122,24 @@ test("没点经脉时武器伤害不转固伤，点选附加项照常", () => {
   assert.deepEqual(calcFixedDamage("difu", { ...difu, meridian: false }), { targets: 7, primary: 872, secondary: 520, total: 872 + 520 * 6 });
   // 女儿村未点暗伤：(912.72 − 108.72) × 1.25 × 0.6 + 64 = 667
   assert.deepEqual(calcFixedDamage("nverYuluo", { ...nver, combo: 64, formation: "tian", meridian: false }), { targets: 7, primary: 969, secondary: 667, total: 969 + 667 * 6 });
+});
+
+test("武器对齐换算比例：各门派 1 敏捷等效武器伤害（副秒）", () => {
+  const approx = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} vs ${b}`);
+  approx(calcWeaponAlignmentRates("putuo", input({ skill: 180 })).agiToWeaponSecondary, 0.7 / 0.24);
+  approx(calcWeaponAlignmentRates("wudidong", input({ skill: 140, wudidongSchool: "hunshou" })).agiToWeaponSecondary, 2.8);
+  approx(calcWeaponAlignmentRates("nverYuluo", input({ skill: 160 })).agiToWeaponSecondary, 0.5 / 0.18);
+  approx(calcWeaponAlignmentRates("difu", input({ skill: 150 })).agiToWeaponSecondary, 0.35 / 0.15);
+  assert.equal(calcWeaponAlignmentRates("nverAnqi", input({ skill: 160 })).agiToWeaponSecondary, null);
+});
+
+test("武器对比：普陀 420伤30敏 副秒优于 500伤白板，但点选低于 500伤白板", () => {
+  const base = input({ skill: 150, agility: 800, cultivation: 17, formation: "tian" });
+  const wA = evaluateFixedDamageWeapon("putuo", base, 500, 0);
+  const wB = evaluateFixedDamageWeapon("putuo", base, 420, 30);
+  assert.ok(wB.alignedSecondaryDmg > wA.alignedSecondaryDmg);
+  assert.ok(wB.deltaSecondary > wA.deltaSecondary);
+  assert.ok(wA.deltaPrimary > wB.deltaPrimary);
+  assert.ok(wA.finalPrimary >= wB.finalPrimary);
+  assert.ok(wB.finalSecondary >= wA.finalSecondary);
 });
