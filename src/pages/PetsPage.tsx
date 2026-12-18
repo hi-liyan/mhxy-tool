@@ -368,6 +368,7 @@ export default function PetsPage({
           <div className="char-head-left">
             <h1>召唤兽档案</h1>
             <SegmentedControl
+              layoutId="pet-view-seg"
               value={mode}
               onChange={(v) => setMode(v as ViewMode)}
               options={[

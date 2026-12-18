@@ -342,7 +342,7 @@ export function SegmentedControl<T extends string>({
   options: readonly SegOption<T>[];
   value: T;
   onChange: (next: T) => void;
-  layoutId?: string;
+  layoutId: string;
   className?: string;
 }) {
   return (
@@ -351,7 +351,7 @@ export function SegmentedControl<T extends string>({
         const active = opt.key === value;
         return (
           <button key={opt.key} type="button" className={active ? "active" : ""} onClick={() => onChange(opt.key)}>
-            {active && layoutId && <motion.span className="seg-thumb" layoutId={layoutId} transition={SPRING_SNAP} />}
+            {active && <motion.span className="seg-thumb" layoutId={layoutId} transition={SPRING_SNAP} />}
             <span className="seg-label">{opt.label}</span>
           </button>
         );

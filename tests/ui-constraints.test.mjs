@@ -20,15 +20,22 @@ function walk(dir) {
 const violations = [];
 const datalistRe = /<datalist\b/i;
 const inputListRe = /<input\b[^>]*\blist\s*=/i;
+const segTagRe = /<SegmentedControl\b([\s\S]*?)>/g;
 
 for (const file of walk(SRC_DIR)) {
   const text = fs.readFileSync(file, "utf8");
+  const rel = path.relative(ROOT, file).replace(/\\/g, "/");
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (datalistRe.test(line) || inputListRe.test(line)) {
-      const rel = path.relative(ROOT, file).replace(/\\/g, "/");
       violations.push(`${rel}:${i + 1}: 禁止使用原生 <datalist> 或 <input list="...">，请改用 src/components/ui.tsx 中的 ComboInput`);
+    }
+  }
+  for (const m of text.matchAll(segTagRe)) {
+    if (!/\blayoutId\s*=/.test(m[1])) {
+      const lineNo = text.slice(0, m.index).split(/\r?\n/).length;
+      violations.push(`${rel}:${lineNo}: <SegmentedControl> 必须传入唯一的 layoutId 以启用滑块弹簧动画`);
     }
   }
 }
@@ -38,4 +45,4 @@ if (violations.length > 0) {
   process.exit(1);
 }
 
-console.log("ui-constraints.test.mjs: 前端控件约束检查通过（未发现 <datalist> 或 <input list=...>）");
+console.log("ui-constraints.test.mjs: 前端控件约束检查通过（无 <datalist>，且所有 SegmentedControl 均已配置 layoutId）");
