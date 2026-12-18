@@ -6,6 +6,7 @@ import {
   fetchInMoodBooks,
   fetchInMoodMhxyAssets,
   getInMoodAsset,
+  getInMoodAssetDetail,
   isEquipmentBlank,
   mapInMoodAssetToEquipment,
   prepareCharacterAttrSync,
@@ -14,6 +15,7 @@ import {
   type CharacterAttrSyncPreview,
   type InMoodAccountBook,
   type InMoodAsset,
+  type InMoodAssetRelationItem,
 } from "../inmoodAssets";
 import { useStore } from "../store";
 import type { Account, CharacterProfile } from "../types";
@@ -68,9 +70,28 @@ export function CharacterAssetCard({
   const [estimatedValue, setEstimatedValue] = useState<number>(0);
   const [serverName, setServerName] = useState<string>("");
   const [syncPreview, setSyncPreview] = useState<CharacterAttrSyncPreview | null>(null);
+  const [childRelations, setChildRelations] = useState<InMoodAssetRelationItem[]>([]);
+  const [costTipOpen, setCostTipOpen] = useState(false);
 
   const link = account.assetLink;
   const fetchingEquipRef = useRef<Set<string>>(new Set());
+
+  // 拉取关联角色资产的子资产关系（用于区分召唤兽、其他等成本明细）
+  useEffect(() => {
+    if (!auth || !link?.assetUuid) {
+      setChildRelations([]);
+      return;
+    }
+    let cancelled = false;
+    void getInMoodAssetDetail(auth, link.assetUuid, updateAuthSession)
+      .then((detail) => {
+        if (!cancelled) setChildRelations(detail.childRelations);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [auth, link?.assetUuid, updateAuthSession]);
 
   // 按 uuid 去重汇总已绑定的装备/灵饰资产
   const linkedEquipSummary = useMemo(() => {
@@ -344,10 +365,12 @@ export function CharacterAssetCard({
     setBusy(true);
     try {
       const [charResult, ...equipResults] = await Promise.allSettled([
-        link ? getInMoodAsset(auth, link.assetUuid, updateAuthSession) : Promise.resolve(null),
+        link ? getInMoodAssetDetail(auth, link.assetUuid, updateAuthSession) : Promise.resolve(null),
         ...linkedEquipSummary.uuids.map((uuid) => getInMoodAsset(auth, uuid, updateAuthSession)),
       ]);
-      const latestChar = charResult.status === "fulfilled" ? charResult.value : null;
+      const latestDetail = charResult.status === "fulfilled" ? charResult.value : null;
+      const latestChar = latestDetail?.asset ?? null;
+      if (latestDetail) setChildRelations(latestDetail.childRelations);
       const equipMap = new Map<string, InMoodAsset>();
       for (const r of equipResults) {
         if (r.status === "fulfilled") equipMap.set(r.value.uuid, r.value);
@@ -455,19 +478,91 @@ export function CharacterAssetCard({
 
   if (!auth) return null;
 
-  const hasCharPrice = link?.cachedPurchasePrice !== undefined && Number.isFinite(link.cachedPurchasePrice);
-  const totalCost =
-    hasCharPrice || linkedEquipSummary.hasPrice
-      ? (hasCharPrice ? link!.cachedPurchasePrice! : 0) + linkedEquipSummary.priceSum
-      : undefined;
+  const ARMOR_SLOTS = new Set(["helmet", "necklace", "armor", "belt", "boots"]);
+  const LINGSHI_SLOTS = new Set(["ring", "earring", "bracelet", "pendant"]);
+
+  const costSummary = useMemo(() => {
+    type CatKey = "role" | "weapon" | "armor" | "lingShi" | "pet" | "other";
+    const buckets: Record<CatKey, { label: string; amount: number; count: number; hasPrice: boolean }> = {
+      role: { label: "角色成本", amount: 0, count: 0, hasPrice: false },
+      weapon: { label: "武器成本", amount: 0, count: 0, hasPrice: false },
+      armor: { label: "防具成本", amount: 0, count: 0, hasPrice: false },
+      lingShi: { label: "灵饰成本", amount: 0, count: 0, hasPrice: false },
+      pet: { label: "召唤兽成本", amount: 0, count: 0, hasPrice: false },
+      other: { label: "其他", amount: 0, count: 0, hasPrice: false },
+    };
+
+    if (link) {
+      buckets.role.count = 1;
+      if (link.cachedPurchasePrice !== undefined && Number.isFinite(link.cachedPurchasePrice)) {
+        buckets.role.amount = link.cachedPurchasePrice;
+        buckets.role.hasPrice = true;
+      }
+    }
+
+    const seenUuids = new Set<string>();
+    let extraChildEst = 0;
+    let hasExtraChildEst = false;
+
+    for (const eq of profile.equipments) {
+      if (!eq.inmoodAssetUuid || seenUuids.has(eq.inmoodAssetUuid)) continue;
+      seenUuids.add(eq.inmoodAssetUuid);
+      const cat: CatKey =
+        eq.slot === "weapon" ? "weapon" : LINGSHI_SLOTS.has(eq.slot) ? "lingShi" : "armor";
+      buckets[cat].count += 1;
+      if (eq.cachedPurchasePrice !== undefined && Number.isFinite(eq.cachedPurchasePrice)) {
+        buckets[cat].amount += eq.cachedPurchasePrice;
+        buckets[cat].hasPrice = true;
+      }
+    }
+
+    for (const rel of childRelations) {
+      if (!rel.relatedAssetUuid || seenUuids.has(rel.relatedAssetUuid)) continue;
+      seenUuids.add(rel.relatedAssetUuid);
+
+      let cat: CatKey = "other";
+      if (rel.slotKey === "weapon") cat = "weapon";
+      else if (ARMOR_SLOTS.has(rel.slotKey)) cat = "armor";
+      else if (LINGSHI_SLOTS.has(rel.slotKey) || rel.relatedDomainCategory === "ling_shi") cat = "lingShi";
+      else if (rel.relatedDomainCategory === "equipment") cat = "armor";
+      else if (rel.relationType === "pet" || rel.relatedDomainCategory === "pet") cat = "pet";
+
+      buckets[cat].count += 1;
+      const p = toFiniteNumber(rel.relatedPurchasePrice);
+      if (p !== undefined) {
+        buckets[cat].amount += p;
+        buckets[cat].hasPrice = true;
+      }
+      const est = toFiniteNumber(rel.relatedEstimatedValue ?? undefined);
+      if (est !== undefined) {
+        extraChildEst += est;
+        hasExtraChildEst = true;
+      }
+    }
+
+    const rows = [
+      buckets.role,
+      buckets.weapon,
+      buckets.armor,
+      buckets.lingShi,
+      buckets.pet,
+      buckets.other,
+    ];
+    const hasAnyPrice = rows.some((r) => r.hasPrice);
+    const total = hasAnyPrice ? rows.reduce((s, r) => s + r.amount, 0) : undefined;
+    const totalChildCount = seenUuids.size;
+    return { rows, total, totalChildCount, extraChildEst, hasExtraChildEst };
+  }, [link, profile.equipments, childRelations]);
 
   const hasCharEst = link?.cachedEstimatedValue !== undefined && Number.isFinite(link.cachedEstimatedValue);
   const totalEstimatedValue =
-    hasCharEst || linkedEquipSummary.hasEst
-      ? (hasCharEst ? link!.cachedEstimatedValue! : 0) + linkedEquipSummary.estSum
+    hasCharEst || linkedEquipSummary.hasEst || costSummary.hasExtraChildEst
+      ? (hasCharEst ? link!.cachedEstimatedValue! : 0) +
+        linkedEquipSummary.estSum +
+        costSummary.extraChildEst
       : undefined;
 
-  const hasAnyAsset = Boolean(link) || linkedEquipSummary.count > 0;
+  const hasAnyAsset = Boolean(link) || costSummary.totalChildCount > 0;
 
   return (
     <div className="card" style={{ marginBottom: 14, padding: "10px 16px" }}>
@@ -482,9 +577,43 @@ export function CharacterAssetCard({
                   {link.cachedName || "梦幻西游角色"}（{statusLabel(link.cachedStatus)}）
                 </span>
               )}
-              <span className="small">
-                总成本 <b>{fmtYuan(totalCost)}</b>
-                {linkedEquipSummary.count > 0 && <span className="muted">（含 {linkedEquipSummary.count} 件关联资产）</span>}
+              <span className="small cost-summary-inline">
+                <span>
+                  成本 <b>{fmtYuan(costSummary.total)}</b>
+                </span>
+                <span
+                  className="cost-info-wrap"
+                  onMouseEnter={() => setCostTipOpen(true)}
+                  onMouseLeave={() => setCostTipOpen(false)}
+                >
+                  <button
+                    type="button"
+                    className="cost-info-btn"
+                    aria-label="查看成本明细"
+                    onFocus={() => setCostTipOpen(true)}
+                    onBlur={() => setCostTipOpen(false)}
+                  >
+                    !
+                  </button>
+                  {costTipOpen && (
+                    <div className="cost-breakdown-tip" role="tooltip">
+                      <div className="cost-tip-title">资产成本明细</div>
+                      {costSummary.rows.map((r) => (
+                        <div className="cost-tip-row" key={r.label}>
+                          <span className="cost-tip-label">
+                            {r.label}
+                            {r.count > 0 && <span className="muted">（{r.count}）</span>}
+                          </span>
+                          <b className="num">{r.hasPrice ? fmtYuan(r.amount) : "—"}</b>
+                        </div>
+                      ))}
+                      <div className="cost-tip-foot">
+                        <span>合计</span>
+                        <b className="num">{fmtYuan(costSummary.total)}</b>
+                      </div>
+                    </div>
+                  )}
+                </span>
               </span>
               <span className="small">
                 估值 <b>{fmtYuan(totalEstimatedValue)}</b>

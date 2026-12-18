@@ -6099,6 +6099,76 @@ nav button.active {
   border: 1px solid rgba(184, 135, 58, 0.35);
   background: var(--panel-2);
 }
+.cost-summary-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.cost-info-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.cost-info-btn {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: var(--gold-pale);
+  color: var(--red-dark);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: help;
+}
+.cost-info-btn:hover {
+  background: var(--gold-light);
+}
+.cost-breakdown-tip {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1200;
+  width: 224px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
+.cost-tip-title {
+  font-weight: 700;
+  color: var(--red-dark);
+  padding-bottom: 4px;
+  border-bottom: var(--border-soft);
+}
+.cost-tip-row,
+.cost-tip-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cost-tip-label {
+  color: var(--text);
+}
+.cost-tip-foot {
+  margin-top: 2px;
+  padding-top: 5px;
+  border-top: var(--border-soft);
+  font-weight: 700;
+  color: var(--red-dark);
+}
 /* 梦幻西游装备悬浮属性卡片（参考 InMood 深青蓝面板） */
 .equip-hover-tip {
   position: fixed;

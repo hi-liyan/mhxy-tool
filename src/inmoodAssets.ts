@@ -89,18 +89,56 @@ export async function fetchInMoodMhxyAssets(
   return Array.isArray(res?.items) ? res.items : [];
 }
 
-export async function getInMoodAsset(
+export interface InMoodAssetRelationItem {
+  uuid: string;
+  relatedAssetUuid: string;
+  relatedBizId?: string | null;
+  relatedName: string;
+  relatedStatus: string;
+  relatedPurchasePrice: string | number;
+  relatedEstimatedValue?: string | number | null;
+  relatedDomainCode?: string | null;
+  relatedDomainCategory?: string | null;
+  relationType: string;
+  slotKey: string;
+  source: string;
+  note?: string | null;
+}
+
+export interface InMoodAssetDetail {
+  asset: InMoodAsset;
+  childRelations: InMoodAssetRelationItem[];
+}
+
+export async function getInMoodAssetDetail(
   session: AuthSession,
   uuid: string,
   onSessionUpdated: (s: AuthSession) => void,
-): Promise<InMoodAsset> {
-  const res = await authedFetch<InMoodAsset | { asset: InMoodAsset }>(
+): Promise<InMoodAssetDetail> {
+  const res = await authedFetch<
+    InMoodAsset | { asset: InMoodAsset; childRelations?: InMoodAssetRelationItem[] }
+  >(
     session,
     `/api/assets/${encodeURIComponent(uuid)}`,
     { method: "GET" },
     onSessionUpdated,
   );
-  return "asset" in res && res.asset ? res.asset : (res as InMoodAsset);
+  if ("asset" in res && res.asset) {
+    return {
+      asset: res.asset,
+      childRelations: Array.isArray(res.childRelations) ? res.childRelations : [],
+    };
+  }
+  return { asset: res as InMoodAsset, childRelations: [] };
+}
+
+export async function getInMoodAsset(
+  session: AuthSession,
+  uuid: string,
+  onSessionUpdated: (s: AuthSession) => void,
+): Promise<InMoodAsset> {
+  const detail = await getInMoodAssetDetail(session, uuid, onSessionUpdated);
+  return detail.asset;
 }
 
 function stageToRealm(stage: GrowthStage): string {
