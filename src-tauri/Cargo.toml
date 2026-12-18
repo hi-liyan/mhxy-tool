@@ -1,6 +1,6 @@
 [package]
 name = "mhxy-ledger"
-version = "0.29.1"
+version = "0.30.0"
 description = "梦幻西游刷本记账"
 edition = "2021"
 
