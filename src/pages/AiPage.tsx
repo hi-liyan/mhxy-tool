@@ -30,6 +30,9 @@ const TOOL_LABELS: Record<string, string> = {
   create_note: "新建笔记",
   update_note: "更新笔记",
   delete_note: "删除笔记",
+  calc_character_xiulian: "计算人物修炼花费",
+  calc_pet_xiulian: "计算宠修花费",
+  calc_gang_skill: "计算帮派技能花费",
   get_character_profiles: "查询角色档案",
   update_character_profile: "更新角色档案",
 };
