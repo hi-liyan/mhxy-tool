@@ -140,11 +140,15 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
   const [editingTitle, setEditingTitle] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
+  const messagesContentRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const activeIdRef = useRef<string | null>(activeId);
   activeIdRef.current = activeId;
-  const showScrollBottomRef = useRef(showScrollBottom);
-  showScrollBottomRef.current = showScrollBottom;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  // 是否处于“贴底锁定”状态：仅在可见且用户未主动上滚时自动保持在底部
+  const stickToBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
   // 60fps 流式缓冲：把突发 chunk 平滑拆分输出，避免块状跳变和频繁重渲染
   const streamBufRef = useRef<Map<string, { assistantMsgId: string; pending: string }>>(new Map());
   const streamRafRef = useRef<number | null>(null);
@@ -155,9 +159,21 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
     return map;
   }, []);
 
+  const lockBottom = useCallback(() => {
+    stickToBottomRef.current = true;
+    setShowScrollBottom(false);
+  }, []);
+
+  const snapToBottom = useCallback(() => {
+    const el = messagesRef.current;
+    if (!el || el.clientHeight === 0) return;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+  }, []);
+
   const selectSession = useCallback(async (id: string) => {
     setActiveId(id);
-    setShowScrollBottom(false);
+    lockBottom();
     try {
       localStorage.setItem(ACTIVE_SESSION_KEY, id);
     } catch {
@@ -169,7 +185,7 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
     } catch (e) {
       toast(String(e), "err");
     }
-  }, [toast]);
+  }, [lockBottom, toast]);
 
   const refreshList = useCallback(async (preferredId?: string | null) => {
     const list = await ai.listSessions();
@@ -391,28 +407,51 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
   const live = activeId ? liveBySession[activeId] : undefined;
 
   const scrollToBottom = useCallback(() => {
-    setShowScrollBottom(false);
+    lockBottom();
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, []);
+  }, [lockBottom]);
 
   const handleMessagesScroll = useCallback(() => {
     const el = messagesRef.current;
-    if (!el) return;
+    if (!el || !activeRef.current || el.clientHeight === 0) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    setShowScrollBottom(distance > 80);
+    const prevTop = lastScrollTopRef.current;
+    lastScrollTopRef.current = el.scrollTop;
+    if (distance <= 80) {
+      stickToBottomRef.current = true;
+      setShowScrollBottom(false);
+    } else if (el.scrollTop < prevTop || !stickToBottomRef.current) {
+      // 只有用户向上滚动（或已处于非贴底状态）才解锁，避免布局变化瞬间的高度差误解锁
+      stickToBottomRef.current = false;
+      setShowScrollBottom(true);
+    }
   }, []);
 
   useEffect(() => {
-    if (showScrollBottomRef.current) return;
+    if (!active || !stickToBottomRef.current) return;
+    snapToBottom();
+    const raf = window.requestAnimationFrame(() => {
+      if (activeRef.current && stickToBottomRef.current) {
+        snapToBottom();
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [active, session?.id, session?.messages.length, live?.content, live?.toolCalls.length, snapToBottom]);
+
+  // 监听消息容器与内容区尺寸变化（图片加载、工具卡片展开、窗口缩放、从隐藏切为可见）
+  useEffect(() => {
     const el = messagesRef.current;
-    if (!el) return;
-    // 流式输出时直接贴底，避免连续调用 smooth scroll 互相打断造成抖动
-    if (live?.content) {
-      el.scrollTop = el.scrollHeight;
-    } else {
-      chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [session?.id, session?.messages.length, live?.content, live?.toolCalls.length]);
+    const content = messagesContentRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (activeRef.current && stickToBottomRef.current) {
+        snapToBottom();
+      }
+    });
+    ro.observe(el);
+    if (content) ro.observe(content);
+    return () => ro.disconnect();
+  }, [snapToBottom]);
 
   if (!ai.available) {
     return (
@@ -470,7 +509,7 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
       tool_calls: [],
       created_at: Date.now(),
     };
-    setShowScrollBottom(false);
+    lockBottom();
     setSession((s) => (s ? { ...s, messages: [...s.messages, optimisticMsg] } : s));
     if (!overrideText) {
       setText("");
@@ -490,6 +529,7 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
       const list = await ai.listSessions();
       setSessions(list);
       setActiveId(created.id);
+      lockBottom();
       setSession(created);
       try {
         localStorage.setItem(ACTIVE_SESSION_KEY, created.id);
@@ -768,7 +808,7 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
 
   const regenerateMessage = async (assistantMsgId: string) => {
     if (!session || live) return;
-    setShowScrollBottom(false);
+    lockBottom();
     try {
       await ai.regenerate(session.id, assistantMsgId, builtinNames);
       const updated = await ai.getSession(session.id);
@@ -923,7 +963,8 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
             data-tauri-drag-region="false"
             onScroll={handleMessagesScroll}
           >
-            {session && session.messages.length === 0 && !live && (
+            <div ref={messagesContentRef} className="ai-messages-content">
+              {session && session.messages.length === 0 && !live && (
               <div className="ai-empty">
                 <p>可以直接询问你的刷本收益、点卡成本、历史场次、物品估值、日历提醒或截图分析：</p>
                 <div className="ai-quick-list">
@@ -1015,7 +1056,8 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
                 onPreviewImage={setPreviewImg}
               />
             )}
-            <div ref={chatEndRef} />
+              <div ref={chatEndRef} />
+            </div>
           </div>
 
           <div

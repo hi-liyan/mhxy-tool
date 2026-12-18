@@ -5301,10 +5301,13 @@ nav button.active {
   min-height: 0;
   overflow-y: auto;
   padding: 12px 4px;
+  user-select: text;
+}
+.ai-messages-content {
+  min-height: 100%;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  user-select: text;
 }
 .ai-empty {
   margin: auto 0;
