@@ -192,6 +192,69 @@ export function ClearableInput({
   );
 }
 
+/** 整数数值输入框：聚焦时若当前为 0 则不显示，避免输入出现 "012" */
+export function NumberInput({
+  value,
+  onChange,
+  min = 0,
+  max,
+  className,
+  title,
+  placeholder,
+  disabled,
+}: {
+  value: number;
+  onChange: (n: number) => void;
+  min?: number;
+  max?: number;
+  className?: string;
+  title?: string;
+  placeholder?: string;
+  disabled?: boolean;
+}) {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState("");
+
+  const clamp = (raw: string): number => {
+    const n = Math.trunc(Number(raw));
+    if (!Number.isFinite(n)) return min;
+    const lo = Math.max(min, n);
+    return max !== undefined ? Math.min(max, lo) : lo;
+  };
+
+  return (
+    <input
+      type="number"
+      className={className}
+      title={title}
+      min={min}
+      max={max}
+      placeholder={placeholder}
+      disabled={disabled}
+      value={focused ? draft : String(value)}
+      onFocus={() => {
+        setFocused(true);
+        setDraft(value === 0 ? "" : String(value));
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        if (raw === "") {
+          setDraft("");
+          onChange(min);
+          return;
+        }
+        const normalized = raw.replace(/^0+(\d)/, "$1");
+        setDraft(normalized);
+        onChange(clamp(normalized));
+      }}
+      onBlur={() => {
+        setFocused(false);
+        if (draft === "") onChange(min);
+      }}
+    />
+  );
+}
+
 /** 以"万"为单位的金额输入框 */
 export function WanInput({
   value,
@@ -209,7 +272,11 @@ export function WanInput({
   ref?: Ref<HTMLInputElement>;
 }) {
   const innerRef = useRef<HTMLInputElement>(null);
-  const hasVal = value !== "";
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState("");
+  const justClearedRef = useRef(false);
+  const displayValue = focused ? draft : value;
+  const hasVal = displayValue !== "";
   return (
     <div className={`input-unit ${hasVal ? "has-clear" : ""}`}>
       <input
@@ -217,10 +284,24 @@ export function WanInput({
         type="number"
         min={0}
         step="any"
-        value={value}
+        value={displayValue}
         placeholder={placeholder}
         autoFocus={autoFocus}
-        onChange={(e) => onChange(e.target.value)}
+        onFocus={() => {
+          setFocused(true);
+          if (justClearedRef.current) {
+            justClearedRef.current = false;
+            setDraft("");
+          } else {
+            setDraft(value === "0" ? "" : value);
+          }
+        }}
+        onChange={(e) => {
+          const normalized = e.target.value.replace(/^0+(\d)/, "$1");
+          setDraft(normalized);
+          onChange(normalized);
+        }}
+        onBlur={() => setFocused(false)}
         onKeyDown={(e) => e.key === "Enter" && onEnter?.()}
       />
       {hasVal && (
@@ -231,6 +312,8 @@ export function WanInput({
           aria-label="清空"
           title="清空"
           onClick={() => {
+            justClearedRef.current = true;
+            setDraft("");
             onChange("");
             if (!ref) innerRef.current?.focus();
           }}
