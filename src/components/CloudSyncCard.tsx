@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useStore } from "../store";
+import { useStore, type SyncErrorKind } from "../store";
 import { DEFAULT_API_BASE, type SyncStatus } from "../cloudSync";
 import { Modal, useUi } from "./ui";
 
@@ -15,6 +15,7 @@ export function formatSyncStatusLabel(
   status: SyncStatus,
   pendingCount: number,
   lastSyncedAt?: number | null,
+  errorKind?: SyncErrorKind | null,
 ): string {
   switch (status) {
     case "local":
@@ -28,6 +29,9 @@ export function formatSyncStatusLabel(
     case "pending":
       return `待同步 (${pendingCount})`;
     case "offline":
+      if (errorKind === "server") {
+        return pendingCount > 0 ? `同步失败 (${pendingCount})` : "同步失败";
+      }
       return pendingCount > 0 ? `离线暂存 (${pendingCount})` : "网络离线";
     case "conflict":
       return "版本冲突，请手动同步";
@@ -37,7 +41,7 @@ export function formatSyncStatusLabel(
 }
 
 export function CloudSyncCard() {
-  const { auth, syncStatus, syncError, syncedRevision, lastSyncedAt, pendingCount, login, logout, syncNow } = useStore();
+  const { auth, syncStatus, syncError, syncErrorKind, syncedRevision, lastSyncedAt, pendingCount, login, logout, syncNow } = useStore();
   const { confirm, toast } = useUi();
   const [email, setEmail] = useState(auth?.user.email || "");
   const [password, setPassword] = useState("");
@@ -89,7 +93,7 @@ export function CloudSyncCard() {
       <div className="card-head">
         <h2>云同步与账号</h2>
         <span className="muted small" title={auth ? `内部版本 v${syncedRevision}` : undefined}>
-          {formatSyncStatusLabel(syncStatus, pendingCount, lastSyncedAt)}
+          {formatSyncStatusLabel(syncStatus, pendingCount, lastSyncedAt, syncErrorKind)}
         </span>
       </div>
 

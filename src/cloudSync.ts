@@ -81,6 +81,15 @@ export class AuthExpiredError extends Error {
   }
 }
 
+export class SyncServerError extends Error {
+  status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "SyncServerError";
+    this.status = status;
+  }
+}
+
 export function cloudStateFileName(userId: number): string {
   return `cloud_state_${userId}.json`;
 }
@@ -144,8 +153,8 @@ async function parseApiJson<T>(res: Response): Promise<T> {
   try {
     body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
   } catch {
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
-    throw new Error("服务器返回了无效的 JSON 数据");
+    if (!res.ok) throw new SyncServerError(`HTTP ${res.status}: ${text || res.statusText}`, res.status);
+    throw new SyncServerError("服务器返回了无效的 JSON 数据", res.status);
   }
 
   if (!res.ok || body.success === false) {
@@ -156,7 +165,7 @@ async function parseApiJson<T>(res: Response): Promise<T> {
       `请求失败 (${res.status})`;
     if (res.status === 409) throw new SyncConflictError(msg);
     if (res.status === 401) throw new AuthExpiredError(msg);
-    throw new Error(msg);
+    throw new SyncServerError(msg, res.status);
   }
 
   return ("data" in body ? body.data : body) as T;

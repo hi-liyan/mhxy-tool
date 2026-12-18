@@ -20,6 +20,7 @@ import {
   saveCloudState,
   subscribeCloudEvents,
   SyncConflictError,
+  SyncServerError,
   type AuthSession,
   type CloudState,
   type SyncStatus,
@@ -38,6 +39,8 @@ export interface FirstLoginChoiceState {
   cloudEmpty: boolean;
 }
 
+export type SyncErrorKind = "network" | "server";
+
 interface StoreValue {
   db: DB;
   items: Item[];
@@ -48,6 +51,7 @@ interface StoreValue {
   auth: AuthSession | null;
   syncStatus: SyncStatus;
   syncError: string | null;
+  syncErrorKind: SyncErrorKind | null;
   syncedRevision: number;
   lastSyncedAt: number | null;
   pendingCount: number;
@@ -72,6 +76,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [auth, setAuth] = useState<AuthSession | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("local");
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncErrorKind, setSyncErrorKind] = useState<SyncErrorKind | null>(null);
   const [syncedRevision, setSyncedRevision] = useState<number>(0);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [pendingCount, setPendingCount] = useState<number>(0);
@@ -81,6 +86,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const authRef = useRef<AuthSession | null>(null);
   const cloudStateRef = useRef<CloudState | null>(null);
   const flushingRef = useRef(false);
+  const flushingPromiseRef = useRef<Promise<void> | null>(null);
   const applyingCloudNotesRef = useRef(false);
   const retryTimerRef = useRef<number | null>(null);
   const retryAttemptRef = useRef(0);
@@ -131,8 +137,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setAuth(nextAuth);
   }, []);
 
-  const flushOutbox = useCallback(async (pullIfIdle = false) => {
-    if (flushingRef.current) return;
+  const flushOutbox = useCallback(async (pullIfIdle = false, throwOnError = false) => {
+    if (flushingRef.current) {
+      if (!throwOnError) return;
+      if (flushingPromiseRef.current) {
+        await flushingPromiseRef.current.catch(() => {});
+      }
+      if (flushingRef.current) return;
+    }
     const session = authRef.current;
     const cs = cloudStateRef.current;
     if (!session || !cs) return;
@@ -140,114 +152,134 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     flushingRef.current = true;
     clearRetryTimer();
 
-    try {
-      if (cs.pendingBatches.length > 0) {
-        setSyncStatus("syncing");
-        setSyncError(null);
+    const run = (async () => {
+      try {
+        if (cs.pendingBatches.length > 0) {
+          setSyncStatus("syncing");
+          setSyncError(null);
+          setSyncErrorKind(null);
 
-        while (cs.pendingBatches.length > 0) {
-          const currentSession = authRef.current;
-          if (!currentSession) break;
-          const batch = cs.pendingBatches[0];
+          while (cs.pendingBatches.length > 0) {
+            const currentSession = authRef.current;
+            if (!currentSession) break;
+            const batch = cs.pendingBatches[0];
 
-          const res = await pushSyncOps(
-            currentSession,
-            cs.syncedRevision,
-            batch.opId,
-            batch.ops,
-            updateAuthState,
-          );
-          cs.syncedRevision = res.revision;
-          cs.lastSyncedAt = Date.now();
-          cs.pendingBatches.shift();
-          await saveCloudState(cs);
-          setSyncedRevision(cs.syncedRevision);
-          setLastSyncedAt(cs.lastSyncedAt);
-          setPendingCount(cs.pendingBatches.length);
-        }
-      } else if (pullIfIdle && dirtyBaseSnapshotRef.current === null) {
-        setSyncStatus("syncing");
-        setSyncError(null);
-        const remote = await fetchCloudLedger(session, updateAuthState);
-        if (
-          remote.revision !== cs.syncedRevision &&
-          cs.pendingBatches.length === 0 &&
-          dirtyBaseSnapshotRef.current === null
-        ) {
-          cs.syncedRevision = remote.revision;
-          cs.lastSyncedAt = Date.now();
-          cs.snapshot = remote.ledger;
-          cs.notes = remote.notes;
-          await saveCloudState(cs);
-          await applyCloudNotes(remote.notes);
-          applyActiveDB(remote.ledger);
-          setSyncedRevision(remote.revision);
-          setLastSyncedAt(cs.lastSyncedAt);
-        }
-      }
-
-      retryAttemptRef.current = 0;
-      if (dirtyBaseSnapshotRef.current !== null || cs.pendingBatches.length > 0) {
-        setSyncStatus("pending");
-      } else {
-        setSyncStatus("synced");
-      }
-      setSyncError(null);
-    } catch (e) {
-      if (e instanceof AuthExpiredError) {
-        setSyncStatus("auth_expired");
-        setSyncError(e.message);
-      } else if (e instanceof SyncConflictError) {
-        // 版本冲突：拉取云端最新快照并与待同步队列后的本地状态对比处理
-        try {
-          const currentSession = authRef.current;
-          if (currentSession) {
-            clearDebounceTimer();
-            dirtyBaseSnapshotRef.current = null;
-            const remote = await fetchCloudLedger(currentSession, updateAuthState);
-            const merged = mergeDBs(cs.snapshot, remote.ledger);
-            const localNotes = cs.notes ?? (await notes.list());
-            const mergedNotes = mergeNotes(localNotes, remote.notes);
-            const diffOps = [
-              ...diffDBToSyncOps(remote.ledger, merged),
-              ...diffNotesToSyncOps(remote.notes, mergedNotes),
-            ];
-            cs.syncedRevision = remote.revision;
+            const res = await pushSyncOps(
+              currentSession,
+              cs.syncedRevision,
+              batch.opId,
+              batch.ops,
+              updateAuthState,
+            );
+            cs.syncedRevision = res.revision;
             cs.lastSyncedAt = Date.now();
-            cs.snapshot = merged;
-            cs.notes = mergedNotes;
-            cs.pendingBatches = diffOps.length > 0 ? [{ opId: newOpId(), ops: diffOps, createdAt: Date.now() }] : [];
+            cs.pendingBatches.shift();
             await saveCloudState(cs);
-            await applyCloudNotes(mergedNotes);
-            applyActiveDB(merged);
             setSyncedRevision(cs.syncedRevision);
             setLastSyncedAt(cs.lastSyncedAt);
             setPendingCount(cs.pendingBatches.length);
-
-            if (cs.pendingBatches.length > 0) {
-              setSyncStatus("pending");
-              setSyncError("检测到多端更新，已自动合并并准备重传");
-            } else {
-              setSyncStatus("synced");
-              setSyncError(null);
-            }
           }
-        } catch (inner) {
-          setSyncStatus("conflict");
-          setSyncError(inner instanceof Error ? inner.message : String(inner));
+        } else if (pullIfIdle && dirtyBaseSnapshotRef.current === null) {
+          setSyncStatus("syncing");
+          setSyncError(null);
+          setSyncErrorKind(null);
+          const remote = await fetchCloudLedger(session, updateAuthState);
+          if (
+            remote.revision !== cs.syncedRevision &&
+            cs.pendingBatches.length === 0 &&
+            dirtyBaseSnapshotRef.current === null
+          ) {
+            cs.syncedRevision = remote.revision;
+            cs.lastSyncedAt = Date.now();
+            cs.snapshot = remote.ledger;
+            cs.notes = remote.notes;
+            await saveCloudState(cs);
+            await applyCloudNotes(remote.notes);
+            applyActiveDB(remote.ledger);
+            setSyncedRevision(remote.revision);
+            setLastSyncedAt(cs.lastSyncedAt);
+          }
         }
-      } else {
-        setSyncStatus("offline");
-        setSyncError(e instanceof Error ? e.message : String(e));
-        const delayMs = Math.min(30_000, 2_000 * Math.pow(2, retryAttemptRef.current));
-        retryAttemptRef.current = Math.min(retryAttemptRef.current + 1, 4);
-        retryTimerRef.current = window.setTimeout(() => {
-          void flushOutbox(false);
-        }, delayMs);
+
+        retryAttemptRef.current = 0;
+        if (dirtyBaseSnapshotRef.current !== null || cs.pendingBatches.length > 0) {
+          setSyncStatus("pending");
+        } else {
+          setSyncStatus("synced");
+        }
+        setSyncError(null);
+        setSyncErrorKind(null);
+      } catch (e) {
+        if (e instanceof AuthExpiredError) {
+          setSyncStatus("auth_expired");
+          setSyncError(e.message);
+          setSyncErrorKind(null);
+          if (throwOnError) throw e;
+        } else if (e instanceof SyncConflictError) {
+          // 版本冲突：拉取云端最新快照并与待同步队列后的本地状态对比处理
+          try {
+            const currentSession = authRef.current;
+            if (currentSession) {
+              clearDebounceTimer();
+              dirtyBaseSnapshotRef.current = null;
+              const remote = await fetchCloudLedger(currentSession, updateAuthState);
+              const merged = mergeDBs(cs.snapshot, remote.ledger);
+              const localNotes = cs.notes ?? (await notes.list());
+              const mergedNotes = mergeNotes(localNotes, remote.notes);
+              const diffOps = [
+                ...diffDBToSyncOps(remote.ledger, merged),
+                ...diffNotesToSyncOps(remote.notes, mergedNotes),
+              ];
+              cs.syncedRevision = remote.revision;
+              cs.lastSyncedAt = Date.now();
+              cs.snapshot = merged;
+              cs.notes = mergedNotes;
+              cs.pendingBatches = diffOps.length > 0 ? [{ opId: newOpId(), ops: diffOps, createdAt: Date.now() }] : [];
+              await saveCloudState(cs);
+              await applyCloudNotes(mergedNotes);
+              applyActiveDB(merged);
+              setSyncedRevision(cs.syncedRevision);
+              setLastSyncedAt(cs.lastSyncedAt);
+              setPendingCount(cs.pendingBatches.length);
+
+              if (cs.pendingBatches.length > 0) {
+                setSyncStatus("pending");
+                setSyncError("检测到多端更新，已自动合并并准备重传");
+                setSyncErrorKind(null);
+                if (throwOnError) {
+                  throw new Error("检测到多端更新，已自动合并，请再次点击同步");
+                }
+              } else {
+                setSyncStatus("synced");
+                setSyncError(null);
+                setSyncErrorKind(null);
+              }
+            }
+          } catch (inner) {
+            setSyncStatus("conflict");
+            setSyncError(inner instanceof Error ? inner.message : String(inner));
+            setSyncErrorKind(null);
+            if (throwOnError) throw inner;
+          }
+        } else {
+          setSyncStatus("offline");
+          setSyncError(e instanceof Error ? e.message : String(e));
+          setSyncErrorKind(e instanceof SyncServerError ? "server" : "network");
+          const delayMs = Math.min(30_000, 2_000 * Math.pow(2, retryAttemptRef.current));
+          retryAttemptRef.current = Math.min(retryAttemptRef.current + 1, 4);
+          retryTimerRef.current = window.setTimeout(() => {
+            void flushOutbox(false);
+          }, delayMs);
+          if (throwOnError) throw e;
+        }
+      } finally {
+        flushingRef.current = false;
+        flushingPromiseRef.current = null;
       }
-    } finally {
-      flushingRef.current = false;
-    }
+    })();
+
+    flushingPromiseRef.current = run;
+    await run;
   }, [applyActiveDB, applyCloudNotes, clearDebounceTimer, updateAuthState]);
 
   const commitPendingEdits = useCallback(async (): Promise<boolean> => {
@@ -567,6 +599,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     cloudStateRef.current = null;
     setSyncStatus("local");
     setSyncError(null);
+    setSyncErrorKind(null);
   }, [clearDebounceTimer, updateAuthState]);
 
   const logout = useCallback(async () => {
@@ -582,6 +615,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setLastSyncedAt(null);
     setPendingCount(0);
     setSyncError(null);
+    setSyncErrorKind(null);
     setSyncStatus("local");
     const localDb = await loadDB();
     applyActiveDB(localDb);
@@ -591,7 +625,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!authRef.current) return;
     await commitPendingEdits();
     pendingRemotePullRef.current = false;
-    await flushOutbox(true);
+    await flushOutbox(true, true);
   }, [commitPendingEdits, flushOutbox]);
 
   if (loadError) {
@@ -615,6 +649,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         auth,
         syncStatus,
         syncError,
+        syncErrorKind,
         syncedRevision,
         lastSyncedAt,
         pendingCount,

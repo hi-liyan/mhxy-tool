@@ -50,7 +50,7 @@ export default function App() {
       return s;
     });
   }, []);
-  const { db, saveError, auth, syncStatus, syncedRevision, lastSyncedAt, pendingCount } = useStore();
+  const { db, saveError, auth, syncStatus, syncErrorKind, syncedRevision, lastSyncedAt, pendingCount } = useStore();
   const { toast } = useUi();
   const now = useNow(1000);
   const active = db.sessions.find((s) => s.endAt === null);
@@ -143,7 +143,7 @@ export default function App() {
             }}
             title={auth ? `账号：${auth.user.email}（内部版本 v${syncedRevision}）` : "点击前往登录开启云同步"}
           >
-            {formatSyncStatusLabel(syncStatus, pendingCount, lastSyncedAt)}
+            {formatSyncStatusLabel(syncStatus, pendingCount, lastSyncedAt, syncErrorKind)}
           </button>
           {saveError && <div className="save-err">保存失败：{saveError}</div>}
         </div>
