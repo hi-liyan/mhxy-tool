@@ -31,7 +31,7 @@ import {
 } from "../characterData";
 import { CharacterAssetCard } from "../components/CharacterAssetCard";
 import { EquipmentHoverTooltip, type EquipmentTooltipState } from "../components/EquipmentHoverTooltip";
-import { Field, Modal, NumberInput, SegmentedControl, TabBar, useCollapsibleHeader, useUi, WanInput } from "../components/ui";
+import { Field, Modal, NumberInput, SegmentedControl, TabBar, useUi, WanInput } from "../components/ui";
 import { ROLE_OPTIONS, resolveRoleAvatar, resolveRoleName, resolveRoleSkillIcon } from "../cbgIcons";
 import { resolveEquipmentIcon } from "../equipmentIcons";
 import { resolvePetAvatar } from "../petIcons";
@@ -173,7 +173,6 @@ export default function CharactersPage({
   const [mode, setMode] = useState<ViewMode>("overview");
   const [selectedId, setSelectedId] = useState<string>(() => db.accounts[0]?.id ?? "");
   const [tab, setTab] = useState<DetailTab>("basic");
-  const headerScroll = useCollapsibleHeader(`${mode}:${selectedId}`);
 
   // 弹窗状态：装备编辑、复制模板
   const [editingSlot, setEditingSlot] = useState<EquipmentSlot | null>(null);
@@ -452,6 +451,11 @@ export default function CharactersPage({
             />
           </div>
           <div className="actions">
+            {mode === "detail" && (
+              <button type="button" className="btn" onClick={() => setCopyOpen(true)} disabled={db.accounts.length < 2}>
+                从其他号复制
+              </button>
+            )}
             <button type="button" className="btn" onClick={onGoAccounts}>
               管理多开账号
             </button>
@@ -459,42 +463,40 @@ export default function CharactersPage({
         </div>
 
         {mode === "detail" && (
-          <div className="card char-account-bar">
-            <SegmentedControl
-              layoutId="char-acc-seg"
-              value={currentAccount?.id ?? ""}
-              onChange={setSelectedId}
-              options={db.accounts.map((acc) => {
-                const nick = acc.profile?.basic.nickname ? `(${acc.profile.basic.nickname})` : "";
-                const sectText = acc.profile?.basic.sect ? `·${shortSect(acc.profile.basic.sect)}` : "";
-                const lvText = acc.profile?.basic.level ? ` ${acc.profile.basic.level}` : "";
-                const avatar = resolveRoleAvatar(acc.profile, "small");
-                return {
-                  key: acc.id,
-                  label: (
-                    <span className="char-seg-acc">
-                      {avatar && <img className="char-avatar-xs" src={avatar} alt="" />}
-                      <span>{`${acc.name}${nick}${sectText}${lvText}`}</span>
-                    </span>
-                  ),
-                };
-              })}
-            />
-            <div className="actions">
-              <button type="button" className="btn" onClick={() => setCopyOpen(true)} disabled={db.accounts.length < 2}>
-                从其他号复制
-              </button>
+          <>
+            <div className="card char-account-bar">
+              <SegmentedControl
+                layoutId="char-acc-seg"
+                value={currentAccount?.id ?? ""}
+                onChange={setSelectedId}
+                options={db.accounts.map((acc) => {
+                  const nick = acc.profile?.basic.nickname ? `(${acc.profile.basic.nickname})` : "";
+                  const sectText = acc.profile?.basic.sect ? `·${shortSect(acc.profile.basic.sect)}` : "";
+                  const lvText = acc.profile?.basic.level ? ` ${acc.profile.basic.level}` : "";
+                  const avatar = resolveRoleAvatar(acc.profile, "small");
+                  return {
+                    key: acc.id,
+                    label: (
+                      <span className="char-seg-acc">
+                        {avatar && <img className="char-avatar-xs" src={avatar} alt="" />}
+                        <span>{`${acc.name}${nick}${sectText}${lvText}`}</span>
+                      </span>
+                    ),
+                  };
+                })}
+              />
             </div>
-          </div>
+            {currentAccount && (
+              <div className="char-top-meta">
+                <CharacterAssetCard account={currentAccount} profile={profile} />
+              </div>
+            )}
+            <TabBar tabs={DETAIL_TABS} value={tab} onChange={setTab} />
+          </>
         )}
       </div>
 
-      <div
-        className="char-scroll-body"
-        ref={mode === "detail" ? headerScroll.scrollRef : undefined}
-        onScroll={mode === "detail" ? headerScroll.onScroll : undefined}
-        onWheel={mode === "detail" ? headerScroll.onWheel : undefined}
-      >
+      <div className="char-scroll-body">
         <div className="char-scroll-inner">
       {mode === "overview" ? (
         <div className="card">
@@ -586,74 +588,7 @@ export default function CharactersPage({
           </div>
         </div>
       ) : (
-        <>
-          <div className={`char-meta-collapse${headerScroll.collapsed ? " is-collapsed" : ""}`}>
-            <div className="char-meta-collapse-inner">
-              {/* 角色摘要条（与总览列表保持一致的关键指标） */}
-              <div className="card" style={{ padding: "8px 14px" }}>
-            <div className="table-wrap">
-              <table className="table char-overview-table">
-                <thead>
-                  <tr>
-                    <th>等级</th>
-                    <th>门派</th>
-                    <th>阶段</th>
-                    <th title="攻击 / 法术 / 防御 / 抗法修炼">人物四修</th>
-                    <th title="攻击 / 法术 / 防御 / 抗法修炼">宠修</th>
-                    <th>强身/强壮/神速</th>
-                    <th>乾元丹</th>
-                    <th>三界功绩</th>
-                    <th>储备金</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>{profile.basic.level > 0 ? `${profile.basic.level} 级` : <span className="muted">未填</span>}</td>
-                    <td>{profile.basic.sect ? shortSect(profile.basic.sect) : <span className="muted">—</span>}</td>
-                    <td>{stageLabel(profile.basic.stage)}</td>
-                    <td className="mono">
-                      {profile.charCultivation.attack}/{profile.charCultivation.magic}/{profile.charCultivation.defense}/
-                      {profile.charCultivation.magicDefense}
-                      <span className="muted small"> (限{cCap})</span>
-                    </td>
-                    <td className="mono">
-                      {profile.petCultivation.attack}/{profile.petCultivation.magic}/{profile.petCultivation.defense}/
-                      {profile.petCultivation.magicDefense}
-                    </td>
-                    <td className="mono">
-                      {profile.gangSkills.qiangShen}/{profile.gangSkills.qiangZhuang}/{profile.gangSkills.shenSu}
-                    </td>
-                    <td>
-                      {profile.meridian.danCount}/{danCap}
-                    </td>
-                    <td>
-                      <span className={profile.basic.sanJie < 500 ? "loss" : ""}>
-                        {profile.basic.sanJie} / {profile.basic.sanJieCap}
-                      </span>
-                    </td>
-                    <td>{fmtCoin(profile.basic.reserveCoin)}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-              {/* InMood 资产关联 */}
-              <CharacterAssetCard account={currentAccount} profile={profile} />
-            </div>
-          </div>
-
-          {/* 模块选项卡（吸顶） */}
-          <div className={`char-sticky-tabs${headerScroll.collapsed ? " is-stuck" : ""}`}>
-            <TabBar tabs={DETAIL_TABS} value={tab} onChange={setTab} />
-            {headerScroll.collapsed && (
-              <button type="button" className="char-expand-meta-btn" onClick={headerScroll.expand}>
-                展开概览 ▾
-              </button>
-            )}
-          </div>
-
-          <div className="char-tab-body">
+        <div className="char-tab-body">
 
           {tab === "basic" && (
             <div className="grid-2">
@@ -1636,8 +1571,7 @@ export default function CharactersPage({
               </div>
             );
           })()}
-          </div>
-        </>
+        </div>
       )}
         </div>
       </div>
