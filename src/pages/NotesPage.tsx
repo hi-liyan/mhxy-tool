@@ -1055,11 +1055,11 @@ export default function NotesPage({
                 {isSelectedLocked ? (
                   <div className="notes-editor-empty">
                     <div style={{ fontSize: 28 }}>🔒</div>
-                    <div><strong>这是一条端到端加密的加密笔记</strong></div>
+                    <div><strong>此笔记已加密锁定</strong></div>
                     <p className="muted small" style={{ maxWidth: 380, textAlign: "center" }}>
                       {vault.available
-                        ? "本地与云端仅保存密文。请输入 Bitwarden 主密码从自部署 Vaultwarden 获取密钥后在内存中解密查看。"
-                        : "加密笔记加解密需在桌面端应用中使用，浏览器预览模式暂不支持。"}
+                        ? "内容已加密保护，解锁后才可查看和编辑。请输入主密码继续。"
+                        : "加密笔记的查看与编辑需在桌面端应用中使用。"}
                     </p>
                     {vault.available && (
                       <button
