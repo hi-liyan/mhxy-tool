@@ -123,7 +123,12 @@ export function normalize(raw: Partial<DB>): DB {
     sessions: Array.isArray(raw.sessions)
       ? raw.sessions.map((s) => ({ ...s, drops: s.drops ?? [], note: s.note ?? "", pointsOverride: s.pointsOverride ?? null }))
       : [],
-    todos: Array.isArray(raw.todos) ? raw.todos : [],
+    todos: Array.isArray(raw.todos)
+      ? raw.todos.map((t) => ({
+          ...t,
+          kind: t.kind === "note" ? "note" : "reminder",
+        }))
+      : [],
     itemPriceHistory,
   };
 }

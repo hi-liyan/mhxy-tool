@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Session, TodoItem } from "../types";
+import type { Session, TodoItem, TodoKind } from "../types";
 import { useStore } from "../store";
 import { profitTone, useUi } from "../components/ui";
 import { fmtCoin, fmtDayLabel, fmtDuration, fmtTime, parseDateKey, sessionStats, sumStats, toDateKey, uid } from "../utils";
@@ -15,6 +15,10 @@ function fmtCalCoin(n: number): string {
   return `${sign}${Math.round(a)}`;
 }
 
+function todoKindOf(t: TodoItem): TodoKind {
+  return t.kind === "note" ? "note" : "reminder";
+}
+
 export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessionId: string) => void }) {
   const { db, update } = useStore();
   const { toast } = useUi();
@@ -23,7 +27,8 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
     const d = new Date();
     return { y: d.getFullYear(), m: d.getMonth() };
   });
-  const [selectedKey, setSelectedKey] = useState(todayKey);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [draftKind, setDraftKind] = useState<TodoKind>("reminder");
   const [todoText, setTodoText] = useState("");
   const [focusTodoId, setFocusTodoId] = useState<string | null>(null);
 
@@ -39,6 +44,15 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
       clearTimeout(timer);
     };
   }, [focusTodoId, selectedKey]);
+
+  useEffect(() => {
+    if (!selectedKey) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectedKey(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedKey]);
 
   const ended = useMemo(() => db.sessions.filter((s) => s.endAt !== null), [db.sessions]);
 
@@ -61,16 +75,21 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
     return map;
   }, [ended]);
 
-  // 按日索引待办
+  // 按日索引提醒事项与备注项
   const todoMap = useMemo(() => {
-    const map = new Map<string, TodoItem[]>();
+    const map = new Map<string, { reminders: TodoItem[]; notes: TodoItem[] }>();
     for (const t of db.todos) {
-      const list = map.get(t.date) ?? [];
-      list.push(t);
-      map.set(t.date, list);
+      let bucket = map.get(t.date);
+      if (!bucket) {
+        bucket = { reminders: [], notes: [] };
+        map.set(t.date, bucket);
+      }
+      if (todoKindOf(t) === "note") bucket.notes.push(t);
+      else bucket.reminders.push(t);
     }
-    for (const list of map.values()) {
-      list.sort((a, b) => Number(a.done) - Number(b.done) || b.createdAt - a.createdAt);
+    for (const bucket of map.values()) {
+      bucket.reminders.sort((a, b) => Number(a.done) - Number(b.done) || b.createdAt - a.createdAt);
+      bucket.notes.sort((a, b) => b.createdAt - a.createdAt);
     }
     return map;
   }, [db.todos]);
@@ -101,10 +120,11 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
   const goToday = () => {
     const d = new Date();
     setMonth({ y: d.getFullYear(), m: d.getMonth() });
-    setSelectedKey(toDateKey(d.getTime()));
+    if (selectedKey !== null) setSelectedKey(toDateKey(d.getTime()));
   };
 
-  const addTodo = () => {
+  const addEntry = () => {
+    if (!selectedKey) return;
     const text = todoText.trim();
     if (!text) return;
     update((d) => {
@@ -114,10 +134,11 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
         text,
         done: false,
         createdAt: Date.now(),
+        kind: draftKind,
       });
     });
     setTodoText("");
-    toast("已添加待办");
+    toast(draftKind === "note" ? "已添加备注" : "已添加提醒");
   };
 
   const toggleTodo = (id: string) =>
@@ -131,10 +152,13 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
       d.todos = d.todos.filter((x) => x.id !== id);
     });
 
-  const selectedDay = dayData.get(selectedKey);
-  const selectedTodos = todoMap.get(selectedKey) ?? [];
-  const selectedLabel = fmtDayLabel(parseDateKey(selectedKey).getTime());
-  const pendingTotal = db.todos.filter((t) => !t.done).length;
+  const selectedDay = selectedKey ? dayData.get(selectedKey) : undefined;
+  const selectedBucket = selectedKey ? todoMap.get(selectedKey) : undefined;
+  const selectedReminders = selectedBucket?.reminders ?? [];
+  const selectedNotes = selectedBucket?.notes ?? [];
+  const selectedLabel = selectedKey ? fmtDayLabel(parseDateKey(selectedKey).getTime()) : null;
+  const pendingTotal = db.todos.filter((t) => todoKindOf(t) === "reminder" && !t.done).length;
+  const maxVisiblePerCell = selectedKey ? 3 : 4;
 
   return (
     <div className="page">
@@ -143,17 +167,23 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
         <div className="actions">
           <div className="cal-legend">
             <span className="cal-leg-item">
-              <i className="cal-leg-dot todo" /> 待办事项
+              <i className="cal-leg-dot remind" /> 提醒事项
             </span>
             <span className="cal-leg-item">
-              <i className="cal-leg-dot sess" /> 游玩场次（点击看明细）
+              <i className="cal-leg-dot note" /> 备注项
+            </span>
+            <span className="cal-leg-item">
+              <i className="cal-leg-dot sess" /> 盈利场次
+            </span>
+            <span className="cal-leg-item">
+              <i className="cal-leg-dot loss" /> 亏损场次
             </span>
           </div>
-          {pendingTotal > 0 && <span className="chip static">未完成待办 {pendingTotal}</span>}
+          {pendingTotal > 0 && <span className="chip static">未完成提醒 {pendingTotal}</span>}
         </div>
       </div>
 
-      <div className="cal-page-layout">
+      <div className={`cal-page-layout ${selectedKey ? "has-detail" : ""}`}>
         <section className="card cal-board" style={{ marginBottom: 0 }}>
           <div className="cal-head">
             <div className="cal-nav">
@@ -183,21 +213,25 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
           <div className="cal-grid">
             {cells.map((c) => {
               const info = dayData.get(c.key);
-              const todos = todoMap.get(c.key) ?? [];
+              const bucket = todoMap.get(c.key);
+              const reminders = bucket?.reminders ?? [];
+              const notes = bucket?.notes ?? [];
               const profit = info?.stats.profit ?? 0;
-              // 格子内先放待办（朱红/完成绿），再放场次（青绿/金），最多显示 3 条防止过高
+              // 格子内依次展示：提醒事项（蓝）、备注项（浅紫）、游玩场次（绿盈/红亏）
               const items: (
-                | { kind: "todo"; id: string; text: string; done: boolean }
+                | { kind: "reminder"; id: string; text: string; done: boolean }
+                | { kind: "note"; id: string; text: string }
                 | { kind: "sess"; id: string; text: string; profit: number }
               )[] = [
-                ...todos.map((t) => ({ kind: "todo" as const, id: t.id, text: t.text, done: t.done })),
+                ...reminders.map((t) => ({ kind: "reminder" as const, id: t.id, text: t.text, done: t.done })),
+                ...notes.map((t) => ({ kind: "note" as const, id: t.id, text: t.text })),
                 ...(info?.sessions.map((s) => {
                   const st = sessionStats(s);
                   const title = s.note.trim() || fmtTime(s.startAt);
                   return { kind: "sess" as const, id: s.id, text: `${title} ${fmtCalCoin(st.profit)}`, profit: st.profit };
                 }) ?? []),
               ];
-              const visible = items.slice(0, 3);
+              const visible = items.slice(0, maxVisiblePerCell);
               const more = items.length - visible.length;
 
               return (
@@ -206,8 +240,10 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
                   role="button"
                   tabIndex={0}
                   className={`cal-cell ${c.inMonth ? "" : "out"} ${c.key === todayKey ? "today" : ""} ${c.key === selectedKey ? "selected" : ""}`}
-                  onClick={() => setSelectedKey(c.key)}
-                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setSelectedKey(c.key)}
+                  onClick={() => setSelectedKey((cur) => (cur === c.key ? null : c.key))}
+                  onKeyDown={(e) =>
+                    (e.key === "Enter" || e.key === " ") && setSelectedKey((cur) => (cur === c.key ? null : c.key))
+                  }
                 >
                   <div className="cal-cell-top">
                     <span className="cal-num">{c.day}</span>
@@ -215,11 +251,24 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
                   </div>
                   <div className="cal-events">
                     {visible.map((it) =>
-                      it.kind === "todo" ? (
+                      it.kind === "reminder" ? (
                         <button
                           key={it.id}
-                          className={`cal-pill todo ${it.done ? "done" : ""}`}
-                          title={`点击定位待办：${it.text}`}
+                          className={`cal-pill remind ${it.done ? "done" : ""}`}
+                          title={`点击定位提醒：${it.text}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedKey(c.key);
+                            setFocusTodoId(it.id);
+                          }}
+                        >
+                          {it.text}
+                        </button>
+                      ) : it.kind === "note" ? (
+                        <button
+                          key={it.id}
+                          className="cal-pill note"
+                          title={`点击定位备注：${it.text}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             setSelectedKey(c.key);
@@ -250,83 +299,142 @@ export default function CalendarPage({ onOpenSession }: { onOpenSession: (sessio
           </div>
         </section>
 
-        <aside className="card cal-detail" style={{ marginBottom: 0 }}>
-          <div className="cal-day-head">
-            <div>
-              <b>{selectedLabel.title}</b> <span className="muted small">{selectedLabel.sub}</span>
-            </div>
-            {selectedDay ? (
-              <span className="small">
-                {selectedDay.sessions.length} 场 ·{" "}
-                <b className={profitTone(selectedDay.stats.profit)}>
-                  {selectedDay.stats.profit > 0 ? "+" : ""}
-                  {fmtCoin(selectedDay.stats.profit)}
-                </b>
-              </span>
-            ) : (
-              <span className="muted small">无刷本记录</span>
-            )}
-          </div>
-
-          <div className="cal-sec-title todo">待办事项（{selectedTodos.length}）</div>
-          <div className="cal-todo-add">
-            <input
-              placeholder="添加该日待办（回车保存）…"
-              value={todoText}
-              onChange={(e) => setTodoText(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && addTodo()}
-            />
-            <button className="btn primary" onClick={addTodo} disabled={!todoText.trim()}>
-              添加
-            </button>
-          </div>
-
-          <div className="cal-todos">
-            {selectedTodos.length === 0 ? (
-              <div className="muted small cal-empty">这一天还没有待办事项</div>
-            ) : (
-              selectedTodos.map((t) => (
-                <div key={t.id} id={`todo-${t.id}`} className={`cal-todo ${t.done ? "done" : ""} ${focusTodoId === t.id ? "highlight" : ""}`}>
-                  <label>
-                    <input type="checkbox" checked={t.done} onChange={() => toggleTodo(t.id)} />
-                    <span>{t.text}</span>
-                  </label>
-                  <button className="icon-btn del" onClick={() => removeTodo(t.id)} title="删除待办" aria-label="删除待办">
-                    ✕
-                  </button>
+        {selectedKey && selectedLabel && (
+          <aside className="card cal-detail" style={{ marginBottom: 0 }}>
+            <div className="cal-day-head">
+              <div className="cal-day-head-info">
+                <div>
+                  <b>{selectedLabel.title}</b> <span className="muted small">{selectedLabel.sub}</span>
                 </div>
-              ))
-            )}
-          </div>
-
-          <div className="cal-sec-title sess">当日场次（{selectedDay?.sessions.length ?? 0}）</div>
-          {!selectedDay ? (
-            <div className="muted small cal-empty">当日没有刷本记录</div>
-          ) : (
-            <div className="cal-sessions">
-              {selectedDay.sessions.map((s) => {
-                const st = sessionStats(s);
-                return (
-                  <button key={s.id} className="cal-sess-card" onClick={() => onOpenSession(s.id)} title="点击跳转到历史记录查看并编辑明细">
-                    <div className="cal-sess-top">
-                      <span className="cal-sess-time">
-                        {fmtTime(s.startAt)}–{fmtTime(s.endAt!)}
-                      </span>
-                      <span className="muted small">
-                        {fmtDuration(st.duration)} · {s.accounts.length}号
-                      </span>
-                      <b className={`num ${profitTone(st.profit)}`}>
-                        {st.profit > 0 ? "+" : ""}
-                        {fmtCoin(st.profit)}
-                      </b>
-                    </div>
-                    {s.note.trim() && <div className="cal-sess-note">{s.note}</div>}
-                  </button>
-                );
-              })}
+                {selectedDay ? (
+                  <span className="small">
+                    {selectedDay.sessions.length} 场 ·{" "}
+                    <b className={profitTone(selectedDay.stats.profit)}>
+                      {selectedDay.stats.profit > 0 ? "+" : ""}
+                      {fmtCoin(selectedDay.stats.profit)}
+                    </b>
+                  </span>
+                ) : (
+                  <span className="muted small">无刷本记录</span>
+                )}
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setSelectedKey(null)}
+                title="关闭面板 (Esc)"
+                aria-label="关闭当日详情"
+              >
+                ✕
+              </button>
             </div>
-          )}
-        </aside>
+
+            <div className="cal-kind-tabs">
+              <button
+                type="button"
+                className={`cal-kind-btn remind ${draftKind === "reminder" ? "active" : ""}`}
+                onClick={() => setDraftKind("reminder")}
+              >
+                提醒事项
+              </button>
+              <button
+                type="button"
+                className={`cal-kind-btn note ${draftKind === "note" ? "active" : ""}`}
+                onClick={() => setDraftKind("note")}
+              >
+                备注项
+              </button>
+            </div>
+
+            <div className="cal-todo-add">
+              <input
+                placeholder={draftKind === "note" ? "添加该日备注（回车保存）…" : "添加该日提醒（回车保存）…"}
+                value={todoText}
+                onChange={(e) => setTodoText(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && addEntry()}
+              />
+              <button className="btn primary" onClick={addEntry} disabled={!todoText.trim()}>
+                添加
+              </button>
+            </div>
+
+            <div className="cal-sec-title remind">提醒事项（{selectedReminders.length}）</div>
+            <div className="cal-todos">
+              {selectedReminders.length === 0 ? (
+                <div className="muted small cal-empty">这一天还没有提醒事项</div>
+              ) : (
+                selectedReminders.map((t) => (
+                  <div
+                    key={t.id}
+                    id={`todo-${t.id}`}
+                    className={`cal-todo remind ${t.done ? "done" : ""} ${focusTodoId === t.id ? "highlight" : ""}`}
+                  >
+                    <label>
+                      <input type="checkbox" checked={t.done} onChange={() => toggleTodo(t.id)} />
+                      <span>{t.text}</span>
+                    </label>
+                    <button className="icon-btn del" onClick={() => removeTodo(t.id)} title="删除提醒" aria-label="删除提醒">
+                      ✕
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="cal-sec-title note">备注项（{selectedNotes.length}）</div>
+            <div className="cal-todos">
+              {selectedNotes.length === 0 ? (
+                <div className="muted small cal-empty">这一天还没有备注项</div>
+              ) : (
+                selectedNotes.map((t) => (
+                  <div
+                    key={t.id}
+                    id={`todo-${t.id}`}
+                    className={`cal-todo note ${focusTodoId === t.id ? "highlight" : ""}`}
+                  >
+                    <span className="cal-todo-note-text">{t.text}</span>
+                    <button className="icon-btn del" onClick={() => removeTodo(t.id)} title="删除备注" aria-label="删除备注">
+                      ✕
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="cal-sec-title sess">当日场次（{selectedDay?.sessions.length ?? 0}）</div>
+            {!selectedDay ? (
+              <div className="muted small cal-empty">当日没有刷本记录</div>
+            ) : (
+              <div className="cal-sessions">
+                {selectedDay.sessions.map((s) => {
+                  const st = sessionStats(s);
+                  return (
+                    <button
+                      key={s.id}
+                      className={`cal-sess-card ${st.profit < 0 ? "loss" : ""}`}
+                      onClick={() => onOpenSession(s.id)}
+                      title="点击跳转到历史记录查看并编辑明细"
+                    >
+                      <div className="cal-sess-top">
+                        <span className="cal-sess-time">
+                          {fmtTime(s.startAt)}–{fmtTime(s.endAt!)}
+                        </span>
+                        <span className="muted small">
+                          {fmtDuration(st.duration)} · {s.accounts.length}号
+                        </span>
+                        <b className={`num ${profitTone(st.profit)}`}>
+                          {st.profit > 0 ? "+" : ""}
+                          {fmtCoin(st.profit)}
+                        </b>
+                      </div>
+                      {s.note.trim() && <div className="cal-sess-note">{s.note}</div>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </aside>
+        )}
       </div>
     </div>
   );

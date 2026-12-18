@@ -23,6 +23,11 @@
   /* 盈亏：翠绿 / 朱红 */
   --gain: #2e7d4b;
   --loss: #c0392b;
+  /* 日历条目：提醒蓝 / 备注浅紫 */
+  --cal-remind: #2563eb;
+  --cal-remind-dark: #1d4ed8;
+  --cal-note: #8b5cf6;
+  --cal-note-dark: #6d28d9;
   /* 圆角与边框 */
   --radius-sm: 10px;
   --radius: 14px;
@@ -4599,17 +4604,26 @@ nav button.active {
   border-radius: 50%;
   display: inline-block;
 }
-.cal-leg-dot.todo {
-  background: var(--red);
+.cal-leg-dot.remind {
+  background: var(--cal-remind);
+}
+.cal-leg-dot.note {
+  background: var(--cal-note);
 }
 .cal-leg-dot.sess {
   background: var(--gain);
 }
+.cal-leg-dot.loss {
+  background: var(--loss);
+}
 .cal-page-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(240px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   align-items: start;
+}
+.cal-page-layout.has-detail {
+  grid-template-columns: minmax(0, 1.45fr) minmax(270px, 340px);
 }
 .cal-head {
   display: flex;
@@ -4648,13 +4662,17 @@ nav button.active {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  min-height: 68px;
-  padding: 4px 5px;
+  min-height: 96px;
+  padding: 6px 7px;
   border-radius: var(--radius-sm);
   border: var(--border-soft);
   background: var(--input);
   cursor: pointer;
   transition: border-color var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out);
+}
+.cal-page-layout.has-detail .cal-cell {
+  min-height: 82px;
+  padding: 5px 6px;
 }
 .cal-cell:hover {
   border-color: rgba(184, 135, 58, 0.45);
@@ -4710,20 +4728,29 @@ nav button.active {
   border: none;
   font-variant-numeric: tabular-nums;
 }
-.cal-pill.todo {
-  background: rgba(184, 50, 42, 0.12);
-  color: var(--red-dark);
-  border-left: 2px solid var(--red);
+.cal-pill.remind {
+  background: rgba(37, 99, 235, 0.11);
+  color: var(--cal-remind-dark);
+  border-left: 2px solid var(--cal-remind);
   transition: background var(--t-fast) var(--ease-out);
 }
-.cal-pill.todo:hover {
-  background: rgba(184, 50, 42, 0.22);
+.cal-pill.remind:hover {
+  background: rgba(37, 99, 235, 0.2);
 }
-.cal-pill.todo.done {
+.cal-pill.remind.done {
   background: rgba(140, 106, 71, 0.1);
   color: var(--muted);
   border-left-color: var(--muted);
   text-decoration: line-through;
+}
+.cal-pill.note {
+  background: rgba(139, 92, 246, 0.12);
+  color: var(--cal-note-dark);
+  border-left: 2px solid var(--cal-note);
+  transition: background var(--t-fast) var(--ease-out);
+}
+.cal-pill.note:hover {
+  background: rgba(139, 92, 246, 0.22);
 }
 .cal-pill.sess {
   background: rgba(46, 125, 75, 0.12);
@@ -4744,19 +4771,35 @@ nav button.active {
   color: var(--muted);
   padding-left: 2px;
 }
+@keyframes calPanelIn {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
 .cal-detail {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  animation: calPanelIn var(--t-norm) var(--ease-out);
 }
 .cal-day-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
   padding-bottom: 6px;
   border-bottom: var(--border-soft);
+}
+.cal-day-head-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 .cal-sec-title {
   font-size: 12px;
@@ -4772,17 +4815,49 @@ nav button.active {
   height: 6px;
   border-radius: 50%;
 }
-.cal-sec-title.todo {
-  color: var(--red-dark);
+.cal-sec-title.remind {
+  color: var(--cal-remind-dark);
 }
-.cal-sec-title.todo::before {
-  background: var(--red);
+.cal-sec-title.remind::before {
+  background: var(--cal-remind);
+}
+.cal-sec-title.note {
+  color: var(--cal-note-dark);
+}
+.cal-sec-title.note::before {
+  background: var(--cal-note);
 }
 .cal-sec-title.sess {
   color: var(--gain);
 }
 .cal-sec-title.sess::before {
   background: var(--gain);
+}
+.cal-kind-tabs {
+  display: inline-flex;
+  gap: 4px;
+}
+.cal-kind-btn {
+  padding: 2px 9px;
+  font-size: 12px;
+  border-radius: var(--radius-pill);
+  border: var(--border-soft);
+  background: var(--panel-2);
+  color: var(--muted);
+  cursor: pointer;
+  transition: all var(--t-fast) var(--ease-out);
+}
+.cal-kind-btn.remind.active {
+  background: rgba(37, 99, 235, 0.14);
+  border-color: var(--cal-remind);
+  color: var(--cal-remind-dark);
+  font-weight: 600;
+}
+.cal-kind-btn.note.active {
+  background: rgba(139, 92, 246, 0.15);
+  border-color: var(--cal-note);
+  color: var(--cal-note-dark);
+  font-weight: 600;
 }
 .cal-todo-add {
   display: flex;
@@ -4809,20 +4884,35 @@ nav button.active {
   justify-content: space-between;
   gap: 6px;
   padding: 5px 8px;
-  background: rgba(184, 50, 42, 0.06);
-  border: 1px solid rgba(184, 50, 42, 0.16);
-  border-left: 3px solid var(--red);
+  background: rgba(37, 99, 235, 0.06);
+  border: 1px solid rgba(37, 99, 235, 0.18);
+  border-left: 3px solid var(--cal-remind);
   border-radius: var(--radius-sm);
   transition: box-shadow var(--t-norm) var(--ease-out), background var(--t-norm) var(--ease-out);
 }
+.cal-todo.note {
+  background: rgba(139, 92, 246, 0.07);
+  border-color: rgba(139, 92, 246, 0.2);
+  border-left-color: var(--cal-note);
+}
 .cal-todo.highlight {
   background: var(--gold-pale);
-  box-shadow: 0 0 0 2px rgba(184, 50, 42, 0.35);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.35);
+}
+.cal-todo.note.highlight {
+  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.35);
 }
 .cal-todo.done {
   background: var(--panel-2);
   border-color: rgba(140, 106, 71, 0.18);
   border-left-color: var(--muted);
+}
+.cal-todo-note-text {
+  font-size: 13px;
+  color: var(--text);
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
 }
 .cal-todo label {
   display: flex;
@@ -4869,6 +4959,15 @@ nav button.active {
 .cal-sess-card:hover {
   background: rgba(46, 125, 75, 0.14);
   border-color: rgba(46, 125, 75, 0.45);
+}
+.cal-sess-card.loss {
+  border-color: rgba(192, 57, 43, 0.25);
+  border-left-color: var(--loss);
+  background: rgba(192, 57, 43, 0.06);
+}
+.cal-sess-card.loss:hover {
+  background: rgba(192, 57, 43, 0.13);
+  border-color: rgba(192, 57, 43, 0.45);
 }
 .cal-sess-top {
   display: flex;

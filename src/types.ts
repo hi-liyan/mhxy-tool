@@ -275,6 +275,8 @@ export interface Session {
   note: string;
 }
 
+export type TodoKind = "reminder" | "note";
+
 export interface TodoItem {
   id: string;
   /** 本地日期键 YYYY-MM-DD */
@@ -282,6 +284,8 @@ export interface TodoItem {
   text: string;
   done: boolean;
   createdAt: number;
+  /** 条目类型：reminder=提醒事项（默认，支持勾选完成），note=备注项（纯记录） */
+  kind?: TodoKind;
 }
 
 export interface DB {
