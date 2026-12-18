@@ -157,31 +157,6 @@ const CATEGORY_LABEL: Record<NoteCategory, string> = {
 
 type ViewMode = "wysiwyg" | "source";
 
-interface SecretField {
-  label: string;
-  value: string;
-}
-
-function extractSecretFields(markdown: string): SecretField[] {
-  const fields: SecretField[] = [];
-  const seen = new Set<string>();
-  for (const rawLine of markdown.split(/\r?\n/)) {
-    const cleaned = rawLine.replace(/^[\s\-*>#]+/, "").replace(/\*\*/g, "").trim();
-    const m = cleaned.match(/^([^：:]{1,20})[：:]\s*(.+)$/);
-    if (!m) continue;
-    const label = m[1].trim();
-    const value = m[2].trim();
-    if (!value) continue;
-    if (!/(密码|口令|安全码|将军令|二级|密钥|token|key)/i.test(label)) continue;
-    const key = `${label}\0${value}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    fields.push({ label, value });
-    if (fields.length >= 6) break;
-  }
-  return fields;
-}
-
 export default function NotesPage({
   active,
   onGoVaultSettings,
@@ -218,7 +193,6 @@ export default function NotesPage({
   const [decryptedTitles, setDecryptedTitles] = useState<Record<string, string>>({});
 
   const saveTimerRef = useRef<number | null>(null);
-  const clipTimerRef = useRef<number | null>(null);
   const createWrapRef = useRef<HTMLDivElement | null>(null);
   const tagBarRef = useRef<HTMLDivElement | null>(null);
   const tagScrollTimerRef = useRef<number | null>(null);
@@ -447,9 +421,6 @@ export default function NotesPage({
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
       }
-      if (clipTimerRef.current !== null) {
-        window.clearTimeout(clipTimerRef.current);
-      }
     };
   }, []);
 
@@ -613,29 +584,6 @@ export default function NotesPage({
     }
   };
 
-  const copySecretWithAutoClear = async (field: SecretField) => {
-    try {
-      await navigator.clipboard.writeText(field.value);
-      toast(`已复制「${field.label}」，30 秒后自动清空剪贴板`);
-      if (clipTimerRef.current !== null) {
-        window.clearTimeout(clipTimerRef.current);
-      }
-      const copied = field.value;
-      clipTimerRef.current = window.setTimeout(async () => {
-        try {
-          const current = await navigator.clipboard.readText();
-          if (current === copied) {
-            await navigator.clipboard.writeText("");
-          }
-        } catch {
-          // ignore clipboard permission errors
-        }
-      }, 30_000);
-    } catch {
-      toast("复制失败，请手动选中复制", "err");
-    }
-  };
-
   const handleCreateNote = async (tpl?: NoteTemplate) => {
     const defaultCat: NoteCategory = tpl ? tpl.category : categoryFilter === "all" ? "memo" : categoryFilter;
     const baseTags = tpl ? tpl.tags : tagFilter ? [tagFilter] : [];
@@ -761,10 +709,6 @@ export default function NotesPage({
   const isSelectedPrivate = Boolean(selectedNote && isPrivateNoteContent(selectedNote.content));
   const isSelectedLocked = isSelectedPrivate && decryptedNoteId !== selectedNote?.id;
   const titleInfo = useMemo(() => deriveNoteTitle(content), [content]);
-  const secretFields = useMemo(
-    () => (isSelectedPrivate && !isSelectedLocked ? extractSecretFields(content) : []),
-    [isSelectedPrivate, isSelectedLocked, content],
-  );
 
   return (
     <div className="page notes-page">
@@ -1076,21 +1020,6 @@ export default function NotesPage({
                   </div>
                 ) : (
                   <>
-                    {secretFields.length > 0 && (
-                      <div className="notes-secret-bar">
-                        <span className="muted small">快捷复制（30 秒后自动清空剪贴板）：</span>
-                        {secretFields.map((sf) => (
-                          <button
-                            key={`${sf.label}-${sf.value}`}
-                            type="button"
-                            className="btn small"
-                            onClick={() => void copySecretWithAutoClear(sf)}
-                          >
-                            复制 {sf.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
                     {viewMode === "wysiwyg" ? (
                       <NoteEditor
                         noteKey={selectedNote.id}
