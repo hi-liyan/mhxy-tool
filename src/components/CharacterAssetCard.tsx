@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   applyInMoodAssetToProfile,
   createInMoodCharacterAsset,
@@ -12,7 +12,6 @@ import {
 } from "../inmoodAssets";
 import { useStore } from "../store";
 import type { Account, CharacterProfile } from "../types";
-import { sessionStats } from "../utils";
 import { Field, Modal, NumberInput, useUi } from "./ui";
 
 type BindStrategy = "link_only" | "push_profile" | "pull_profile";
@@ -65,19 +64,84 @@ export function CharacterAssetCard({
   const [serverName, setServerName] = useState<string>("");
 
   const link = account.assetLink;
+  const fetchingEquipRef = useRef<Set<string>>(new Set());
 
-  // 计算该账号参与场次的折合人民币净收益（按单场参与号数均摊，按当前金价折算）
-  const accountRmbProfit = useMemo(() => {
-    const goldPrice = db.settings.goldPrice || 300_000;
-    let totalCoin = 0;
-    for (const s of db.sessions) {
-      const count = s.accounts.length;
-      if (count === 0) continue;
-      if (!s.accounts.some((a) => a.id === account.id)) continue;
-      totalCoin += sessionStats(s).profit / count;
+  // 按 uuid 去重汇总已绑定的装备/灵饰资产
+  const linkedEquipSummary = useMemo(() => {
+    const map = new Map<string, { price?: number; est?: number }>();
+    for (const eq of profile.equipments) {
+      if (!eq.inmoodAssetUuid) continue;
+      if (!map.has(eq.inmoodAssetUuid)) {
+        map.set(eq.inmoodAssetUuid, {
+          price: eq.cachedPurchasePrice,
+          est: eq.cachedEstimatedValue,
+        });
+      }
     }
-    return totalCoin / goldPrice;
-  }, [account.id, db.sessions, db.settings.goldPrice]);
+    let priceSum = 0;
+    let hasPrice = false;
+    let estSum = 0;
+    let hasEst = false;
+    for (const item of map.values()) {
+      if (item.price !== undefined && Number.isFinite(item.price)) {
+        priceSum += item.price;
+        hasPrice = true;
+      }
+      if (item.est !== undefined && Number.isFinite(item.est)) {
+        estSum += item.est;
+        hasEst = true;
+      }
+    }
+    return {
+      count: map.size,
+      uuids: [...map.keys()],
+      priceSum,
+      hasPrice,
+      estSum,
+      hasEst,
+    };
+  }, [profile.equipments]);
+
+  // 对历史已绑定但尚未缓存价格的装备/灵饰静默拉取一次价格与估值
+  useEffect(() => {
+    if (!auth) return;
+    const missing = profile.equipments
+      .filter((eq) => eq.inmoodAssetUuid && eq.cachedPurchasePrice === undefined && !fetchingEquipRef.current.has(eq.inmoodAssetUuid))
+      .map((eq) => eq.inmoodAssetUuid!);
+    const uniqueMissing = [...new Set(missing)];
+    if (uniqueMissing.length === 0) return;
+
+    for (const uuid of uniqueMissing) fetchingEquipRef.current.add(uuid);
+    let cancelled = false;
+
+    void (async () => {
+      const results = await Promise.allSettled(
+        uniqueMissing.map((uuid) => getInMoodAsset(auth, uuid, updateAuthSession).then((asset) => ({ uuid, asset }))),
+      );
+      if (cancelled) return;
+      const resolved = new Map<string, InMoodAsset>();
+      for (const r of results) {
+        if (r.status === "fulfilled") resolved.set(r.value.uuid, r.value.asset);
+      }
+      if (resolved.size === 0) return;
+      update((d) => {
+        const acc = d.accounts.find((a) => a.id === account.id);
+        if (!acc?.profile) return;
+        for (const eq of acc.profile.equipments) {
+          if (!eq.inmoodAssetUuid) continue;
+          const asset = resolved.get(eq.inmoodAssetUuid);
+          if (!asset) continue;
+          eq.cachedPurchasePrice = toFiniteNumber(asset.purchasePrice);
+          eq.cachedEstimatedValue = toFiniteNumber(asset.estimatedValue);
+        }
+        acc.updatedAt = Date.now();
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [auth, account.id, profile.equipments, update, updateAuthSession]);
 
   // 已被其他账号绑定的 assetUuid 集合，防止重复绑定
   const boundByOtherMap = useMemo(() => {
@@ -259,23 +323,45 @@ export function CharacterAssetCard({
   };
 
   const handleRefreshAsset = async () => {
-    if (!auth || !link) return;
+    if (!auth || (!link && linkedEquipSummary.count === 0)) return;
     setBusy(true);
     try {
-      const latest = await getInMoodAsset(auth, link.assetUuid, updateAuthSession);
+      const [charResult, ...equipResults] = await Promise.allSettled([
+        link ? getInMoodAsset(auth, link.assetUuid, updateAuthSession) : Promise.resolve(null),
+        ...linkedEquipSummary.uuids.map((uuid) => getInMoodAsset(auth, uuid, updateAuthSession)),
+      ]);
+      const latestChar = charResult.status === "fulfilled" ? charResult.value : null;
+      const equipMap = new Map<string, InMoodAsset>();
+      for (const r of equipResults) {
+        if (r.status === "fulfilled") equipMap.set(r.value.uuid, r.value);
+      }
+      if (!latestChar && equipMap.size === 0) {
+        throw new Error("刷新资产失败，请稍后重试");
+      }
       const now = Date.now();
       update((d) => {
         const acc = d.accounts.find((a) => a.id === account.id);
-        if (!acc || !acc.assetLink) return;
-        acc.assetLink = {
-          ...acc.assetLink,
-          bizId: latest.bizId ?? acc.assetLink.bizId,
-          cachedName: latest.name,
-          cachedPurchasePrice: toFiniteNumber(latest.purchasePrice),
-          cachedEstimatedValue: toFiniteNumber(latest.estimatedValue),
-          cachedStatus: latest.status,
-          syncedAt: now,
-        };
+        if (!acc) return;
+        if (acc.assetLink && latestChar) {
+          acc.assetLink = {
+            ...acc.assetLink,
+            bizId: latestChar.bizId ?? acc.assetLink.bizId,
+            cachedName: latestChar.name,
+            cachedPurchasePrice: toFiniteNumber(latestChar.purchasePrice),
+            cachedEstimatedValue: toFiniteNumber(latestChar.estimatedValue),
+            cachedStatus: latestChar.status,
+            syncedAt: now,
+          };
+        }
+        if (acc.profile && equipMap.size > 0) {
+          for (const eq of acc.profile.equipments) {
+            if (!eq.inmoodAssetUuid) continue;
+            const asset = equipMap.get(eq.inmoodAssetUuid);
+            if (!asset) continue;
+            eq.cachedPurchasePrice = toFiniteNumber(asset.purchasePrice);
+            eq.cachedEstimatedValue = toFiniteNumber(asset.estimatedValue);
+          }
+        }
         acc.updatedAt = now;
       });
       toast("已刷新 InMood 资产估值与状态");
@@ -338,29 +424,39 @@ export function CharacterAssetCard({
 
   if (!auth) return null;
 
-  const cost = link?.cachedPurchasePrice;
-  const roiPct = cost && cost > 0 ? Math.round((accountRmbProfit / cost) * 1000) / 10 : null;
+  const hasCharPrice = link?.cachedPurchasePrice !== undefined && Number.isFinite(link.cachedPurchasePrice);
+  const totalCost =
+    hasCharPrice || linkedEquipSummary.hasPrice
+      ? (hasCharPrice ? link!.cachedPurchasePrice! : 0) + linkedEquipSummary.priceSum
+      : undefined;
+
+  const hasCharEst = link?.cachedEstimatedValue !== undefined && Number.isFinite(link.cachedEstimatedValue);
+  const totalEstimatedValue =
+    hasCharEst || linkedEquipSummary.hasEst
+      ? (hasCharEst ? link!.cachedEstimatedValue! : 0) + linkedEquipSummary.estSum
+      : undefined;
+
+  const hasAnyAsset = Boolean(link) || linkedEquipSummary.count > 0;
 
   return (
     <div className="card" style={{ marginBottom: 14, padding: "10px 16px" }}>
       <div className="row" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
         <div className="row" style={{ gap: 16, flexWrap: "wrap", alignItems: "center" }}>
           <b>InMood 资产</b>
-          {link ? (
+          {hasAnyAsset ? (
             <>
-              <span className="muted small">
-                {link.bizId ? `${link.bizId} · ` : ""}
-                {link.cachedName || "梦幻西游角色"}（{statusLabel(link.cachedStatus)}）
+              {link && (
+                <span className="muted small">
+                  {link.bizId ? `${link.bizId} · ` : ""}
+                  {link.cachedName || "梦幻西游角色"}（{statusLabel(link.cachedStatus)}）
+                </span>
+              )}
+              <span className="small">
+                总成本 <b>{fmtYuan(totalCost)}</b>
+                {linkedEquipSummary.count > 0 && <span className="muted">（含 {linkedEquipSummary.count} 件关联资产）</span>}
               </span>
               <span className="small">
-                成本 <b>{fmtYuan(link.cachedPurchasePrice)}</b>
-              </span>
-              <span className="small">
-                估值 <b>{fmtYuan(link.cachedEstimatedValue)}</b>
-              </span>
-              <span className="small">
-                刷本 <b>{fmtYuan(accountRmbProfit)}</b>
-                {roiPct !== null && <span className="muted">（回本 {roiPct}%）</span>}
+                估值 <b>{fmtYuan(totalEstimatedValue)}</b>
               </span>
             </>
           ) : (
@@ -382,6 +478,11 @@ export function CharacterAssetCard({
             </>
           ) : (
             <>
+              {linkedEquipSummary.count > 0 && (
+                <button type="button" className="btn small" onClick={handleRefreshAsset} disabled={busy}>
+                  刷新估值
+                </button>
+              )}
               <button type="button" className="btn small" onClick={openBindModal} disabled={busy}>
                 关联已有资产
               </button>

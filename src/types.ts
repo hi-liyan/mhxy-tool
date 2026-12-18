@@ -53,6 +53,10 @@ export interface CharacterEquipment {
   setEffect?: string;
   /** 关联的 InMood 装备/灵饰资产 UUID */
   inmoodAssetUuid?: string;
+  /** 缓存的关联资产购入成本 */
+  cachedPurchasePrice?: number;
+  /** 缓存的关联资产估值 */
+  cachedEstimatedValue?: number;
 }
 
 export interface CharacterProfile {

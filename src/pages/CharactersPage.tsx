@@ -1435,12 +1435,16 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                 <span>关联 InMood 装备/灵饰资产（手动绑定，同步后写入 asset_relations）</span>
                 <select
                   value={equipDraft.inmoodAssetUuid ?? ""}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const uuid = e.target.value || undefined;
+                    const picked = uuid ? equipAssets.find((a) => a.uuid === uuid) : undefined;
                     setEquipDraft({
                       ...equipDraft,
-                      inmoodAssetUuid: e.target.value || undefined,
-                    })
-                  }
+                      inmoodAssetUuid: uuid,
+                      cachedPurchasePrice: picked ? toFiniteNumber(picked.purchasePrice) : undefined,
+                      cachedEstimatedValue: picked ? toFiniteNumber(picked.estimatedValue) : undefined,
+                    });
+                  }}
                 >
                   <option value="">不关联</option>
                   {equipAssets.map((a) => (
