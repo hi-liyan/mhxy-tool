@@ -82,22 +82,40 @@ export default function ToolsPage() {
 
   if (current) {
     const fixedLayout = current.key === "sectRush" || current.key === "cixin";
-    return (
-      <div className={fixedLayout ? "page sect-page" : "page"}>
-        <div className="page-head">
-          <h1>{current.title}</h1>
-          <button className="btn" onClick={() => setTool(null)}>
-            ← 返回工具箱
-          </button>
+    if (fixedLayout) {
+      return (
+        <div className="page sect-page">
+          <div className="page-head">
+            <h1>{current.title}</h1>
+            <button className="btn" onClick={() => setTool(null)}>
+              ← 返回工具箱
+            </button>
+          </div>
+          {current.key === "sectRush" && <SectRushGuide />}
+          {current.key === "cixin" && <CixinTool />}
         </div>
-        {current.key === "damage" && <FixedDamageTool />}
-        {current.key === "weaponCompare" && <FixedDamageWeaponCompareTool />}
-        {current.key === "characterXiulian" && <CharacterXiulianTool />}
-        {current.key === "petXiulian" && <PetXiulianTool />}
-        {current.key === "gangSkill" && <GangSkillTool />}
-        {current.key === "guide" && <FixedDamageGuide onOpenCalculator={() => setTool("damage")} />}
-        {current.key === "sectRush" && <SectRushGuide />}
-        {current.key === "cixin" && <CixinTool />}
+      );
+    }
+    return (
+      <div className="tool-detail-page">
+        <div className="tool-fixed-top">
+          <div className="page-head">
+            <h1>{current.title}</h1>
+            <button className="btn" onClick={() => setTool(null)}>
+              ← 返回工具箱
+            </button>
+          </div>
+        </div>
+        <div className="tool-scroll-body">
+          <div className="tool-scroll-inner">
+            {current.key === "damage" && <FixedDamageTool />}
+            {current.key === "weaponCompare" && <FixedDamageWeaponCompareTool />}
+            {current.key === "characterXiulian" && <CharacterXiulianTool />}
+            {current.key === "petXiulian" && <PetXiulianTool />}
+            {current.key === "gangSkill" && <GangSkillTool />}
+            {current.key === "guide" && <FixedDamageGuide onOpenCalculator={() => setTool("damage")} />}
+          </div>
+        </div>
       </div>
     );
   }

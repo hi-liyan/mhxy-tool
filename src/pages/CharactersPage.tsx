@@ -15,7 +15,7 @@ import {
   STORY_SKILL_PRESETS,
 } from "../characterData";
 import { CharacterAssetCard } from "../components/CharacterAssetCard";
-import { Field, Modal, NumberInput, SegmentedControl, Stat, TabBar, useUi, WanInput } from "../components/ui";
+import { Field, Modal, NumberInput, SegmentedControl, TabBar, useUi, WanInput } from "../components/ui";
 import {
   fetchInMoodBooks,
   fetchInMoodMhxyAssets,
@@ -76,6 +76,10 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
   const [equipDraft, setEquipDraft] = useState<CharacterEquipment | null>(null);
   const [equipAssets, setEquipAssets] = useState<InMoodAsset[]>([]);
   const [copyOpen, setCopyOpen] = useState(false);
+  const [tplPreviewOpen, setTplPreviewOpen] = useState(false);
+  const [tplKeepLevels, setTplKeepLevels] = useState(true);
+  const [dragSkillIdx, setDragSkillIdx] = useState<number | null>(null);
+  const [dragOverSkillIdx, setDragOverSkillIdx] = useState<number | null>(null);
 
   // 快捷新增输入
   const [newLifeName, setNewLifeName] = useState("");
@@ -115,30 +119,78 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
           p.basic.school = meta.schools[0] ?? "";
         }
         if (p.sectSkills.length === 0) {
-          p.sectSkills = buildSectSkillTemplate(sectName);
+          p.sectSkills = buildSectSkillTemplate(sectName, db.settings.sectSkillTemplates);
         }
       }
     });
   };
 
-  const handleResetSectSkills = async () => {
+  const openUseSectTemplate = () => {
     if (!profile.basic.sect) {
       toast("请先选择门派");
       return;
     }
-    const ok = await confirm({
-      title: "填充门派技能模板",
-      message: `确定按「${profile.basic.sect}」重置 7 个师门技能名称吗？（等级将保留对应顺序）`,
-    });
-    if (!ok) return;
-    const tpl = buildSectSkillTemplate(profile.basic.sect);
+    setTplKeepLevels(true);
+    setTplPreviewOpen(true);
+  };
+
+  const applySectTemplate = () => {
+    if (!profile.basic.sect) return;
+    const tpl = buildSectSkillTemplate(profile.basic.sect, db.settings.sectSkillTemplates);
     updateProfile((p) => {
-      p.sectSkills = tpl.map((item, idx) => ({
+      const levelByName = new Map(p.sectSkills.map((s) => [s.name.trim(), s.level]));
+      p.sectSkills = tpl.map((item) => ({
         ...item,
-        level: p.sectSkills[idx]?.level ?? 0,
+        level: tplKeepLevels ? (levelByName.get(item.name.trim()) ?? 0) : 0,
       }));
     });
-    toast("已应用门派技能模板");
+    setTplPreviewOpen(false);
+    toast("已套用门派技能模板");
+  };
+
+  const handleSaveAsSectTemplate = async () => {
+    const sect = profile.basic.sect.trim();
+    if (!sect) {
+      toast("请先选择门派");
+      return;
+    }
+    if (profile.sectSkills.length === 0) {
+      toast("当前没有可保存的师门技能");
+      return;
+    }
+    const ok = await confirm({
+      title: "设为门派模板",
+      message: `确定将当前师门技能顺序与主技能配置设为「${sect}」的默认模板吗？`,
+      okText: "保存模板",
+    });
+    if (!ok) return;
+    const templateItems = profile.sectSkills.map((s) => ({
+      name: s.name.trim() || "未命名技能",
+      isMain: Boolean(s.isMain),
+    }));
+    update((d) => {
+      d.settings.sectSkillTemplates = {
+        ...(d.settings.sectSkillTemplates ?? {}),
+        [sect]: templateItems,
+      };
+    });
+    toast(`已将当前配置设为「${sect}」门派模板`);
+  };
+
+  const handleDropSectSkill = (toIdx: number) => {
+    if (dragSkillIdx === null || dragSkillIdx === toIdx) {
+      setDragSkillIdx(null);
+      setDragOverSkillIdx(null);
+      return;
+    }
+    const fromIdx = dragSkillIdx;
+    updateProfile((p) => {
+      if (fromIdx < 0 || fromIdx >= p.sectSkills.length || toIdx < 0 || toIdx >= p.sectSkills.length) return;
+      const [moved] = p.sectSkills.splice(fromIdx, 1);
+      p.sectSkills.splice(toIdx, 0, moved);
+    });
+    setDragSkillIdx(null);
+    setDragOverSkillIdx(null);
   };
 
   const openEquipModal = (slot: EquipmentSlot) => {
@@ -232,27 +284,55 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
   }
 
   return (
-    <div className="page" data-tauri-drag-region="false">
-      <div className="page-head">
-        <div className="char-head-left">
-          <h1>角色档案</h1>
-          <SegmentedControl
-            layoutId="char-view-seg"
-            value={mode}
-            onChange={setMode}
-            options={[
-              { key: "overview", label: "五开总览" },
-              { key: "detail", label: "单号详情" },
-            ]}
-          />
+    <div className="char-page" data-tauri-drag-region="false">
+      <div className="char-fixed-top">
+        <div className="page-head">
+          <div className="char-head-left">
+            <h1>角色档案</h1>
+            <SegmentedControl
+              layoutId="char-view-seg"
+              value={mode}
+              onChange={setMode}
+              options={[
+                { key: "overview", label: "五开总览" },
+                { key: "detail", label: "单号详情" },
+              ]}
+            />
+          </div>
+          <div className="actions">
+            <button type="button" className="btn" onClick={onGoAccounts}>
+              管理多开账号
+            </button>
+          </div>
         </div>
-        <div className="actions">
-          <button type="button" className="btn" onClick={onGoAccounts}>
-            管理多开账号
-          </button>
-        </div>
+
+        {mode === "detail" && (
+          <div className="card char-account-bar">
+            <SegmentedControl
+              layoutId="char-acc-seg"
+              value={currentAccount?.id ?? ""}
+              onChange={setSelectedId}
+              options={db.accounts.map((acc) => {
+                const nick = acc.profile?.basic.nickname ? `(${acc.profile.basic.nickname})` : "";
+                const sectText = acc.profile?.basic.sect ? `·${shortSect(acc.profile.basic.sect)}` : "";
+                const lvText = acc.profile?.basic.level ? ` ${acc.profile.basic.level}` : "";
+                return {
+                  key: acc.id,
+                  label: `${acc.name}${nick}${sectText}${lvText}`,
+                };
+              })}
+            />
+            <div className="actions">
+              <button type="button" className="btn" onClick={() => setCopyOpen(true)} disabled={db.accounts.length < 2}>
+                从其他号复制
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
+      <div className="char-scroll-body">
+        <div className="char-scroll-inner">
       {mode === "overview" ? (
         <div className="card">
           <div className="card-head">
@@ -338,56 +418,53 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
         </div>
       ) : (
         <>
-          {/* 顶部账号切换栏 */}
-          <div className="card char-account-bar">
-            <SegmentedControl
-              layoutId="char-acc-seg"
-              value={currentAccount?.id ?? ""}
-              onChange={setSelectedId}
-              options={db.accounts.map((acc) => {
-                const nick = acc.profile?.basic.nickname ? `(${acc.profile.basic.nickname})` : "";
-                const sectText = acc.profile?.basic.sect ? `·${shortSect(acc.profile.basic.sect)}` : "";
-                const lvText = acc.profile?.basic.level ? ` ${acc.profile.basic.level}` : "";
-                return {
-                  key: acc.id,
-                  label: `${acc.name}${nick}${sectText}${lvText}`,
-                };
-              })}
-            />
-            <div className="actions">
-              <button type="button" className="btn" onClick={() => setCopyOpen(true)} disabled={db.accounts.length < 2}>
-                从其他号复制
-              </button>
+          {/* 角色摘要条（与总览列表保持一致的关键指标） */}
+          <div className="card" style={{ marginBottom: 14, padding: "8px 14px" }}>
+            <div className="table-wrap">
+              <table className="table char-overview-table">
+                <thead>
+                  <tr>
+                    <th>等级</th>
+                    <th>门派</th>
+                    <th>阶段</th>
+                    <th title="攻击 / 法术 / 防御 / 抗法修炼">人物四修</th>
+                    <th title="攻击 / 法术 / 防御 / 抗法修炼">宠修</th>
+                    <th>强身/强壮/神速</th>
+                    <th>乾元丹</th>
+                    <th>三界功绩</th>
+                    <th>储备金</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>{profile.basic.level > 0 ? `${profile.basic.level} 级` : <span className="muted">未填</span>}</td>
+                    <td>{profile.basic.sect ? shortSect(profile.basic.sect) : <span className="muted">—</span>}</td>
+                    <td>{stageLabel(profile.basic.stage)}</td>
+                    <td className="mono">
+                      {profile.charCultivation.attack}/{profile.charCultivation.magic}/{profile.charCultivation.defense}/
+                      {profile.charCultivation.magicDefense}
+                      <span className="muted small"> (限{cCap})</span>
+                    </td>
+                    <td className="mono">
+                      {profile.petCultivation.attack}/{profile.petCultivation.magic}/{profile.petCultivation.defense}/
+                      {profile.petCultivation.magicDefense}
+                    </td>
+                    <td className="mono">
+                      {profile.gangSkills.qiangShen}/{profile.gangSkills.qiangZhuang}/{profile.gangSkills.shenSu}
+                    </td>
+                    <td>
+                      {profile.meridian.danCount}/{danCap}
+                    </td>
+                    <td>
+                      <span className={profile.basic.sanJie < 500 ? "loss" : ""}>
+                        {profile.basic.sanJie} / {profile.basic.sanJieCap}
+                      </span>
+                    </td>
+                    <td>{fmtCoin(profile.basic.reserveCoin)}</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-          </div>
-
-          {/* 角色摘要条 */}
-          <div className="stats char-stats">
-            <Stat
-              label={profile.basic.nickname ? `昵称：${profile.basic.nickname}` : "等级与门派"}
-              value={
-                profile.basic.level > 0 || profile.basic.sect
-                  ? `${profile.basic.level || "?"}级 · ${profile.basic.sect || "未选门派"}`
-                  : "待完善"
-              }
-              sub={stageLabel(profile.basic.stage) + (profile.basic.school ? ` · ${profile.basic.school}` : "")}
-            />
-            <Stat
-              label="三界功绩"
-              value={`${profile.basic.sanJie} / ${profile.basic.sanJieCap}`}
-              tone={profile.basic.sanJie < 500 ? "loss" : "gain"}
-              sub={profile.basic.sanJie < 500 ? "偏低，建议补充" : "状态良好"}
-            />
-            <Stat
-              label="储备金 / 现金"
-              value={fmtCoin(profile.basic.reserveCoin)}
-              sub={`现金：${fmtCoin(profile.basic.cashCoin)}`}
-            />
-            <Stat
-              label="乾元丹 / 法宝佩戴"
-              value={`${profile.meridian.danCount} / ${danCap} 颗`}
-              sub={`已佩戴法宝 ${equippedTreasureCount} / 3`}
-            />
           </div>
 
           {/* InMood 资产关联 */}
@@ -630,11 +707,15 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
               <div className="card">
                 <div className="card-head">
                   <h2>师门技能（上限 {sCap} 级）</h2>
-                  <div className="row">
-                    <button className="btn" onClick={handleResetSectSkills}>
-                      填充门派模板
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <button type="button" className="btn" onClick={handleSaveAsSectTemplate}>
+                      设为门派模板
+                    </button>
+                    <button type="button" className="btn" onClick={openUseSectTemplate}>
+                      使用门派模板
                     </button>
                     <button
+                      type="button"
                       className="btn"
                       onClick={() =>
                         updateProfile((p) => {
@@ -648,12 +729,38 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                 </div>
                 {profile.sectSkills.length === 0 ? (
                   <div className="muted small">
-                    尚未添加师门技能。请先选择门派，或点击右上角「填充门派模板」。
+                    尚未添加师门技能。请先选择门派，或点击右上角「使用门派模板」。
                   </div>
                 ) : (
                   <div className="char-skill-list">
                     {profile.sectSkills.map((sk, idx) => (
-                      <div className="char-skill-row" key={`${sk.name}-${idx}`}>
+                      <div
+                        className={`char-skill-row${dragSkillIdx === idx ? " is-dragging" : ""}${dragOverSkillIdx === idx && dragSkillIdx !== idx ? " is-drag-over" : ""}`}
+                        key={`${sk.name}-${idx}`}
+                        draggable
+                        onDragStart={(e) => {
+                          setDragSkillIdx(idx);
+                          e.dataTransfer.effectAllowed = "move";
+                          e.dataTransfer.setData("text/plain", String(idx));
+                        }}
+                        onDragOver={(e) => {
+                          if (dragSkillIdx === null) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          if (dragOverSkillIdx !== idx) setDragOverSkillIdx(idx);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          handleDropSectSkill(idx);
+                        }}
+                        onDragEnd={() => {
+                          setDragSkillIdx(null);
+                          setDragOverSkillIdx(null);
+                        }}
+                      >
+                        <span className="char-drag-handle" title="拖动调整技能顺序">
+                          ⋮⋮
+                        </span>
                         <input
                           type="text"
                           value={sk.name}
@@ -1225,6 +1332,8 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
           )}
         </>
       )}
+        </div>
+      </div>
 
       {editingSlot && equipDraft && (
         <Modal title={`编辑${slotLabel(editingSlot)}`} onClose={() => setEditingSlot(null)}>
@@ -1347,6 +1456,51 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
               保存
             </button>
           </div>
+        </Modal>
+      )}
+
+      {tplPreviewOpen && profile.basic.sect && (
+        <Modal title={`使用门派模板 · ${profile.basic.sect}`} onClose={() => setTplPreviewOpen(false)}>
+          {(() => {
+            const isCustom = Boolean(db.settings.sectSkillTemplates?.[profile.basic.sect]?.length);
+            const tpl = buildSectSkillTemplate(profile.basic.sect, db.settings.sectSkillTemplates);
+            return (
+              <div className="stack" style={{ gap: 12 }}>
+                <div className="muted small">
+                  当前来源：<b>{isCustom ? "自定义门派模板" : "系统默认模板"}</b>
+                  。套用后会按以下顺序与主技能配置覆盖当前技能列表。
+                </div>
+                <div className="char-skill-list" style={{ maxHeight: 260, overflowY: "auto" }}>
+                  {tpl.map((sk, idx) => (
+                    <div className="char-skill-row" key={`${sk.name}-${idx}`}>
+                      <span>
+                        {idx + 1}. <b>{sk.name}</b>
+                        {sk.isMain && <span className="char-mini-tag">主技能</span>}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {profile.sectSkills.length > 0 && (
+                  <label className="char-check">
+                    <input
+                      type="checkbox"
+                      checked={tplKeepLevels}
+                      onChange={(e) => setTplKeepLevels(e.target.checked)}
+                    />
+                    保留当前同名技能已填等级（取消勾选则全部重置为 0）
+                  </label>
+                )}
+                <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+                  <button type="button" className="btn" onClick={() => setTplPreviewOpen(false)}>
+                    取消
+                  </button>
+                  <button type="button" className="btn primary" onClick={applySectTemplate}>
+                    套用模板
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </Modal>
       )}
 

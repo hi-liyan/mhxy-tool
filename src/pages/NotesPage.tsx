@@ -163,6 +163,8 @@ export default function NotesPage({ active }: { active: boolean }) {
   const [viewMode, setViewMode] = useState<ViewMode>("wysiwyg");
   const [tagDraft, setTagDraft] = useState("");
   const [showTemplates, setShowTemplates] = useState(false);
+  const [tagScrolling, setTagScrolling] = useState(false);
+  const [tagEdge, setTagEdge] = useState<{ up: boolean; down: boolean }>({ up: false, down: false });
 
   // 当前编辑区草稿
   const [category, setCategory] = useState<NoteCategory>("memo");
@@ -172,6 +174,8 @@ export default function NotesPage({ active }: { active: boolean }) {
   const [saveState, setSaveState] = useState<"saved" | "dirty" | "saving" | "error">("saved");
 
   const saveTimerRef = useRef<number | null>(null);
+  const tagBarRef = useRef<HTMLDivElement | null>(null);
+  const tagScrollTimerRef = useRef<number | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedId;
   const dirtyRef = useRef(false);
@@ -396,6 +400,25 @@ export default function NotesPage({ active }: { active: boolean }) {
       .map(([t]) => t);
   }, [list]);
 
+  const syncTagEdges = useCallback(() => {
+    const el = tagBarRef.current;
+    if (!el) return;
+    setTagEdge({
+      up: el.scrollTop > 2,
+      down: el.scrollTop + el.clientHeight < el.scrollHeight - 2,
+    });
+  }, []);
+
+  useEffect(() => {
+    syncTagEdges();
+  }, [allTags, tagFilter, syncTagEdges]);
+
+  const triggerTagScrollAnim = useCallback(() => {
+    setTagScrolling(true);
+    if (tagScrollTimerRef.current !== null) window.clearTimeout(tagScrollTimerRef.current);
+    tagScrollTimerRef.current = window.setTimeout(() => setTagScrolling(false), 480);
+  }, []);
+
   const filtered = useMemo(() => {
     const tokens = search
       .trim()
@@ -458,25 +481,42 @@ export default function NotesPage({ active }: { active: boolean }) {
           </div>
 
           {allTags.length > 0 && (
-            <div className="notes-tag-bar">
-              {tagFilter && (
-                <button type="button" className="notes-tag-chip active" onClick={() => setTagFilter(null)}>
-                  #{tagFilter} ×
-                </button>
-              )}
-              {allTags
-                .filter((t) => t !== tagFilter)
-                .slice(0, 10)
-                .map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className="notes-tag-chip"
-                    onClick={() => setTagFilter(t)}
-                  >
-                    #{t}
+            <div
+              className={`notes-tag-wrap${tagScrolling ? " is-scrolling" : ""}${tagEdge.up ? " can-up" : ""}${tagEdge.down ? " can-down" : ""}`}
+            >
+              <div
+                ref={tagBarRef}
+                className="notes-tag-bar"
+                onScroll={() => {
+                  syncTagEdges();
+                  triggerTagScrollAnim();
+                }}
+                onWheel={(e) => {
+                  const el = tagBarRef.current;
+                  if (!el || el.scrollHeight <= el.clientHeight) return;
+                  e.preventDefault();
+                  el.scrollBy({ top: e.deltaY * 0.85, behavior: "smooth" });
+                  triggerTagScrollAnim();
+                }}
+              >
+                {tagFilter && (
+                  <button type="button" className="notes-tag-chip active" onClick={() => setTagFilter(null)}>
+                    #{tagFilter} ×
                   </button>
-                ))}
+                )}
+                {allTags
+                  .filter((t) => t !== tagFilter)
+                  .map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      className="notes-tag-chip"
+                      onClick={() => setTagFilter(t)}
+                    >
+                      #{t}
+                    </button>
+                  ))}
+              </div>
             </div>
           )}
 

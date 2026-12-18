@@ -20,6 +20,11 @@ export interface CharacterSectSkill {
   level: number;
 }
 
+export interface SectSkillTemplateItem {
+  name: string;
+  isMain?: boolean;
+}
+
 export interface CharacterNamedLevel {
   name: string;
   level: number;
@@ -201,6 +206,8 @@ export interface Settings {
   hotkeys: Hotkeys;
   /** 关联的 InMood 资产账本 UUID */
   inmoodBookUuid?: string | null;
+  /** 自定义门派技能模板（门派名 -> 技能顺序与主技能配置） */
+  sectSkillTemplates?: Record<string, SectSkillTemplateItem[]>;
 }
 
 /** 快捷键写法如 "Ctrl+Alt+J"，null 表示不启用 */

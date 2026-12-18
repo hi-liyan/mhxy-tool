@@ -6,6 +6,7 @@ import type {
   CharacterTreasure,
   EquipmentSlot,
   GrowthStage,
+  SectSkillTemplateItem,
 } from "./types";
 
 export type CharacterRace = "人族" | "魔族" | "仙族";
@@ -228,7 +229,14 @@ export function qianyuanDanCap(level: number): number {
   return 0;
 }
 
-export function buildSectSkillTemplate(sectName: string): CharacterSectSkill[] {
+export function buildSectSkillTemplate(
+  sectName: string,
+  customTemplates?: Record<string, SectSkillTemplateItem[]>,
+): CharacterSectSkill[] {
+  const custom = customTemplates?.[sectName];
+  if (Array.isArray(custom) && custom.length > 0) {
+    return custom.map((t) => ({ name: t.name, isMain: Boolean(t.isMain), level: 0 }));
+  }
   const meta = SECT_LIST.find((s) => s.name === sectName);
   if (!meta) return [];
   return meta.skills.map((name, idx) => ({ name, isMain: idx === 0, level: 0 }));

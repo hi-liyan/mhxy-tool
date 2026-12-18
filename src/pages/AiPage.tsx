@@ -856,7 +856,6 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
                 </button>
               )}
               <strong>{session?.title ?? "AI 助手"}</strong>
-              <span className="chip static">Agent 模式</span>
               {activeSummary && (
                 <span className="muted small">
                   上下文 {Math.round(activeSummary.context_chars / 100) / 10}k / {Math.round(thresholdChars / 100) / 10}k 字

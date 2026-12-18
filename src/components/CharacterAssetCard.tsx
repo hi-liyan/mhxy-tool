@@ -336,65 +336,62 @@ export function CharacterAssetCard({
     toast("已解除关联");
   };
 
+  if (!auth) return null;
+
   const cost = link?.cachedPurchasePrice;
   const roiPct = cost && cost > 0 ? Math.round((accountRmbProfit / cost) * 1000) / 10 : null;
 
   return (
-    <div className="card" style={{ marginBottom: 14 }}>
-      <div className="card-head">
-        <div>
-          <h2>InMood 资产关联</h2>
-          <p className="muted small">
-            {link
-              ? `已关联：${link.bizId ? `${link.bizId} · ` : ""}${link.cachedName || "梦幻西游角色"}（${statusLabel(link.cachedStatus)}）`
-              : "手动关联或一键建档到 InMood 资产库，联动统计角色投入与刷本回本率"}
-          </p>
+    <div className="card" style={{ marginBottom: 14, padding: "10px 16px" }}>
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+        <div className="row" style={{ gap: 16, flexWrap: "wrap", alignItems: "center" }}>
+          <b>InMood 资产</b>
+          {link ? (
+            <>
+              <span className="muted small">
+                {link.bizId ? `${link.bizId} · ` : ""}
+                {link.cachedName || "梦幻西游角色"}（{statusLabel(link.cachedStatus)}）
+              </span>
+              <span className="small">
+                成本 <b>{fmtYuan(link.cachedPurchasePrice)}</b>
+              </span>
+              <span className="small">
+                估值 <b>{fmtYuan(link.cachedEstimatedValue)}</b>
+              </span>
+              <span className="small">
+                刷本 <b>{fmtYuan(accountRmbProfit)}</b>
+                {roiPct !== null && <span className="muted">（回本 {roiPct}%）</span>}
+              </span>
+            </>
+          ) : (
+            <span className="muted small">未关联</span>
+          )}
         </div>
         <div className="row" style={{ gap: 8 }}>
-          {!auth ? (
-            <span className="muted small">登录 InMood 后可用</span>
-          ) : link ? (
+          {link ? (
             <>
-              <button type="button" className="btn" onClick={handleRefreshAsset} disabled={busy}>
+              <button type="button" className="btn small" onClick={handleRefreshAsset} disabled={busy}>
                 刷新估值
               </button>
-              <button type="button" className="btn" onClick={handlePushAttrs} disabled={busy}>
-                同步属性到 InMood
+              <button type="button" className="btn small" onClick={handlePushAttrs} disabled={busy}>
+                同步属性
               </button>
-              <button type="button" className="btn danger" onClick={handleUnlink} disabled={busy}>
-                解除关联
+              <button type="button" className="btn small danger" onClick={handleUnlink} disabled={busy}>
+                解绑
               </button>
             </>
           ) : (
             <>
-              <button type="button" className="btn" onClick={openBindModal} disabled={busy}>
+              <button type="button" className="btn small" onClick={openBindModal} disabled={busy}>
                 关联已有资产
               </button>
-              <button type="button" className="btn primary" onClick={openCreateModal} disabled={busy}>
-                一键建档到 InMood
+              <button type="button" className="btn small primary" onClick={openCreateModal} disabled={busy}>
+                一键建档
               </button>
             </>
           )}
         </div>
       </div>
-
-      {link && (
-        <div className="row" style={{ gap: 24, flexWrap: "wrap", paddingTop: 4 }}>
-          <div>
-            <span className="muted small">购入成本：</span>
-            <b>{fmtYuan(link.cachedPurchasePrice)}</b>
-          </div>
-          <div>
-            <span className="muted small">当前估值：</span>
-            <b>{fmtYuan(link.cachedEstimatedValue)}</b>
-          </div>
-          <div>
-            <span className="muted small">累计刷本折合：</span>
-            <b>{fmtYuan(accountRmbProfit)}</b>
-            {roiPct !== null && <span className="muted small">（回本 {roiPct}%）</span>}
-          </div>
-        </div>
-      )}
 
       {bindOpen && (
         <Modal title={`关联 InMood 角色资产 · ${account.name}`} onClose={() => setBindOpen(false)}>
