@@ -37,13 +37,14 @@ import type { Pet, PetCategory, PetElement, PetEquipItem, PetEquipSlot, PetKind,
 import { uid } from "../utils";
 
 type ViewMode = "overview" | "detail";
-type DetailTab = "basic" | "skills" | "advance" | "stats";
+type DetailTab = "basic" | "equips" | "skills" | "stats" | "advance";
 
 const DETAIL_TABS: { key: DetailTab; label: string }[] = [
-  { key: "basic", label: "基础与资质" },
+  { key: "basic", label: "基础信息" },
+  { key: "equips", label: "装备与饰品" },
   { key: "skills", label: "技能与赐福" },
-  { key: "advance", label: "进阶与内丹" },
-  { key: "stats", label: "面板与装备" },
+  { key: "stats", label: "属性与资质" },
+  { key: "advance", label: "内丹与特性" },
 ];
 
 export default function PetsPage({
@@ -646,20 +647,20 @@ export default function PetsPage({
                           onChange={(e) => updateProfile((p) => (p.basic.lifespan = e.target.value))}
                         />
                       </Field>
+                    </div>
+                  </div>
+
+                  <div className="card">
+                    <div className="card-head">
+                      <h2>培养与归属</h2>
+                    </div>
+                    <div className="char-form-grid">
                       <Field label="加点方向">
                         <input
                           type="text"
                           placeholder="如：全力 / 全魔 / 血耐"
                           value={currentPet.profile.basic.addPointMode ?? ""}
                           onChange={(e) => updateProfile((p) => (p.basic.addPointMode = e.target.value))}
-                        />
-                      </Field>
-                      <Field label="套装效果">
-                        <input
-                          type="text"
-                          placeholder="如：高级法术暴击 / 善恶有报"
-                          value={currentPet.profile.basic.equipSetSkill ?? ""}
-                          onChange={(e) => updateProfile((p) => (p.basic.equipSetSkill = e.target.value))}
                         />
                       </Field>
                       <Field label="所属区服">
@@ -679,15 +680,7 @@ export default function PetsPage({
                         />
                       </Field>
                     </div>
-                    <div className="row" style={{ gap: 16, marginTop: 10 }}>
-                      <label className="char-check">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(currentPet.profile.basic.hasOrnament)}
-                          onChange={(e) => updateProfile((p) => (p.basic.hasOrnament = e.target.checked))}
-                        />
-                        佩戴饰品
-                      </label>
+                    <div className="row" style={{ gap: 16, marginTop: 12 }}>
                       <label className="char-check">
                         <input
                           type="checkbox"
@@ -698,88 +691,83 @@ export default function PetsPage({
                       </label>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {tab === "equips" && (
+                <div className="grid-2">
+                  <div className="card">
+                    <div className="card-head">
+                      <h2>召唤兽装备（3 部位）</h2>
+                    </div>
+                    <div className="stack" style={{ gap: 10 }}>
+                      {PET_EQUIP_SLOTS.map(({ slot, label }) => {
+                        const eq = currentPet.profile.equipments.find((e) => e.slot === slot);
+                        const hasContent = Boolean(
+                          eq && (!isPetEquipBlank(eq) || eq.inmoodAssetUuid || eq.cachedAssetName),
+                        );
+                        const iconUrl = hasContent ? resolvePetEquipIcon(eq?.styleName, slot, eq?.level) : null;
+                        return (
+                          <button
+                            key={slot}
+                            type="button"
+                            className="char-equip-card"
+                            onClick={() => openEquipModal(slot)}
+                            onMouseEnter={(e) => scheduleEquipHover(e.currentTarget, eq, label)}
+                            onMouseLeave={clearEquipHover}
+                          >
+                            <div className={`char-equip-slot-box ${iconUrl ? "equipped" : ""}`}>
+                              {iconUrl ? (
+                                <>
+                                  <img src={iconUrl} alt={label} />
+                                  {eq && eq.level > 0 && <span className="char-equip-lv">{eq.level}</span>}
+                                </>
+                              ) : (
+                                <span className="char-equip-slot-empty">{label.slice(0, 1)}</span>
+                              )}
+                            </div>
+                            <div className="char-equip-info">
+                              <div className="char-equip-title">
+                                <b>{label}</b>
+                                <span className="muted small">
+                                  {eq && eq.level > 0 ? `${eq.level}级` : "未填"}
+                                  {eq && eq.gemLevel > 0 ? ` · ${eq.gemAttr || "灵石"}${eq.gemLevel}段` : ""}
+                                  {auth && eq?.inmoodAssetUuid ? " · 已关联资产" : ""}
+                                </span>
+                              </div>
+                              <div className="char-equip-body small">
+                                {eq?.mainStats || eq?.bonusAttrs || <span className="muted">点击填写属性、灵石与套装</span>}
+                              </div>
+                              {eq?.setSkill && <div className="char-equip-tags small">{eq.setSkill}</div>}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
                   <div className="card">
                     <div className="card-head">
-                      <h2>资质与成长</h2>
+                      <h2>饰品与套装效果</h2>
                     </div>
                     <div className="char-form-grid">
-                      {(
-                        [
-                          ["attackApt", "攻击资质"],
-                          ["defenseApt", "防御资质"],
-                          ["hpApt", "体力资质"],
-                          ["manaApt", "法力资质"],
-                          ["speedApt", "速度资质"],
-                          ["dodgeApt", "躲避资质"],
-                        ] as const
-                      ).map(([key, label]) => (
-                        <Field label={label} key={key}>
-                          <NumberInput
-                            min={0}
-                            max={3000}
-                            value={currentPet.profile.aptitude[key]}
-                            onChange={(n) => updateProfile((p) => (p.aptitude[key] = n))}
-                          />
-                        </Field>
-                      ))}
-                      <Field label="成长率">
+                      <Field label="套装效果">
                         <input
-                          type="number"
-                          step="0.001"
-                          min={0}
-                          max={2}
-                          value={currentPet.profile.aptitude.growth || ""}
-                          placeholder="如 1.297"
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            updateProfile((p) => {
-                              p.aptitude.growth = Number.isFinite(val) && val >= 0 ? val : 0;
-                            });
-                          }}
-                        />
-                      </Field>
-                      <Field label="已用元宵">
-                        <NumberInput
-                          min={0}
-                          max={200}
-                          value={currentPet.profile.aptitude.yuanxiaoCount ?? 0}
-                          onChange={(n) => updateProfile((p) => (p.aptitude.yuanxiaoCount = n))}
-                        />
-                      </Field>
-                      <Field label="已用炼兽珍经">
-                        <NumberInput
-                          min={0}
-                          max={100}
-                          value={currentPet.profile.aptitude.lianshouCount ?? 0}
-                          onChange={(n) => updateProfile((p) => (p.aptitude.lianshouCount = n))}
-                        />
-                      </Field>
-                      <Field label="已用千金露">
-                        <NumberInput
-                          min={0}
-                          max={100}
-                          value={currentPet.profile.aptitude.qianjinluCount ?? 0}
-                          onChange={(n) => updateProfile((p) => (p.aptitude.qianjinluCount = n))}
-                        />
-                      </Field>
-                      <Field label="已用清灵仙露">
-                        <NumberInput
-                          min={0}
-                          max={100}
-                          value={currentPet.profile.aptitude.qinglingCount ?? 0}
-                          onChange={(n) => updateProfile((p) => (p.aptitude.qinglingCount = n))}
+                          type="text"
+                          placeholder="如：高级法术暴击 / 善恶有报"
+                          value={currentPet.profile.basic.equipSetSkill ?? ""}
+                          onChange={(e) => updateProfile((p) => (p.basic.equipSetSkill = e.target.value))}
                         />
                       </Field>
                     </div>
-                    <div style={{ marginTop: 10 }}>
+                    <div className="row" style={{ gap: 16, marginTop: 12 }}>
                       <label className="char-check">
                         <input
                           type="checkbox"
-                          checked={Boolean(currentPet.profile.aptitude.huanseDan)}
-                          onChange={(e) => updateProfile((p) => (p.aptitude.huanseDan = e.target.checked))}
+                          checked={Boolean(currentPet.profile.basic.hasOrnament)}
+                          onChange={(e) => updateProfile((p) => (p.basic.hasOrnament = e.target.checked))}
                         />
-                        已用幻色丹
+                        佩戴饰品
                       </label>
                     </div>
                   </div>
@@ -1134,51 +1122,86 @@ export default function PetsPage({
 
                   <div className="card">
                     <div className="card-head">
-                      <h2>召唤兽装备（3 部位）</h2>
+                      <h2>资质与成长</h2>
                     </div>
-                    <div className="stack" style={{ gap: 10 }}>
-                      {PET_EQUIP_SLOTS.map(({ slot, label }) => {
-                        const eq = currentPet.profile.equipments.find((e) => e.slot === slot);
-                        const hasContent = Boolean(
-                          eq && (!isPetEquipBlank(eq) || eq.inmoodAssetUuid || eq.cachedAssetName),
-                        );
-                        const iconUrl = hasContent ? resolvePetEquipIcon(eq?.styleName, slot, eq?.level) : null;
-                        return (
-                          <button
-                            key={slot}
-                            type="button"
-                            className="char-equip-card"
-                            onClick={() => openEquipModal(slot)}
-                            onMouseEnter={(e) => scheduleEquipHover(e.currentTarget, eq, label)}
-                            onMouseLeave={clearEquipHover}
-                          >
-                            <div className={`char-equip-slot-box ${iconUrl ? "equipped" : ""}`}>
-                              {iconUrl ? (
-                                <>
-                                  <img src={iconUrl} alt={label} />
-                                  {eq && eq.level > 0 && <span className="char-equip-lv">{eq.level}</span>}
-                                </>
-                              ) : (
-                                <span className="char-equip-slot-empty">{label.slice(0, 1)}</span>
-                              )}
-                            </div>
-                            <div className="char-equip-info">
-                              <div className="char-equip-title">
-                                <b>{label}</b>
-                                <span className="muted small">
-                                  {eq && eq.level > 0 ? `${eq.level}级` : "未填"}
-                                  {eq && eq.gemLevel > 0 ? ` · ${eq.gemAttr || "灵石"}${eq.gemLevel}段` : ""}
-                                  {auth && eq?.inmoodAssetUuid ? " · 已关联资产" : ""}
-                                </span>
-                              </div>
-                              <div className="char-equip-body small">
-                                {eq?.mainStats || eq?.bonusAttrs || <span className="muted">点击填写属性、灵石与套装</span>}
-                              </div>
-                              {eq?.setSkill && <div className="char-equip-tags small">{eq.setSkill}</div>}
-                            </div>
-                          </button>
-                        );
-                      })}
+                    <div className="char-form-grid">
+                      {(
+                        [
+                          ["attackApt", "攻击资质"],
+                          ["defenseApt", "防御资质"],
+                          ["hpApt", "体力资质"],
+                          ["manaApt", "法力资质"],
+                          ["speedApt", "速度资质"],
+                          ["dodgeApt", "躲避资质"],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <Field label={label} key={key}>
+                          <NumberInput
+                            min={0}
+                            max={3000}
+                            value={currentPet.profile.aptitude[key]}
+                            onChange={(n) => updateProfile((p) => (p.aptitude[key] = n))}
+                          />
+                        </Field>
+                      ))}
+                      <Field label="成长率">
+                        <input
+                          type="number"
+                          step="0.001"
+                          min={0}
+                          max={2}
+                          value={currentPet.profile.aptitude.growth || ""}
+                          placeholder="如 1.297"
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            updateProfile((p) => {
+                              p.aptitude.growth = Number.isFinite(val) && val >= 0 ? val : 0;
+                            });
+                          }}
+                        />
+                      </Field>
+                      <Field label="已用元宵">
+                        <NumberInput
+                          min={0}
+                          max={200}
+                          value={currentPet.profile.aptitude.yuanxiaoCount ?? 0}
+                          onChange={(n) => updateProfile((p) => (p.aptitude.yuanxiaoCount = n))}
+                        />
+                      </Field>
+                      <Field label="已用炼兽珍经">
+                        <NumberInput
+                          min={0}
+                          max={100}
+                          value={currentPet.profile.aptitude.lianshouCount ?? 0}
+                          onChange={(n) => updateProfile((p) => (p.aptitude.lianshouCount = n))}
+                        />
+                      </Field>
+                      <Field label="已用千金露">
+                        <NumberInput
+                          min={0}
+                          max={100}
+                          value={currentPet.profile.aptitude.qianjinluCount ?? 0}
+                          onChange={(n) => updateProfile((p) => (p.aptitude.qianjinluCount = n))}
+                        />
+                      </Field>
+                      <Field label="已用清灵仙露">
+                        <NumberInput
+                          min={0}
+                          max={100}
+                          value={currentPet.profile.aptitude.qinglingCount ?? 0}
+                          onChange={(n) => updateProfile((p) => (p.aptitude.qinglingCount = n))}
+                        />
+                      </Field>
+                    </div>
+                    <div style={{ marginTop: 10 }}>
+                      <label className="char-check">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(currentPet.profile.aptitude.huanseDan)}
+                          onChange={(e) => updateProfile((p) => (p.aptitude.huanseDan = e.target.checked))}
+                        />
+                        已用幻色丹
+                      </label>
                     </div>
                   </div>
                 </div>
