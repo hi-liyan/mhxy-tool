@@ -1624,14 +1624,17 @@ nav button.active {
   flex: 1;
   min-width: 0;
 }
+.combo-wrap,
 .ai-model-combo {
   position: relative;
   flex: 1;
   min-width: 0;
 }
+.combo-wrap input,
 .ai-model-combo input {
   padding-right: 30px;
 }
+.combo-btn,
 .ai-model-combo-btn {
   position: absolute;
   right: 4px;
@@ -1648,16 +1651,18 @@ nav button.active {
   place-items: center;
   font-size: 13px;
 }
+.combo-btn:hover,
 .ai-model-combo-btn:hover {
   background: var(--gold-pale);
   color: var(--red-deep);
 }
+.combo-menu,
 .ai-model-menu {
   position: absolute;
   left: 0;
   right: 0;
   top: calc(100% + 4px);
-  z-index: 40;
+  z-index: 60;
   max-height: 220px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1670,6 +1675,7 @@ nav button.active {
   flex-direction: column;
   gap: 2px;
 }
+.combo-opt,
 .ai-model-opt {
   text-align: left;
   width: 100%;
@@ -1685,9 +1691,11 @@ nav button.active {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.combo-opt:hover,
 .ai-model-opt:hover {
   background: var(--panel-2);
 }
+.combo-opt.active,
 .ai-model-opt.active {
   background: var(--gold-pale);
   color: var(--red-deep);
@@ -5976,7 +5984,8 @@ nav button.active {
   gap: 8px;
   margin-bottom: 12px;
 }
-.inline-add-row > input {
+.inline-add-row > input,
+.inline-add-row > .combo-wrap {
   flex: 1;
   min-width: 160px;
 }

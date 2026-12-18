@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PetEquipHoverTooltip, type PetEquipTooltipState } from "../components/EquipmentHoverTooltip";
 import { PetAssetCard } from "../components/PetAssetCard";
-import { Field, Modal, NumberInput, SegmentedControl, TabBar, useUi } from "../components/ui";
+import { ComboInput, Field, Modal, NumberInput, SegmentedControl, TabBar, useUi } from "../components/ui";
 import {
   fetchInMoodBooks,
   fetchInMoodMhxyAssets,
@@ -561,22 +561,16 @@ export default function PetsPage({
                         />
                       </Field>
                       <Field label="召唤兽造型">
-                        <input
-                          type="text"
-                          list="pet-species-options"
+                        <ComboInput
                           placeholder="如：毗舍童子 / 画魂"
                           value={currentPet.profile.basic.species}
-                          onChange={(e) =>
+                          options={PET_SPECIES_OPTIONS}
+                          onChange={(v) =>
                             updateProfile((p) => {
-                              p.basic.species = e.target.value;
+                              p.basic.species = v;
                             })
                           }
                         />
-                        <datalist id="pet-species-options">
-                          {PET_SPECIES_OPTIONS.map((sp) => (
-                            <option key={sp} value={sp} />
-                          ))}
-                        </datalist>
                       </Field>
                       <Field label="用途分类">
                         <select
@@ -825,11 +819,6 @@ export default function PetsPage({
                     <div className="card-head">
                       <h2>技能列表编辑</h2>
                     </div>
-                    <datalist id="pet-skill-options">
-                      {PET_SKILL_OPTIONS.map((sk) => (
-                        <option key={sk} value={sk} />
-                      ))}
-                    </datalist>
 
                     {(
                       [
@@ -855,31 +844,29 @@ export default function PetsPage({
                           placeholder: "如：超级魔之心",
                         },
                       ] as const
-                    ).map((sec) => (
+                    ).map((sec) => {
+                      const addSkill = () => {
+                        const name = sec.val.trim();
+                        if (!name) return;
+                        updateProfile((p) => {
+                          if (!p.skills[sec.key].includes(name)) p.skills[sec.key].push(name);
+                        });
+                        sec.setVal("");
+                      };
+                      return (
                       <div key={sec.key} style={{ marginBottom: 14 }}>
                         <div className="small" style={{ fontWeight: 600, marginBottom: 6 }}>
                           {sec.title}
                         </div>
                         <div className="inline-add-row" style={{ marginBottom: 6 }}>
-                          <input
-                            type="text"
-                            list="pet-skill-options"
+                          <ComboInput
                             placeholder={sec.placeholder}
                             value={sec.val}
-                            onChange={(e) => sec.setVal(e.target.value)}
+                            options={PET_SKILL_OPTIONS}
+                            onChange={sec.setVal}
+                            onEnter={addSkill}
                           />
-                          <button
-                            type="button"
-                            className="btn"
-                            onClick={() => {
-                              const name = sec.val.trim();
-                              if (!name) return;
-                              updateProfile((p) => {
-                                if (!p.skills[sec.key].includes(name)) p.skills[sec.key].push(name);
-                              });
-                              sec.setVal("");
-                            }}
-                          >
+                          <button type="button" className="btn" onClick={addSkill}>
                             添加
                           </button>
                         </div>
@@ -902,7 +889,8 @@ export default function PetsPage({
                           ))}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -978,26 +966,15 @@ export default function PetsPage({
                     <div className="card-head">
                       <h2>内丹配置</h2>
                     </div>
-                    <datalist id="pet-high-neidan-options">
-                      {PET_HIGH_NEIDAN_OPTIONS.map((nd) => (
-                        <option key={nd} value={nd} />
-                      ))}
-                    </datalist>
-                    <datalist id="pet-low-neidan-options">
-                      {PET_LOW_NEIDAN_OPTIONS.map((nd) => (
-                        <option key={nd} value={nd} />
-                      ))}
-                    </datalist>
                     <div className="char-subhead" style={{ marginTop: 4 }}>
                       <h3>高级内丹</h3>
                     </div>
                     <div className="inline-add-row">
-                      <input
-                        type="text"
-                        list="pet-high-neidan-options"
+                      <ComboInput
                         placeholder="高内丹名称（如：催心浪 / 生死决 / 舍身击）"
                         value={newHighNeidanName}
-                        onChange={(e) => setNewHighNeidanName(e.target.value)}
+                        options={PET_HIGH_NEIDAN_OPTIONS}
+                        onChange={setNewHighNeidanName}
                       />
                       <NumberInput
                         className="char-lv-input"
@@ -1060,12 +1037,11 @@ export default function PetsPage({
                       <h3>低级内丹</h3>
                     </div>
                     <div className="inline-add-row">
-                      <input
-                        type="text"
-                        list="pet-low-neidan-options"
+                      <ComboInput
                         placeholder="内丹名称（如：静岳 / 灵身 / 矫健）"
                         value={newLowNeidanName}
-                        onChange={(e) => setNewLowNeidanName(e.target.value)}
+                        options={PET_LOW_NEIDAN_OPTIONS}
+                        onChange={setNewLowNeidanName}
                       />
                       <NumberInput
                         className="char-lv-input"
@@ -1219,18 +1195,12 @@ export default function PetsPage({
         >
           <div className="char-form-grid">
             <Field label="造型名称">
-              <input
-                type="text"
-                list="pet-equip-style-options"
+              <ComboInput
                 placeholder="如：七星宝腕 / 九曜项圈"
                 value={equipDraft.styleName ?? ""}
-                onChange={(e) => setEquipDraft({ ...equipDraft, styleName: e.target.value })}
+                options={PET_EQUIP_STYLE_OPTIONS}
+                onChange={(v) => setEquipDraft({ ...equipDraft, styleName: v })}
               />
-              <datalist id="pet-equip-style-options">
-                {PET_EQUIP_STYLE_OPTIONS.map((st) => (
-                  <option key={st} value={st} />
-                ))}
-              </datalist>
             </Field>
             <Field label="装备等级">
               <NumberInput min={0} max={145} value={equipDraft.level} onChange={(n) => setEquipDraft({ ...equipDraft, level: n })} />

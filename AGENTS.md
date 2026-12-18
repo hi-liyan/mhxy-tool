@@ -33,6 +33,7 @@
 - 浏览器预览（`pnpm dev`）要始终可用。依赖 Tauri 的功能经 `storage.ts` 封装，非桌面环境下给出中文提示，而不是报错崩溃（参考 `requireTauri` 和 `cbg.available`）。
 - 金额的输入和显示使用 `WanInput`、`fmtCoin`、`toWan`、`fromWan`，存储时始终使用梦幻币原值。
 - 确认框和提示使用 `useUi().confirm` 与 `toast`，不要用 `window.confirm` 或 `alert`。
+- 禁止使用原生 `<datalist>`（及 `<input list="...">`）：WebView2 下原生 `<datalist>` 会弹出黑色系统菜单，破坏宣纸底/朱红/描金视觉风格。需要“可输入 + 预设下拉选择”的控件时，统一使用 `src/components/ui.tsx` 中的 `ComboInput`；纯固定枚举选择使用原生 `<select>`（沿用 `src/styles.css` 全局宣纸样式）或 `SegmentedControl`。提交前可通过 `pnpm lint:ui` 检查是否误用 `<datalist>`。
 - 样式写在 `src/styles.css`，颜色使用已有的 CSS 变量。不要在组件中新增十六进制颜色，图表配色集中在 `VIZ` 中。
 - 根节点设置了 `data-tauri-drag-region="deep"`，按住空白处可以拖动窗口。可交互元素使用原生的 `<button>`、`<input>` 等控件；需要悬停、选中文本或自定义鼠标交互的容器加上 `data-tauri-drag-region="false"`，可参考图表、弹窗遮罩和数据目录路径。
 - 界面文字、错误提示和注释使用简体中文。注释少而有用，风格与周围代码一致。`tsconfig` 开启了 `noUnusedLocals` 和 `noUnusedParameters`，存在未使用的变量时构建会失败。

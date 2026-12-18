@@ -405,3 +405,106 @@ export function Field({
     </label>
   );
 }
+
+/** 可输入且带宣纸底预设下拉菜单的组合输入框（禁止使用原生 datalist） */
+export function ComboInput({
+  value,
+  onChange,
+  options,
+  placeholder,
+  className,
+  disabled,
+  onEnter,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  options: readonly string[];
+  placeholder?: string;
+  className?: string;
+  disabled?: boolean;
+  onEnter?: () => void;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocDown);
+    return () => document.removeEventListener("mousedown", onDocDown);
+  }, [open]);
+
+  const q = value.trim().toLowerCase();
+  const filtered = showAll || !q ? options : options.filter((o) => o.toLowerCase().includes(q));
+
+  return (
+    <div className={`combo-wrap ${className ?? ""}`} ref={wrapRef}>
+      <input
+        type="text"
+        value={value}
+        placeholder={placeholder}
+        disabled={disabled}
+        onFocus={() => {
+          if (options.length > 0) {
+            setShowAll(!q);
+            setOpen(true);
+          }
+        }}
+        onChange={(e) => {
+          onChange(e.target.value);
+          if (options.length > 0) {
+            setShowAll(false);
+            setOpen(true);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            setOpen(false);
+          } else if (e.key === "Enter") {
+            setOpen(false);
+            onEnter?.();
+          }
+        }}
+      />
+      {options.length > 0 && (
+        <button
+          type="button"
+          className="combo-btn"
+          tabIndex={-1}
+          disabled={disabled}
+          aria-label="展开预设列表"
+          title="选择预设"
+          onClick={() => {
+            setShowAll(true);
+            setOpen((v) => !v);
+          }}
+        >
+          ▾
+        </button>
+      )}
+      {open && filtered.length > 0 && (
+        <div className="combo-menu" data-tauri-drag-region="false">
+          {filtered.map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              className={`combo-opt${opt === value ? " active" : ""}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onChange(opt);
+                setOpen(false);
+              }}
+            >
+              {opt}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
