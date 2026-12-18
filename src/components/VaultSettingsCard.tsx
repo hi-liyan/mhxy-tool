@@ -22,6 +22,7 @@ export function VaultSettingsCard() {
   const [email, setEmail] = useState("");
   const [masterPassword, setMasterPassword] = useState("");
   const [twoFactorCode, setTwoFactorCode] = useState("");
+  const [need2fa, setNeed2fa] = useState(false);
   const [lockPolicy, setLockPolicy] = useState<VaultLockPolicy>("15m");
   const [cacheDekDpapi, setCacheDekDpapi] = useState(false);
 
@@ -30,6 +31,7 @@ export function VaultSettingsCard() {
   const [newEmail, setNewEmail] = useState("");
   const [newMasterPassword, setNewMasterPassword] = useState("");
   const [newTwoFactorCode, setNewTwoFactorCode] = useState("");
+  const [migrateNeed2fa, setMigrateNeed2fa] = useState(false);
 
   const refreshStatus = useCallback(async () => {
     if (!vault.available) {
@@ -112,9 +114,16 @@ export function VaultSettingsCard() {
       setStatus(st);
       setMasterPassword("");
       setTwoFactorCode("");
+      setNeed2fa(false);
       toast("加密笔记保险库已解锁");
     } catch (err) {
-      toast(err instanceof Error ? err.message : String(err), "err");
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith("NEED_2FA:")) {
+        setNeed2fa(true);
+        toast(msg.slice("NEED_2FA:".length), "err");
+      } else {
+        toast(msg, "err");
+      }
     } finally {
       setBusy(false);
     }
@@ -188,9 +197,16 @@ export function VaultSettingsCard() {
       setMigrateOpen(false);
       setNewMasterPassword("");
       setNewTwoFactorCode("");
+      setMigrateNeed2fa(false);
       toast(`迁移完成，已重加密并同步 ${list.length} 条笔记记录`);
     } catch (err) {
-      toast(err instanceof Error ? err.message : String(err), "err");
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith("NEED_2FA:")) {
+        setMigrateNeed2fa(true);
+        toast(msg.slice("NEED_2FA:".length), "err");
+      } else {
+        toast(msg, "err");
+      }
     } finally {
       setBusy(false);
     }
@@ -342,16 +358,19 @@ export function VaultSettingsCard() {
                 disabled={busy}
               />
             </label>
-            <label className="field">
-              <span>两步验证码（如已开启 2FA 可填）</span>
-              <input
-                type="text"
-                value={twoFactorCode}
-                onChange={(e) => setTwoFactorCode(e.target.value)}
-                placeholder="可选，6 位动态验证码"
-                disabled={busy}
-              />
-            </label>
+            {need2fa && (
+              <label className="field">
+                <span>两步验证码</span>
+                <input
+                  type="text"
+                  value={twoFactorCode}
+                  onChange={(e) => setTwoFactorCode(e.target.value)}
+                  placeholder="请输入 6 位动态验证码"
+                  autoFocus
+                  disabled={busy}
+                />
+              </label>
+            )}
             <div>
               <button type="submit" className="btn primary" disabled={busy}>
                 {busy ? "正在连接解锁…" : "登录并解锁"}
@@ -409,15 +428,19 @@ export function VaultSettingsCard() {
               disabled={busy}
             />
           </label>
-          <label className="field">
-            <span>两步验证码（可选）</span>
-            <input
-              type="text"
-              value={newTwoFactorCode}
-              onChange={(e) => setNewTwoFactorCode(e.target.value)}
-              disabled={busy}
-            />
-          </label>
+          {migrateNeed2fa && (
+            <label className="field">
+              <span>两步验证码</span>
+              <input
+                type="text"
+                value={newTwoFactorCode}
+                onChange={(e) => setNewTwoFactorCode(e.target.value)}
+                placeholder="请输入 6 位动态验证码"
+                autoFocus
+                disabled={busy}
+              />
+            </label>
+          )}
         </form>
         </Modal>
       )}

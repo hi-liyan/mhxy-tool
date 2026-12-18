@@ -25,6 +25,7 @@ export function VaultUnlockModal({
   const [email, setEmail] = useState("");
   const [masterPassword, setMasterPassword] = useState("");
   const [twoFactorCode, setTwoFactorCode] = useState("");
+  const [need2fa, setNeed2fa] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const configuredServerUrl = (status?.config.serverUrl ?? status?.bwServerUrl ?? "").trim();
@@ -37,6 +38,7 @@ export function VaultUnlockModal({
     setEmail(status.config.email ?? status.bwUserEmail ?? "");
     setMasterPassword("");
     setTwoFactorCode("");
+    setNeed2fa(false);
   }, [open, status]);
 
   if (!open) return null;
@@ -61,10 +63,17 @@ export function VaultUnlockModal({
       });
       setMasterPassword("");
       setTwoFactorCode("");
+      setNeed2fa(false);
       toast(mode === "create" ? "已解锁，正在创建加密笔记" : "加密笔记已解锁");
       onUnlocked(next);
     } catch (err) {
-      toast(err instanceof Error ? err.message : String(err), "err");
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith("NEED_2FA:")) {
+        setNeed2fa(true);
+        toast(msg.slice("NEED_2FA:".length), "err");
+      } else {
+        toast(msg, "err");
+      }
     } finally {
       setBusy(false);
     }
@@ -154,14 +163,15 @@ export function VaultUnlockModal({
           />
         </label>
 
-        {needsLogin && (
+        {need2fa && (
           <label className="field">
-            <span>两步验证码（如开启了 2FA 可选填）</span>
+            <span>两步验证码</span>
             <input
               type="text"
               value={twoFactorCode}
               onChange={(e) => setTwoFactorCode(e.target.value)}
-              placeholder="可选"
+              placeholder="请输入 6 位动态验证码"
+              autoFocus
               disabled={busy}
             />
           </label>

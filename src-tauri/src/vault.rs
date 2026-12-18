@@ -8,7 +8,7 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -342,8 +342,11 @@ fn resolve_bw_executable(custom_path: Option<&str>) -> Option<PathBuf> {
     None
 }
 
+const BW_TIMEOUT_SECS: u64 = 25;
+
 fn build_bw_cmd(bw_exe: &Path, args: &[&str], envs: &[(&str, &str)]) -> Command {
     let mut cmd = Command::new(bw_exe);
+    cmd.arg("--nointeraction");
     cmd.args(args);
     for (k, v) in envs {
         cmd.env(k, v);
@@ -376,12 +379,52 @@ fn run_bw(
                 .map_err(|e| format!("写入 bw 标准输入失败: {e}"))?;
         }
     }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("等待 bw 执行失败: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if !output.status.success() {
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stdout_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stderr_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(BW_TIMEOUT_SECS);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_handle.join();
+                    let _ = err_handle.join();
+                    return Err(format!(
+                        "连接 Vaultwarden 超时（{BW_TIMEOUT_SECS} 秒），请检查服务器地址、网络或 bw 状态"
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(80));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("等待 bw 执行失败: {e}"));
+            }
+        }
+    };
+
+    let stdout_bytes = out_handle.join().unwrap_or_default();
+    let stderr_bytes = err_handle.join().unwrap_or_default();
+    let stdout = String::from_utf8_lossy(&stdout_bytes).trim().to_string();
+    let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
+    if !status.success() {
         let msg = if !stderr.is_empty() { stderr } else { stdout };
         return Err(format!("bw 执行失败: {msg}"));
     }
@@ -430,6 +473,52 @@ fn ensure_bw_server(
     Ok(())
 }
 
+fn is_two_factor_error(msg: &str) -> bool {
+    let lower = msg.to_lowercase();
+    lower.contains("two-step")
+        || lower.contains("two-factor")
+        || lower.contains("two factor")
+        || lower.contains("2fa")
+        || lower.contains("authenticator")
+        || lower.contains("verification code")
+}
+
+fn bw_login_with_password(
+    bw_exe: &Path,
+    email: &str,
+    master_password: &str,
+    two_factor_code: Option<&str>,
+) -> Result<Zeroizing<String>, String> {
+    let mail = email.trim();
+    if mail.is_empty() {
+        return Err("首次连接需要输入 Vaultwarden 登录邮箱".into());
+    }
+    let mut args = vec!["login", mail, "--passwordenv", "BW_PASSWORD", "--raw"];
+    let code_owned = two_factor_code.map(str::trim).unwrap_or("").to_string();
+    if !code_owned.is_empty() {
+        args.push("--method");
+        args.push("0");
+        args.push("--code");
+        args.push(&code_owned);
+    }
+    match run_bw(bw_exe, &args, &[("BW_PASSWORD", master_password)], None) {
+        Ok(session) => {
+            if session.is_empty() {
+                Err("登录 Vaultwarden 未获取到会话凭证".into())
+            } else {
+                Ok(Zeroizing::new(session))
+            }
+        }
+        Err(err) => {
+            if code_owned.is_empty() && is_two_factor_error(&err) {
+                Err("NEED_2FA:该账号已开启两步验证，请输入 6 位动态验证码".into())
+            } else {
+                Err(err)
+            }
+        }
+    }
+}
+
 fn bw_login_or_unlock(
     bw_exe: &Path,
     server_url: &str,
@@ -442,23 +531,7 @@ fn bw_login_or_unlock(
     let st_after = query_bw_status(bw_exe, None)?;
 
     if st_after.status == "unauthenticated" {
-        let mail = email.trim();
-        if mail.is_empty() {
-            return Err("首次连接需要输入 Vaultwarden 登录邮箱".into());
-        }
-        let mut args = vec!["login", mail, "--passwordenv", "BW_PASSWORD", "--raw"];
-        let code_owned = two_factor_code.map(str::trim).unwrap_or("").to_string();
-        if !code_owned.is_empty() {
-            args.push("--method");
-            args.push("0");
-            args.push("--code");
-            args.push(&code_owned);
-        }
-        let session = run_bw(bw_exe, &args, &[("BW_PASSWORD", master_password)], None)?;
-        if session.is_empty() {
-            return Err("登录 Vaultwarden 未获取到会话凭证".into());
-        }
-        return Ok(Zeroizing::new(session));
+        return bw_login_with_password(bw_exe, email, master_password, two_factor_code);
     }
 
     // 若已登录但账号不一致，则切换账号
@@ -466,13 +539,7 @@ fn bw_login_or_unlock(
         let mail = email.trim();
         if !mail.is_empty() && !existing_mail.eq_ignore_ascii_case(mail) {
             let _ = run_bw(bw_exe, &["logout"], &[], None);
-            let session = run_bw(
-                bw_exe,
-                &["login", mail, "--passwordenv", "BW_PASSWORD", "--raw"],
-                &[("BW_PASSWORD", master_password)],
-                None,
-            )?;
-            return Ok(Zeroizing::new(session));
+            return bw_login_with_password(bw_exe, mail, master_password, two_factor_code);
         }
     }
 
