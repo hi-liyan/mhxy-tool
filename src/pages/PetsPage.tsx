@@ -66,6 +66,8 @@ export default function PetsPage({
   const [newSpecialSkill, setNewSpecialSkill] = useState("");
   const [newRegularSkill, setNewRegularSkill] = useState("");
   const [newBlessingSkill, setNewBlessingSkill] = useState("");
+  const [newHighNeidanName, setNewHighNeidanName] = useState("");
+  const [newHighNeidanLayer, setNewHighNeidanLayer] = useState<number>(5);
   const [newLowNeidanName, setNewLowNeidanName] = useState("");
   const [newLowNeidanLayer, setNewLowNeidanLayer] = useState<number>(5);
 
@@ -986,32 +988,74 @@ export default function PetsPage({
                         <option key={nd} value={nd} />
                       ))}
                     </datalist>
-                    <div className="char-form-grid">
-                      <Field label="高级内丹">
-                        <div className="row" style={{ gap: 8, alignItems: "center" }}>
-                          {(() => {
-                            const icon = resolvePetNeidanIcon(currentPet.profile.advance.highNeidan ?? "");
-                            return icon ? <img className="char-skill-icon-sm" src={icon} alt="" /> : null;
-                          })()}
-                          <input
-                            type="text"
-                            list="pet-high-neidan-options"
-                            placeholder="如：催心浪 / 生死决 / 舍身击"
-                            value={currentPet.profile.advance.highNeidan ?? ""}
-                            onChange={(e) => updateProfile((p) => (p.advance.highNeidan = e.target.value))}
-                            style={{ flex: 1, minWidth: 0 }}
-                          />
-                        </div>
-                      </Field>
-                      <Field label="高内丹层数（1~5）">
-                        <NumberInput
-                          min={0}
-                          max={5}
-                          value={currentPet.profile.advance.highNeidanLayer ?? 0}
-                          onChange={(n) => updateProfile((p) => (p.advance.highNeidanLayer = n))}
-                        />
-                      </Field>
+                    <div className="char-subhead" style={{ marginTop: 4 }}>
+                      <h3>高级内丹</h3>
                     </div>
+                    <div className="inline-add-row">
+                      <input
+                        type="text"
+                        list="pet-high-neidan-options"
+                        placeholder="高内丹名称（如：催心浪 / 生死决 / 舍身击）"
+                        value={newHighNeidanName}
+                        onChange={(e) => setNewHighNeidanName(e.target.value)}
+                      />
+                      <NumberInput
+                        className="char-lv-input"
+                        min={1}
+                        max={5}
+                        value={newHighNeidanLayer}
+                        onChange={setNewHighNeidanLayer}
+                      />
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => {
+                          const name = newHighNeidanName.trim();
+                          if (!name) return;
+                          updateProfile((p) => {
+                            p.advance.highNeidan = name;
+                            p.advance.highNeidanLayer = newHighNeidanLayer;
+                          });
+                          setNewHighNeidanName("");
+                        }}
+                      >
+                        {currentPet.profile.advance.highNeidan ? "替换" : "添加"}
+                      </button>
+                    </div>
+                    {currentPet.profile.advance.highNeidan && (
+                      <div className="char-skill-list">
+                        {(() => {
+                          const icon = resolvePetNeidanIcon(currentPet.profile.advance.highNeidan);
+                          return (
+                            <div className="char-skill-row">
+                              <span className="char-skill-label">
+                                {icon && <img className="char-skill-icon-sm" src={icon} alt="" />}
+                                <span>{currentPet.profile.advance.highNeidan}</span>
+                              </span>
+                              <NumberInput
+                                className="char-lv-input"
+                                min={1}
+                                max={5}
+                                value={currentPet.profile.advance.highNeidanLayer ?? 5}
+                                onChange={(n) => updateProfile((p) => (p.advance.highNeidanLayer = n))}
+                              />
+                              <button
+                                type="button"
+                                className="btn danger ghost"
+                                onClick={() =>
+                                  updateProfile((p) => {
+                                    p.advance.highNeidan = undefined;
+                                    p.advance.highNeidanLayer = undefined;
+                                  })
+                                }
+                              >
+                                删
+                              </button>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    )}
                     <div className="char-subhead" style={{ marginTop: 14 }}>
                       <h3>低级内丹</h3>
                     </div>
