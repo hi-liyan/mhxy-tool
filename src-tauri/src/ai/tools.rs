@@ -396,7 +396,7 @@ impl ToolRegistry {
                 },
                 ToolDefinition {
                     name: "update_character_profile",
-                    description: "更新指定多开账号的角色档案（执行前会弹出确认卡片由用户确认）。支持局部增量更新：只需传入需要修改的板块与字段，未传入的字段保持不变。",
+                    description: "更新指定多开账号的角色档案（执行前会在本地弹出草稿确认卡片，展示每项属性的旧值→新值，由用户核对、勾选或微调后写入）。支持修改单个或多个属性，只需传入需要修改的板块与字段，未传入的字段保持不变。",
                     parameters: json!({
                         "type": "object",
                         "properties": {
@@ -404,7 +404,7 @@ impl ToolRegistry {
                             "account_name": { "type": "string", "description": "账号名称，如 1号" },
                             "patch": {
                                 "type": "object",
-                                "description": "要更新的角色档案片段，可包含 basic、charCultivation、petCultivation、sectSkills、gangSkills、storySkills、meridian、treasures、equipments"
+                                "description": "要更新的角色档案片段（局部增量更新）。字段说明：basic({nickname, level, sect, school, stage: normal|ascended|tribulation|saint, sanJie, sanJieCap, reserveCoin(梦幻币原值), cashCoin(梦幻币原值), gangContrib, gangHistoryContrib})；charCultivation({attack, defense, magic, magicDefense, hunting})；petCultivation({attack, defense, magic, magicDefense})；sectSkills([{name, level, isMain?}])；gangSkills({qiangShen, mingXiang, qiangZhuang, shenSu, yangSheng, jianShen, lifeSkills:[{name, level}]})；storySkills({availablePoints, learned:[{name, level}]})；meridian({danCount, activeSchool, nodes:[7个整数]})；treasures([{name, tier: 1|2|3|4|'lingbao', level, element?, equipped?, note?}])；equipments([{slot: weapon|helmet|necklace|armor|belt|boots|ring|earring|pendant|bracelet, level?, gemType?, gemLevel?, mainStats?, subStats?, specialSkill?, specialEffect?, runes?, setEffect?}])"
                             }
                         },
                         "required": ["patch"],

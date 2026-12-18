@@ -1,12 +1,13 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { createEmptyProfile, normalizeCharacterProfile } from "../characterData";
 import { BUILTIN_CATALOG } from "../itemCatalog";
+import { applyProfileDraft, type ProfileDraftItem } from "../profileDraft";
 import { ai, notes as notesApi, type AiConfigView, type AiImage, type AiMessage, type AiSession, type AiSessionSummary, type AiStreamEvent, type AiToolCallLog } from "../storage";
 import { useStore } from "../store";
-import type { NoteCategory } from "../types";
+import type { Account, NoteCategory } from "../types";
 import { applyItemPrice, fmtCoin, fmtDateTime, fromWan, recordItemPriceChange, uid } from "../utils";
 import { applyGold } from "../components/gold";
+import { ProfileDraftConfirm } from "../components/ProfileDraftConfirm";
 import { Modal, useUi } from "../components/ui";
 import { Markdown } from "../components/Markdown";
 
@@ -522,12 +523,58 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
     }
   };
 
-  const handleConfirmTool = async (sessionId: string, pending: PendingConfirm, approved: boolean) => {
+  const clearPendingConfirm = (sessionId: string) => {
     setLiveBySession((prev) => {
       const cur = prev[sessionId];
       if (!cur) return prev;
       return { ...prev, [sessionId]: { ...cur, pendingConfirm: undefined } };
     });
+  };
+
+  const handleCancelTool = async (sessionId: string, pending: PendingConfirm, reason = "用户取消了该操作") => {
+    clearPendingConfirm(sessionId);
+    await ai.toolConfirm(pending.callId, false, reason).catch(() => {});
+  };
+
+  const handleConfirmProfileDraft = async (
+    sessionId: string,
+    pending: PendingConfirm,
+    draftItems: ProfileDraftItem[],
+    account: Account,
+  ) => {
+    clearPendingConfirm(sessionId);
+    try {
+      const applied = draftItems.filter((it) => it.selected);
+      if (applied.length === 0) {
+        await ai.toolConfirm(pending.callId, false, "未选择任何修改项").catch(() => {});
+        return;
+      }
+      let updatedSections: string[] = [];
+      update((d) => {
+        const acc = d.accounts.find((a) => a.id === account.id);
+        if (!acc) return;
+        const res = applyProfileDraft(acc.profile, draftItems);
+        acc.profile = res.profile;
+        updatedSections = res.updatedSections;
+      });
+      const resultObj = {
+        ok: true,
+        accountId: account.id,
+        accountName: account.name,
+        appliedCount: applied.length,
+        updatedSections,
+        appliedFields: applied.map((it) => `${it.sectionLabel}·${it.fieldLabel}`),
+      };
+      toast(`已更新「${account.name}」的 ${applied.length} 项角色档案`);
+      await ai.toolConfirm(pending.callId, true, JSON.stringify(resultObj));
+    } catch (e) {
+      await ai.toolConfirm(pending.callId, false, `执行失败: ${String(e)}`).catch(() => {});
+      toast(String(e), "err");
+    }
+  };
+
+  const handleConfirmTool = async (sessionId: string, pending: PendingConfirm, approved: boolean) => {
+    clearPendingConfirm(sessionId);
     if (!approved) {
       await ai.toolConfirm(pending.callId, false, "用户取消了该操作").catch(() => {});
       return;
@@ -616,118 +663,6 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
         notesApi.notifyUpdated();
         resultObj = { ok: true, id: removed.id, title: removed.title };
         toast(`已删除笔记：「${removed.title}」`);
-      } else if (pending.name === "update_character_profile") {
-        const accId = typeof args.account_id === "string" ? args.account_id.trim() : "";
-        const accName = typeof args.account_name === "string" ? args.account_name.trim() : "";
-        const patch = (args.patch && typeof args.patch === "object" ? args.patch : {}) as Record<string, unknown>;
-        const target = db.accounts.find((a) => (accId ? a.id === accId : a.name === accName));
-        if (!target) {
-          await ai.toolConfirm(pending.callId, false, `未找到账号：${accName || accId}`);
-          return;
-        }
-        const mergeNamed = (
-          baseList: { name: string; level: number }[],
-          incoming: unknown,
-        ): { name: string; level: number }[] => {
-          if (!Array.isArray(incoming)) return baseList;
-          const map = new Map(baseList.map((x) => [x.name, { ...x }]));
-          for (const raw of incoming) {
-            if (!raw || typeof raw !== "object") continue;
-            const item = raw as Record<string, unknown>;
-            const name = typeof item.name === "string" ? item.name.trim() : "";
-            const level = typeof item.level === "number" ? item.level : Number(item.level ?? 0);
-            if (name) map.set(name, { name, level: Number.isFinite(level) ? Math.trunc(level) : 0 });
-          }
-          return Array.from(map.values());
-        };
-        update((d) => {
-          const acc = d.accounts.find((a) => a.id === target.id);
-          if (!acc) return;
-          const cur = acc.profile ? normalizeCharacterProfile(acc.profile) : createEmptyProfile();
-          if (patch.basic && typeof patch.basic === "object") {
-            cur.basic = { ...cur.basic, ...(patch.basic as Record<string, unknown>) };
-          }
-          if (patch.charCultivation && typeof patch.charCultivation === "object") {
-            cur.charCultivation = { ...cur.charCultivation, ...(patch.charCultivation as Record<string, unknown>) };
-          }
-          if (patch.petCultivation && typeof patch.petCultivation === "object") {
-            cur.petCultivation = { ...cur.petCultivation, ...(patch.petCultivation as Record<string, unknown>) };
-          }
-          if (Array.isArray(patch.sectSkills)) {
-            const map = new Map(cur.sectSkills.map((s) => [s.name, { ...s }]));
-            for (const raw of patch.sectSkills) {
-              if (!raw || typeof raw !== "object") continue;
-              const sk = raw as Record<string, unknown>;
-              const name = typeof sk.name === "string" ? sk.name.trim() : "";
-              if (!name) continue;
-              const prev = map.get(name);
-              map.set(name, {
-                name,
-                isMain: typeof sk.isMain === "boolean" ? sk.isMain : prev?.isMain,
-                level: typeof sk.level === "number" ? Math.trunc(sk.level) : prev?.level ?? 0,
-              });
-            }
-            cur.sectSkills = Array.from(map.values());
-          }
-          if (patch.gangSkills && typeof patch.gangSkills === "object") {
-            const gs = patch.gangSkills as Record<string, unknown>;
-            const { lifeSkills, ...rest } = gs;
-            cur.gangSkills = {
-              ...cur.gangSkills,
-              ...rest,
-              lifeSkills: mergeNamed(cur.gangSkills.lifeSkills, lifeSkills),
-            };
-          }
-          if (patch.storySkills && typeof patch.storySkills === "object") {
-            const ss = patch.storySkills as Record<string, unknown>;
-            cur.storySkills = {
-              availablePoints:
-                typeof ss.availablePoints === "number" ? Math.trunc(ss.availablePoints) : cur.storySkills.availablePoints,
-              learned: mergeNamed(cur.storySkills.learned, ss.learned),
-            };
-          }
-          if (patch.meridian && typeof patch.meridian === "object") {
-            cur.meridian = { ...cur.meridian, ...(patch.meridian as Record<string, unknown>) };
-          }
-          if (Array.isArray(patch.treasures)) {
-            const list = [...cur.treasures];
-            for (const raw of patch.treasures) {
-              if (!raw || typeof raw !== "object") continue;
-              const tr = raw as Record<string, unknown>;
-              const name = typeof tr.name === "string" ? tr.name.trim() : "";
-              if (!name) continue;
-              const idx = list.findIndex((x) => (tr.id && x.id === tr.id) || x.name === name);
-              if (idx >= 0) {
-                list[idx] = { ...list[idx], ...(tr as Partial<typeof list[number]>) };
-              } else {
-                list.push({
-                  id: typeof tr.id === "string" && tr.id ? tr.id : uid(),
-                  name,
-                  tier: (tr.tier as 1 | 2 | 3 | 4 | "lingbao") ?? 1,
-                  level: typeof tr.level === "number" ? Math.trunc(tr.level) : 0,
-                  element: tr.element as "金" | "木" | "水" | "火" | "土" | undefined,
-                  equipped: Boolean(tr.equipped),
-                  note: typeof tr.note === "string" ? tr.note : undefined,
-                });
-              }
-            }
-            cur.treasures = list;
-          }
-          if (Array.isArray(patch.equipments)) {
-            for (const raw of patch.equipments) {
-              if (!raw || typeof raw !== "object") continue;
-              const eq = raw as Record<string, unknown>;
-              const idx = cur.equipments.findIndex((x) => x.slot === eq.slot);
-              if (idx >= 0) {
-                cur.equipments[idx] = { ...cur.equipments[idx], ...(eq as Partial<typeof cur.equipments[number]>) };
-              }
-            }
-          }
-          cur.updatedAt = Date.now();
-          acc.profile = normalizeCharacterProfile(cur);
-        });
-        resultObj = { ok: true, accountId: target.id, accountName: target.name, updatedSections: Object.keys(patch) };
-        toast(`已更新「${target.name}」的角色档案`);
       }
       await ai.toolConfirm(pending.callId, true, JSON.stringify(resultObj));
     } catch (e) {
@@ -966,9 +901,20 @@ export default function AiPage({ active, onGoSettings }: { active: boolean; onGo
                 }}
                 streaming
                 pendingConfirm={live.pendingConfirm}
+                accounts={db.accounts}
                 onConfirm={(approved) => {
                   if (activeId && live.pendingConfirm) {
                     handleConfirmTool(activeId, live.pendingConfirm, approved);
+                  }
+                }}
+                onConfirmProfileDraft={(items, account) => {
+                  if (activeId && live.pendingConfirm) {
+                    handleConfirmProfileDraft(activeId, live.pendingConfirm, items, account);
+                  }
+                }}
+                onCancelTool={(reason) => {
+                  if (activeId && live.pendingConfirm) {
+                    handleCancelTool(activeId, live.pendingConfirm, reason);
                   }
                 }}
                 onPreviewImage={setPreviewImg}
@@ -1076,7 +1022,10 @@ function MessageBubble({
   streaming,
   canRegenerate,
   pendingConfirm,
+  accounts,
   onConfirm,
+  onConfirmProfileDraft,
+  onCancelTool,
   onCopy,
   onSaveNote,
   onRegenerate,
@@ -1086,7 +1035,10 @@ function MessageBubble({
   streaming?: boolean;
   canRegenerate?: boolean;
   pendingConfirm?: PendingConfirm;
+  accounts?: Account[];
   onConfirm?: (approved: boolean) => void;
+  onConfirmProfileDraft?: (items: ProfileDraftItem[], account: Account) => void;
+  onCancelTool?: (reason?: string) => void;
   onCopy?: (content: string) => void;
   onSaveNote?: (content: string) => void;
   onRegenerate?: () => void;
@@ -1110,7 +1062,19 @@ function MessageBubble({
           ))}
         </div>
       )}
-      {pendingConfirm && onConfirm && (
+      {pendingConfirm &&
+        pendingConfirm.name === "update_character_profile" &&
+        onConfirmProfileDraft &&
+        onCancelTool && (
+          <ProfileDraftConfirm
+            callId={pendingConfirm.callId}
+            argsJson={pendingConfirm.argsJson}
+            accounts={accounts ?? []}
+            onConfirm={onConfirmProfileDraft}
+            onCancel={onCancelTool}
+          />
+        )}
+      {pendingConfirm && pendingConfirm.name !== "update_character_profile" && onConfirm && (
         <div className="ai-confirm-card">
           <div className="ai-confirm-title">待确认操作：{TOOL_LABELS[pendingConfirm.name] ?? pendingConfirm.name}</div>
           <div className="ai-confirm-body">{pendingConfirm.summary}</div>

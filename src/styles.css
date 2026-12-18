@@ -5142,6 +5142,135 @@ nav button.active {
   color: var(--ink);
   line-height: 1.45;
 }
+.ai-draft-card {
+  padding: 10px 12px;
+}
+.ai-draft-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ai-draft-empty {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+}
+.ai-draft-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.ai-draft-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  transition: opacity var(--t-fast) var(--ease-out);
+}
+.ai-draft-row.is-unselected {
+  opacity: 0.52;
+}
+.ai-draft-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  min-width: 140px;
+}
+.ai-draft-section {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.ai-draft-field {
+  font-weight: 600;
+  color: var(--ink);
+}
+.ai-draft-diff {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 180px;
+}
+.ai-draft-values {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ai-draft-old {
+  color: var(--muted);
+  text-decoration: line-through;
+  font-size: 12px;
+}
+.ai-draft-arrow {
+  color: var(--gold-dark, var(--gold));
+  font-weight: 600;
+}
+.ai-draft-new {
+  color: var(--red-dark);
+  font-weight: 600;
+}
+.ai-draft-editor {
+  display: inline-flex;
+  align-items: center;
+}
+.ai-draft-editor .input-unit {
+  width: 120px;
+}
+.ai-draft-input {
+  padding: 3px 6px;
+  font-size: 12.5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--input);
+  color: var(--ink);
+}
+.ai-draft-input.num {
+  width: 72px;
+  text-align: right;
+}
+.ai-draft-input.text {
+  width: 130px;
+}
+.ai-draft-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  font-size: 12px;
+}
+.ai-draft-subrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.ai-draft-sublabel {
+  color: var(--muted);
+}
+.ai-draft-quickedit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
 .ai-msg-actions {
   display: flex;
   gap: 8px;
