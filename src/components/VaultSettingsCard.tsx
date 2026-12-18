@@ -4,7 +4,7 @@ import type { VaultConfig, VaultLockPolicy, VaultStatus } from "../types";
 import { Modal, useUi } from "./ui";
 
 const LOCK_POLICY_OPTIONS: { value: VaultLockPolicy; label: string; desc: string }[] = [
-  { value: "on_close", label: "关闭私密笔记后立即失效", desc: "适合公共电脑 / 共享环境，离开即销毁内存密钥" },
+  { value: "on_close", label: "关闭加密笔记后立即失效", desc: "适合公共电脑 / 共享环境，离开即销毁内存密钥" },
   { value: "15m", label: "15 分钟无操作后锁定", desc: "Bitwarden 常用短时有效，兼顾安全与连续编辑" },
   { value: "1h", label: "1 小时无操作后锁定", desc: "适合个人电脑较长时间连续使用" },
   { value: "4h", label: "4 小时无操作后锁定", desc: "半天内无需重复输入主密码" },
@@ -63,9 +63,9 @@ export function VaultSettingsCard() {
   if (!vault.available) {
     return (
       <section className="card">
-        <h2>私密笔记（Vaultwarden）</h2>
+        <h2>加密笔记（Vaultwarden）</h2>
         <p className="muted">
-          私密笔记加解密依赖官方 Bitwarden CLI（<code>bw</code>）与桌面端安全内存，浏览器预览模式暂不支持。请在桌面端应用中使用。
+          加密笔记加解密依赖官方 Bitwarden CLI（<code>bw</code>）与桌面端安全内存，浏览器预览模式暂不支持。请在桌面端应用中使用。
         </p>
       </section>
     );
@@ -112,7 +112,7 @@ export function VaultSettingsCard() {
       setStatus(st);
       setMasterPassword("");
       setTwoFactorCode("");
-      toast("私密笔记保险库已解锁");
+      toast("加密笔记保险库已解锁");
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), "err");
     } finally {
@@ -136,7 +136,7 @@ export function VaultSettingsCard() {
   const handleClearCache = async () => {
     const ok = await confirm({
       title: "清除本机密钥缓存",
-      message: "清除后将删除保存在 Windows 凭据管理器中的加密密钥并立即锁定，下次查看私密笔记需重新输入 Bitwarden 主密码。",
+      message: "清除后将删除保存在 Windows 凭据管理器中的加密密钥并立即锁定，下次查看加密笔记需重新输入 Bitwarden 主密码。",
       danger: true,
     });
     if (!ok) return;
@@ -199,19 +199,19 @@ export function VaultSettingsCard() {
   return (
     <>
       <section className="card">
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-          <h2>私密笔记（Vaultwarden / Bitwarden）</h2>
+        <div className="card-head">
+          <h2>加密笔记（Vaultwarden / Bitwarden）</h2>
           {!loading && status && (
             <span className={`pill ${status.unlocked ? "ok" : "warn"}`}>
               {status.unlocked ? "已解锁" : "未解锁"}
             </span>
           )}
         </div>
-        <p className="muted small" style={{ marginTop: 4 }}>
-          私密笔记在本地和 InMood 云端始终以 <code>AES-256-GCM</code> 密文保存，加密密钥由自部署 Vaultwarden 通过官方 <code>bw</code> CLI 托管。
+        <p className="muted small">
+          加密笔记在本地和 InMood 云端始终以 <code>AES-256-GCM</code> 密文保存，加密密钥由自部署 Vaultwarden 通过官方 <code>bw</code> CLI 托管。
         </p>
 
-        <div className="form-grid" style={{ marginTop: 14 }}>
+        <div className="form" style={{ marginTop: 12 }}>
           <label className="field">
             <span>
               bw CLI 状态：
@@ -259,7 +259,7 @@ export function VaultSettingsCard() {
 
       <section className="card">
         <h2>解锁与安全策略</h2>
-        <div className="form-grid" style={{ marginTop: 10 }}>
+        <div className="form" style={{ marginTop: 12 }}>
           <label className="field">
             <span>密钥有效时长（适用个人电脑 / 公共环境）</span>
             <select
@@ -282,7 +282,7 @@ export function VaultSettingsCard() {
             </small>
           </label>
 
-          <label className="switch" style={{ marginTop: 4 }}>
+          <label className="switch">
             <input
               type="checkbox"
               checked={cacheDekDpapi}
@@ -296,30 +296,32 @@ export function VaultSettingsCard() {
             允许将密钥缓存到本机 Windows 凭据管理器（DPAPI）（仅限个人电脑，公共环境请勿开启）
           </label>
 
-          <div className="row" style={{ gap: 10, marginTop: 6 }}>
-            {status?.unlocked && (
-              <button type="button" className="btn" onClick={handleLock} disabled={busy}>
-                立即锁定
-              </button>
-            )}
-            {status?.hasCachedDek && (
-              <button type="button" className="btn" onClick={handleClearCache} disabled={busy}>
-                清除本机缓存密钥
-              </button>
-            )}
-            {status?.unlocked && (
-              <button type="button" className="btn" onClick={() => setMigrateOpen(true)} disabled={busy}>
-                换绑服务器并重加密迁移
-              </button>
-            )}
-          </div>
+          {(status?.unlocked || status?.hasCachedDek) && (
+            <div className="row" style={{ gap: 10 }}>
+              {status?.unlocked && (
+                <button type="button" className="btn" onClick={handleLock} disabled={busy}>
+                  立即锁定
+                </button>
+              )}
+              {status?.hasCachedDek && (
+                <button type="button" className="btn" onClick={handleClearCache} disabled={busy}>
+                  清除本机缓存密钥
+                </button>
+              )}
+              {status?.unlocked && (
+                <button type="button" className="btn" onClick={() => setMigrateOpen(true)} disabled={busy}>
+                  换绑服务器并重加密迁移
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </section>
 
       {!status?.unlocked && (
         <section className="card">
           <h2>连接并解锁保险库</h2>
-          <form className="form-grid" onSubmit={handleUnlock} style={{ marginTop: 10 }}>
+          <form className="form" onSubmit={handleUnlock} style={{ marginTop: 12 }}>
             <label className="field">
               <span>Vaultwarden 账号邮箱</span>
               <input
@@ -374,9 +376,9 @@ export function VaultSettingsCard() {
             </>
           }
         >
-        <form id="vault-migrate-form" className="form-grid" onSubmit={handleMigrate}>
+        <form id="vault-migrate-form" className="form" onSubmit={handleMigrate}>
           <p className="muted small">
-            将使用当前已解锁的旧密钥解密全部私密笔记，并在新服务器生成或拉取新密钥后批量重加密。若新服务器已通过 Bitwarden 导入旧密钥条目，直接“退出账号并重登新服”即可，无需重加密。
+            将使用当前已解锁的旧密钥解密全部加密笔记，并在新服务器生成或拉取新密钥后批量重加密。若新服务器已通过 Bitwarden 导入旧密钥条目，直接“退出账号并重登新服”即可，无需重加密。
           </p>
           <label className="field">
             <span>新 Vaultwarden 服务器地址</span>

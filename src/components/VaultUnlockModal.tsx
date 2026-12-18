@@ -30,7 +30,7 @@ export function VaultUnlockModal({
   const configuredServerUrl = (status?.config.serverUrl ?? status?.bwServerUrl ?? "").trim();
   const isConfigured = Boolean(configuredServerUrl);
   const needsLogin = !status || status.bwAuthStatus === "unauthenticated";
-  const modalTitle = mode === "create" ? "新建加密笔记" : "解锁私密笔记";
+  const modalTitle = mode === "create" ? "新建加密笔记" : "解锁加密笔记";
 
   useEffect(() => {
     if (!open || !status) return;
@@ -61,7 +61,7 @@ export function VaultUnlockModal({
       });
       setMasterPassword("");
       setTwoFactorCode("");
-      toast(mode === "create" ? "已解锁，正在创建加密笔记" : "私密笔记已解锁");
+      toast(mode === "create" ? "已解锁，正在创建加密笔记" : "加密笔记已解锁");
       onUnlocked(next);
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), "err");
@@ -94,12 +94,12 @@ export function VaultUnlockModal({
           </>
         }
       >
-        <div className="form-grid">
+        <div className="form">
           <p style={{ margin: 0 }}>
             尚未配置 Vaultwarden 服务器地址，无法进行加密或解密。
           </p>
           <p className="muted small" style={{ margin: 0 }}>
-            请先前往「设置 → 私密笔记保险库」填写自部署 Vaultwarden 地址并检查本地 <code>bw</code> CLI 状态。
+            请先前往「设置 → 加密笔记保险库」填写自部署 Vaultwarden 地址并检查本地 <code>bw</code> CLI 状态。
           </p>
         </div>
       </Modal>
@@ -122,7 +122,7 @@ export function VaultUnlockModal({
         </>
       }
     >
-      <form id={formId} className="form-grid" onSubmit={handleSubmit}>
+      <form id={formId} className="form" onSubmit={handleSubmit}>
         <p className="muted small" style={{ margin: 0 }}>
           {mode === "create"
             ? "新建加密笔记前需先通过官方 bw CLI 解锁 Vaultwarden 获取加密密钥，主密码与明文密钥仅保存在安全内存中。"

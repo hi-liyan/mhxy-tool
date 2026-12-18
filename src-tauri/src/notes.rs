@@ -279,7 +279,7 @@ pub fn update_note(data_dir: &Path, input: NoteUpdateInput) -> Result<Note, Stri
         };
     } else if let Some(append) = input.append_content {
         if crate::vault::is_encrypted_content(&note.content) {
-            return Err("私密笔记不支持直接追加内容".into());
+            return Err("加密笔记不支持直接追加内容".into());
         }
         let trimmed = append.trim();
         if !trimmed.is_empty() {

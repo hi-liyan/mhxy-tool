@@ -241,7 +241,7 @@ pub fn get_active_dek(dir: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
             return Ok(cached);
         }
     }
-    Err("私密笔记未解锁，请先输入 Bitwarden 主密码解锁".into())
+    Err("加密笔记未解锁，请先输入 Bitwarden 主密码解锁".into())
 }
 
 pub fn is_vault_unlocked(dir: &Path) -> bool {
@@ -260,17 +260,17 @@ pub fn encrypt_payload(dek: &[u8; 32], payload: &PrivateNotePayload) -> Result<S
     let total_chars = payload.title.chars().count() + payload.content.chars().count();
     if total_chars > MAX_PRIVATE_PLAINTEXT_CHARS {
         return Err(format!(
-            "私密笔记明文过长（最多 {MAX_PRIVATE_PLAINTEXT_CHARS} 字符）"
+            "加密笔记明文过长（最多 {MAX_PRIVATE_PLAINTEXT_CHARS} 字符）"
         ));
     }
-    let json = serde_json::to_vec(payload).map_err(|e| format!("序列化私密笔记失败: {e}"))?;
+    let json = serde_json::to_vec(payload).map_err(|e| format!("序列化加密笔记失败: {e}"))?;
     let cipher = Aes256Gcm::new_from_slice(dek).map_err(|_| "初始化加密器失败".to_string())?;
     let mut iv_bytes = [0u8; 12];
     OsRng.fill_bytes(&mut iv_bytes);
     let nonce = Nonce::from_slice(&iv_bytes);
     let ciphertext = cipher
         .encrypt(nonce, json.as_slice())
-        .map_err(|_| "加密私密笔记失败".to_string())?;
+        .map_err(|_| "加密加密笔记失败".to_string())?;
     Ok(format!(
         "{ENC_PREFIX}{}:{}",
         B64.encode(iv_bytes),
@@ -718,7 +718,7 @@ pub async fn vault_unlock(app: AppHandle, input: VaultUnlockInput) -> Result<Vau
         build_status(&dir)
     })
     .await
-    .map_err(|e| format!("解锁私密笔记失败: {e}"))?
+    .map_err(|e| format!("解锁加密笔记失败: {e}"))?
 }
 
 #[tauri::command]
@@ -795,7 +795,7 @@ pub struct VaultMigrateInput {
     pub two_factor_code: Option<String>,
 }
 
-/// 换绑新 Vaultwarden 服务器并批量重加密迁移现有私密笔记
+/// 换绑新 Vaultwarden 服务器并批量重加密迁移现有加密笔记
 #[tauri::command]
 pub async fn vault_migrate_server(
     app: AppHandle,
@@ -804,7 +804,7 @@ pub async fn vault_migrate_server(
     let dir = data_dir(&app)?;
     tokio::task::spawn_blocking(move || {
         let old_dek = get_active_dek(&dir)
-            .map_err(|_| "请先在旧服务器解锁私密笔记后再执行迁移".to_string())?;
+            .map_err(|_| "请先在旧服务器解锁加密笔记后再执行迁移".to_string())?;
         let mut cfg = load_vault_config(&dir)?;
         let bw_exe = resolve_bw_executable(cfg.bw_path.as_deref())
             .ok_or_else(|| "未找到官方 Bitwarden CLI (bw)".to_string())?;
@@ -833,7 +833,7 @@ pub async fn vault_migrate_server(
         )?;
         let new_dek = fetch_or_create_dek_in_bw(&bw_exe, &new_session)?;
 
-        // 内存中批量解密并重加密所有私密笔记
+        // 内存中批量解密并重加密所有加密笔记
         let mut notes = load_notes(&dir)?;
         for note in notes.iter_mut() {
             if is_encrypted_content(&note.content) {

@@ -449,16 +449,16 @@ export default function NotesPage({
 
   const createPrivateNoteNow = async () => {
     const defaultCat: NoteCategory = categoryFilter === "all" ? "memo" : categoryFilter;
-    const baseTags = tagFilter ? [tagFilter] : ["私密"];
+    const baseTags = tagFilter ? [tagFilter] : ["加密"];
     const templateContent = [
-      "# 私密记录",
+      "# 加密记录",
       "",
       "- **账号**：",
       "- **密码**：",
       "- **安全码 / 备注**：",
     ].join("\n");
     try {
-      const encrypted = await vault.encryptNote("私密记录", baseTags, templateContent);
+      const encrypted = await vault.encryptNote("加密记录", baseTags, templateContent);
       const created = await notesApi.create({
         title: PRIVATE_NOTE_PLACEHOLDER_TITLE,
         category: defaultCat,
@@ -478,7 +478,7 @@ export default function NotesPage({
 
   const handleCreatePrivateNote = async () => {
     if (!vault.available) {
-      toast("私密笔记加解密需在桌面端应用中使用", "err");
+      toast("加密笔记加解密需在桌面端应用中使用", "err");
       return;
     }
     if (!vaultStatus?.unlocked) {
@@ -511,7 +511,7 @@ export default function NotesPage({
   const handleTogglePrivate = async () => {
     if (!selectedNote) return;
     if (!vault.available) {
-      toast("私密笔记加解密需在桌面端应用中使用", "err");
+      toast("加密笔记加解密需在桌面端应用中使用", "err");
       return;
     }
     const currentlyPrivate = isPrivateNoteContent(selectedNote.content);
@@ -536,7 +536,7 @@ export default function NotesPage({
         setList((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
         setDecryptedTitles((prev) => ({ ...prev, [updated.id]: realTitle }));
         setDecryptedNoteId(updated.id);
-        toast("已加密为私密笔记");
+        toast("已加密为加密笔记");
       } catch (e) {
         toast(e instanceof Error ? e.message : String(e), "err");
       }
@@ -973,9 +973,9 @@ export default function NotesPage({
                     type="button"
                     className={`btn small${isSelectedPrivate ? " primary" : ""}`}
                     onClick={handleTogglePrivate}
-                    title={isSelectedPrivate ? "解密并转为普通明文笔记" : "使用 Vaultwarden 密钥加密为私密笔记"}
+                    title={isSelectedPrivate ? "解密并转为普通明文笔记" : "使用 Vaultwarden 密钥加密为加密笔记"}
                   >
-                    {isSelectedPrivate ? "🔒 私密" : "加密"}
+                    {isSelectedPrivate ? "🔒 已加密" : "加密"}
                   </button>
                   {vault.available && vaultStatus?.unlocked && (
                     <button
@@ -984,7 +984,7 @@ export default function NotesPage({
                       onClick={() => {
                         setDecryptedNoteId(null);
                         setDecryptedTitles({});
-                        void vault.lock().then(() => toast("已立即锁定私密笔记"));
+                        void vault.lock().then(() => toast("已立即锁定加密笔记"));
                       }}
                       title="立即清除内存中的解密密钥"
                     >
@@ -1012,11 +1012,11 @@ export default function NotesPage({
                 {isSelectedLocked ? (
                   <div className="notes-editor-empty">
                     <div style={{ fontSize: 28 }}>🔒</div>
-                    <div><strong>这是一条端到端加密的私密笔记</strong></div>
+                    <div><strong>这是一条端到端加密的加密笔记</strong></div>
                     <p className="muted small" style={{ maxWidth: 380, textAlign: "center" }}>
                       {vault.available
                         ? "本地与云端仅保存密文。请输入 Bitwarden 主密码从自部署 Vaultwarden 获取密钥后在内存中解密查看。"
-                        : "私密笔记加解密需在桌面端应用中使用，浏览器预览模式暂不支持。"}
+                        : "加密笔记加解密需在桌面端应用中使用，浏览器预览模式暂不支持。"}
                     </p>
                     {vault.available && (
                       <button

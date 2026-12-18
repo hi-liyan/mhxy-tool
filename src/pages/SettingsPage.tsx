@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
 import { WanInput, useUi } from "../components/ui";
-import { ai, backupDB, cbg, getDataDir, openDataDir } from "../storage";
+import { ai, backupDB, cbg, getDataDir, openDataDir, vault } from "../storage";
 import { fmtCoin, fmtDateTime, fmtPoints, fromUnitPrice, fromWan, stampNow, toUnitPrice, toWan, uid } from "../utils";
 import { CbgPanel } from "../components/CbgPanel";
 import { applyGold, useGoldRefresh } from "../components/gold";
 import type { GoldQuote } from "../storage";
+import type { VaultStatus } from "../types";
 import { HotkeySettings } from "../components/hotkeys";
 import { AiSettingsCard } from "../components/AiSettingsCard";
 import { CloudSyncCard } from "../components/CloudSyncCard";
@@ -21,7 +22,7 @@ const SETTINGS_TAB_KEY = "mhxy-settings-tab";
 
 const SETTINGS_TABS: { key: SettingsTab; label: string; desc: string }[] = [
   { key: "cloud", label: "云同步与账号", desc: "登录状态与云端同步" },
-  { key: "vault", label: "私密笔记保险库", desc: "Vaultwarden 密钥与锁定策略" },
+  { key: "vault", label: "加密笔记保险库", desc: "Vaultwarden 密钥与锁定策略" },
   { key: "rates", label: "金价与点卡", desc: "梦幻币汇率与点卡消耗" },
   { key: "accounts", label: "账号管理", desc: "多开角色列表与排序" },
   { key: "cbg", label: "藏宝阁", desc: "区服绑定与登录会话" },
@@ -82,6 +83,7 @@ export default function SettingsPage({
   const [dataDir, setDataDir] = useState("");
   const [cbgLoggedIn, setCbgLoggedIn] = useState<boolean | null>(null);
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
 
   useEffect(() => {
     getDataDir().then(setDataDir).catch((e) => setDataDir(String(e)));
@@ -106,6 +108,16 @@ export default function SettingsPage({
     return () => window.removeEventListener("mhxy-ai-config-updated", refreshAi);
   }, [tab]);
 
+  useEffect(() => {
+    if (!vault.available) return;
+    const refreshVault = () => {
+      vault.status().then(setVaultStatus).catch(() => setVaultStatus(null));
+    };
+    refreshVault();
+    window.addEventListener(vault.EVENT, refreshVault);
+    return () => window.removeEventListener(vault.EVENT, refreshVault);
+  }, [tab]);
+
   const tabStatus = (key: SettingsTab): { label: string; tone: "ok" | "warn" | "muted" } | null => {
     if (key === "cloud") {
       if (!auth) return { label: "未登录", tone: "muted" };
@@ -123,6 +135,13 @@ export default function SettingsPage({
       if (!ai.available) return { label: "桌面端", tone: "muted" };
       if (aiConfigured === null) return null;
       return aiConfigured ? { label: "已配置", tone: "ok" } : { label: "未配置", tone: "muted" };
+    }
+    if (key === "vault") {
+      if (!vault.available) return { label: "桌面端", tone: "muted" };
+      if (vaultStatus === null) return null;
+      if (vaultStatus.unlocked) return { label: "已解锁", tone: "ok" };
+      if (!vaultStatus.config.serverUrl && !vaultStatus.bwServerUrl) return { label: "未配置", tone: "muted" };
+      return { label: "未解锁", tone: "warn" };
     }
     if (key === "accounts") {
       return { label: `${db.accounts.length}个`, tone: "muted" };

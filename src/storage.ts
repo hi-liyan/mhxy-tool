@@ -553,16 +553,16 @@ export const notes = {
   },
 };
 
-// ---------- 私密笔记与 Vaultwarden 保险库 ----------
+// ---------- 加密笔记与 Vaultwarden 保险库 ----------
 
 export const PRIVATE_NOTE_ENC_PREFIX = "__MHXY_ENC_V1__:";
-export const PRIVATE_NOTE_PLACEHOLDER_TITLE = "🔒 私密笔记";
+export const PRIVATE_NOTE_PLACEHOLDER_TITLE = "🔒 加密笔记";
 
 export function isPrivateNoteContent(content: string): boolean {
   return typeof content === "string" && content.startsWith(PRIVATE_NOTE_ENC_PREFIX);
 }
 
-const VAULT_LABEL = "私密笔记加解密";
+const VAULT_LABEL = "加密笔记加解密";
 
 export const vault = {
   available: inTauri,
