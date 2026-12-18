@@ -22,7 +22,7 @@ export interface SectMeta {
 export const SECT_LIST: SectMeta[] = [
   {
     name: "无底洞",
-    shortName: "WDD",
+    shortName: "无底洞",
     race: "魔族",
     schools: ["妙谛金莲", "摄魂迷影", "幽冥鬼煞"],
     skills: ["枯骨心法", "阴风绝章", "鬼蛊灵蕴", "燃灯灵宝", "地冥妙法", "混元神功", "炼魂秘术"],
