@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Session, SessionAccount } from "../types";
+import type { Account, Session, SessionAccount } from "../types";
+import { SECT_LIST } from "../characterData";
 import { useNow, useStore } from "../store";
 import { CoinDropForm, DropList, ItemDropForm } from "../components/drops";
 import { Modal, Stat, profitTone, useUi } from "../components/ui";
@@ -18,12 +19,22 @@ import {
   groupSessionsByDay,
   resolveEnd,
   sessionStats,
+  startOfDay,
   startOfToday,
   sumStats,
   toLocalInput,
 } from "../utils";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** 读取账号对应的角色显示名与门派简称 */
+function accountDisplay(account: Account | undefined, fallbackName: string) {
+  const nickname = account?.profile?.basic.nickname?.trim() || "";
+  const sect = account?.profile?.basic.sect?.trim() || "";
+  const sectShort = sect ? (SECT_LIST.find((s) => s.name === sect)?.shortName ?? sect) : "";
+  const displayName = nickname || account?.name || fallbackName;
+  return { displayName, sect, sectShort };
+}
 
 export default function SessionPage({ offlineRequested, onOfflineHandled }: { offlineRequested: boolean; onOfflineHandled: () => void }) {
   const { db } = useStore();
@@ -39,6 +50,8 @@ function StartPanel() {
   const { db, update } = useStore();
   const { toast } = useUi();
   const [selected, setSelected] = useState<Set<string>>(() => new Set(db.accounts.filter((a) => a.defaultSelected).map((a) => a.id)));
+  const [customStartAt, setCustomStartAt] = useState<number | null>(null);
+  const [timeModalOpen, setTimeModalOpen] = useState(false);
 
   const toggle = (id: string) =>
     setSelected((prev) => {
@@ -50,7 +63,8 @@ function StartPanel() {
 
   const start = () => {
     try {
-      update((d) => void startSession(d, [...selected]));
+      const at = customStartAt === null ? Date.now() : Math.min(customStartAt, Date.now());
+      update((d) => void startSession(d, [...selected], at));
       toast("开刷！祝你出神兜");
     } catch (e) {
       toast(errText(e), "err");
@@ -101,12 +115,17 @@ function StartPanel() {
           <div className="empty">还没有账号，请到「设置」中添加</div>
         ) : (
           <div className="accounts">
-            {db.accounts.map((a) => (
-              <button key={a.id} className={`account ${selected.has(a.id) ? "on" : ""}`} onClick={() => toggle(a.id)}>
-                <span className="check">{selected.has(a.id) ? "✓" : ""}</span>
-                {a.name}
-              </button>
-            ))}
+            {db.accounts.map((a) => {
+              const { displayName, sect, sectShort } = accountDisplay(a, a.name);
+              const tip = [a.name, displayName !== a.name ? displayName : "", sect].filter(Boolean).join(" · ");
+              return (
+                <button key={a.id} className={`account ${selected.has(a.id) ? "on" : ""}`} onClick={() => toggle(a.id)} title={tip}>
+                  <span className="check">{selected.has(a.id) ? "✓" : ""}</span>
+                  <span>{displayName}</span>
+                  {sectShort && <span className="account-sect">{sectShort}</span>}
+                </button>
+              );
+            })}
           </div>
         )}
         <div className="start-row">
@@ -119,11 +138,35 @@ function StartPanel() {
               </button>
             )}
           </div>
-          <button className="btn primary big" onClick={start} disabled={n === 0}>
-            开刷
-          </button>
+          <div className="start-actions">
+            <button
+              className={`btn ghost start-time-btn ${customStartAt !== null ? "edited" : ""}`}
+              onClick={() => setTimeModalOpen(true)}
+              title="已经登录游戏一段时间时，可提前设置开刷时间"
+            >
+              {customStartAt !== null ? `上线 ${fmtTime(customStartAt)}` : "上线时间：现在"}
+            </button>
+            <button className="btn primary big" onClick={start} disabled={n === 0}>
+              开刷
+            </button>
+          </div>
         </div>
       </section>
+
+      {timeModalOpen && (
+        <StartTimeModal
+          initialAt={customStartAt}
+          accountCount={n}
+          pointsPerHour={db.settings.pointsPerHour}
+          coinPerPoint={db.settings.coinPerPoint}
+          allowNowReset
+          onConfirm={(at) => {
+            setCustomStartAt(at);
+            setTimeModalOpen(false);
+          }}
+          onClose={() => setTimeModalOpen(false)}
+        />
+      )}
 
       <div className="stats" style={{ marginBottom: 12 }}>
         <Stat label="今日场次" value={today.count} />
@@ -188,6 +231,7 @@ function ActiveSession({ session, offlineRequested, onOfflineHandled }: { sessio
   const { confirm, toast } = useUi();
   const now = useNow(1000);
   const [offline, setOffline] = useState(false);
+  const [editStartOpen, setEditStartOpen] = useState(false);
   const st = sessionStats(session, now);
   const online = onlineAccounts(session).length;
 
@@ -234,6 +278,9 @@ function ActiveSession({ session, offlineRequested, onOfflineHandled }: { sessio
             <div className="clock">{fmtClock(st.duration)}</div>
             <div className="muted small">
               {fmtDateTime(session.startAt)} 上线 · {online}/{session.accounts.length} 号在线
+              <button className="link" style={{ marginLeft: 8 }} onClick={() => setEditStartOpen(true)}>
+                调整开刷时间
+              </button>
             </div>
           </div>
           <div className="muted small">
@@ -289,6 +336,25 @@ function ActiveSession({ session, offlineRequested, onOfflineHandled }: { sessio
 
       <SessionAccounts session={session} />
 
+      {editStartOpen && (
+        <StartTimeModal
+          initialAt={session.startAt}
+          accountCount={online || session.accounts.length}
+          pointsPerHour={session.pointsPerHour}
+          coinPerPoint={session.coinPerPoint}
+          onConfirm={(at) => {
+            const nextAt = at ?? Date.now();
+            update((d) => {
+              const s = d.sessions.find((x) => x.id === session.id);
+              if (s) s.startAt = Math.min(nextAt, Date.now());
+            });
+            toast(`开刷时间已调整为 ${fmtDateTime(nextAt)}`);
+            setEditStartOpen(false);
+          }}
+          onClose={() => setEditStartOpen(false)}
+        />
+      )}
+
       {offline && <OfflineModal session={session} onClose={() => setOffline(false)} />}
     </div>
   );
@@ -303,9 +369,13 @@ function SessionAccounts({ session }: { session: Session }) {
 
   const toggle = (a: SessionAccount) => {
     const online = !isAccountOnline(a);
+    const { displayName } = accountDisplay(
+      db.accounts.find((x) => x.id === a.id),
+      a.name,
+    );
     try {
       update((d) => setAccountOnline(d, session.id, a.id, online));
-      toast(`${a.name} 已${online ? "上线" : "下线"}`);
+      toast(`${displayName} 已${online ? "上线" : "下线"}`);
     } catch (e) {
       toast(errText(e), "err");
     }
@@ -343,16 +413,23 @@ function SessionAccounts({ session }: { session: Session }) {
         {session.accounts.map((a) => {
           const on = isAccountOnline(a);
           const at = changedAt(a);
+          const acc = db.accounts.find((x) => x.id === a.id);
+          const { displayName, sect, sectShort } = accountDisplay(acc, a.name);
+          const actionHint = on ? "点击让这个号下线" : "点击让这个号重新上线";
+          const tip = [a.name, displayName !== a.name ? displayName : "", sect, actionHint].filter(Boolean).join(" · ");
           return (
             <button
               key={a.id}
               className={`account account-slot ${on ? "on" : ""}`}
               onClick={() => toggle(a)}
-              title={on ? "点击让这个号下线" : "点击让这个号重新上线"}
+              title={tip}
             >
               <span className="check">{on ? "✓" : ""}</span>
               <span className="account-meta">
-                <span className="account-name">{a.name}</span>
+                <span className="account-name">
+                  <span>{displayName}</span>
+                  {sectShort && <span className="account-sect">{sectShort}</span>}
+                </span>
                 <span className="account-at">{at ?? (on ? "在线中" : "已下线")}</span>
               </span>
             </button>
@@ -361,12 +438,17 @@ function SessionAccounts({ session }: { session: Session }) {
       </div>
       {adding && (
         <div className="accounts add-accounts">
-          {others.map((a) => (
-            <button key={a.id} className="account" onClick={() => add(a.id, a.name)}>
-              <span className="check">＋</span>
-              {a.name}
-            </button>
-          ))}
+          {others.map((a) => {
+            const { displayName, sect, sectShort } = accountDisplay(a, a.name);
+            const tip = [a.name, displayName !== a.name ? displayName : "", sect].filter(Boolean).join(" · ");
+            return (
+              <button key={a.id} className="account" onClick={() => add(a.id, displayName)} title={tip}>
+                <span className="check">＋</span>
+                <span>{displayName}</span>
+                {sectShort && <span className="account-sect">{sectShort}</span>}
+              </button>
+            );
+          })}
         </div>
       )}
       <p className="muted small">点击切换上线 / 下线，点卡按每个号各自的在线时间计算；所有号都下线的时段不计入在线时长。</p>
@@ -474,6 +556,170 @@ function OfflineModal({ session, onClose }: { session: Session; onClose: () => v
         <div className="field">
           <label>备注</label>
           <input placeholder="例如：五开抓鬼 + 秘境" value={note} onChange={(e) => setNote(e.target.value)} />
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+const QUICK_OFFSETS = [0, 10, 20, 30, 45, 60, 120];
+const NUDGE_STEPS = [-15, -5, -1, 1, 5, 15];
+
+function StartTimeModal({
+  initialAt,
+  accountCount,
+  pointsPerHour,
+  coinPerPoint,
+  allowNowReset = false,
+  onConfirm,
+  onClose,
+}: {
+  initialAt: number | null;
+  accountCount: number;
+  pointsPerHour: number;
+  coinPerPoint: number;
+  allowNowReset?: boolean;
+  onConfirm: (at: number | null) => void;
+  onClose: () => void;
+}) {
+  const [anchorNow] = useState(() => Date.now());
+  const initialOffset = initialAt === null ? 0 : Math.max(0, Math.round((anchorNow - initialAt) / 60_000));
+  const [offsetMin, setOffsetMin] = useState(initialOffset);
+  const [maxMin, setMaxMin] = useState(() => (initialOffset > 360 ? Math.min(720, Math.ceil(initialOffset / 60) * 60) : 360));
+
+  const clampOffset = (next: number) => Math.max(0, Math.min(maxMin, next));
+  const targetAt = anchorNow - offsetMin * 60_000;
+  const isYesterday = startOfDay(targetAt) < startOfDay(anchorNow);
+  const elapsedMs = offsetMin * 60_000;
+  const estPoints = (accountCount * offsetMin * pointsPerHour) / 60;
+  const estCost = estPoints * coinPerPoint;
+  const fillLeftPct = ((maxMin - offsetMin) / maxMin) * 100;
+
+  const ticks = maxMin > 360 ? [720, 480, 360, 240, 120, 0] : [360, 240, 180, 120, 60, 30, 0];
+  const fmtTick = (m: number) => (m === 0 ? "现在" : m >= 60 ? `-${m / 60}小时` : `-${m}分`);
+
+  const handleConfirm = () => {
+    if (offsetMin === 0) {
+      onConfirm(allowNowReset ? null : Date.now());
+      return;
+    }
+    onConfirm(targetAt);
+  };
+
+  return (
+    <Modal
+      title="调整开刷时间"
+      onClose={onClose}
+      width={540}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            取消
+          </button>
+          <button className="btn primary" onClick={handleConfirm}>
+            确定时间
+          </button>
+        </>
+      }
+    >
+      <div className="time-picker" data-tauri-drag-region="false">
+        <div className="time-preview-card">
+          <div className="time-preview-col">
+            <span className="muted small">
+              开刷时刻 · {isYesterday ? fmtDateTime(targetAt).split(" ")[0] : "今天"}
+            </span>
+            <b className="time-preview-clock">{fmtTime(targetAt)}</b>
+          </div>
+          <div className="time-preview-bridge">
+            <span className="time-preview-dur">{offsetMin === 0 ? "现在" : `已上线 ${fmtDuration(elapsedMs)}`}</span>
+            <span className="time-preview-arrow" aria-hidden="true">
+              ───▶
+            </span>
+          </div>
+          <div className="time-preview-col right">
+            <span className="muted small">当前时间</span>
+            <b className="time-preview-now">{fmtTime(anchorNow)}</b>
+          </div>
+        </div>
+
+        {offsetMin > 0 && accountCount > 0 && (
+          <div className="time-estimate muted small">
+            将补计 <b>{accountCount}</b> 个号 × {fmtDuration(elapsedMs)} ≈ <b className="loss">{fmtPoints(estPoints)}</b> 点（{fmtCoin(estCost)} 梦幻币）
+          </div>
+        )}
+
+        <div className="time-ruler-wrap">
+          <div className="time-ruler-head">
+            <span className="muted small">拖动时间轴选择上线时刻</span>
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                if (maxMin <= 360) setMaxMin(720);
+                else {
+                  setMaxMin(360);
+                  if (offsetMin > 360) setOffsetMin(360);
+                }
+              }}
+            >
+              {maxMin <= 360 ? "展开到12小时" : "收回到6小时"}
+            </button>
+          </div>
+          <div className="time-track-box">
+            <div className="time-track-bg">
+              <div className="time-track-fill" style={{ left: `${fillLeftPct}%` }} />
+            </div>
+            <input
+              type="range"
+              className="time-range"
+              min={-maxMin}
+              max={0}
+              step={1}
+              value={-offsetMin}
+              onChange={(e) => setOffsetMin(clampOffset(-Number(e.target.value)))}
+              aria-label="开刷时间偏移"
+            />
+          </div>
+          <div className="time-ticks">
+            {ticks.map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`time-tick ${offsetMin === m ? "on" : ""}`}
+                onClick={() => setOffsetMin(clampOffset(m))}
+              >
+                {fmtTick(m)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="time-quick-row">
+          {QUICK_OFFSETS.map((m) => (
+            <button
+              key={m}
+              type="button"
+              className={`time-chip ${offsetMin === m ? "on" : ""}`}
+              onClick={() => setOffsetMin(m)}
+            >
+              {m === 0 ? "现在" : m >= 60 ? `${m / 60}小时前` : `${m}分钟前`}
+            </button>
+          ))}
+        </div>
+
+        <div className="time-nudge-row">
+          <span className="muted small">微调：</span>
+          {NUDGE_STEPS.map((delta) => (
+            <button
+              key={delta}
+              type="button"
+              className="btn ghost time-nudge"
+              disabled={delta < 0 ? offsetMin >= maxMin : offsetMin <= 0}
+              onClick={() => setOffsetMin((v) => clampOffset(v - delta))}
+            >
+              {delta > 0 ? `+${delta}分` : `${delta}分`}
+            </button>
+          ))}
         </div>
       </div>
     </Modal>
