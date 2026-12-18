@@ -94,12 +94,13 @@ export async function getInMoodAsset(
   uuid: string,
   onSessionUpdated: (s: AuthSession) => void,
 ): Promise<InMoodAsset> {
-  return authedFetch<InMoodAsset>(
+  const res = await authedFetch<InMoodAsset | { asset: InMoodAsset }>(
     session,
     `/api/assets/${encodeURIComponent(uuid)}`,
     { method: "GET" },
     onSessionUpdated,
   );
+  return "asset" in res && res.asset ? res.asset : (res as InMoodAsset);
 }
 
 function stageToRealm(stage: GrowthStage): string {
