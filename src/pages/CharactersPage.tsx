@@ -14,7 +14,7 @@ import {
   sectSkillCap,
   STORY_SKILL_PRESETS,
 } from "../characterData";
-import { Field, Modal, SegmentedControl, Stat, TabBar, useUi, WanInput } from "../components/ui";
+import { Field, Modal, NumberInput, SegmentedControl, Stat, TabBar, useUi, WanInput } from "../components/ui";
 import { useStore } from "../store";
 import type {
   Account,
@@ -54,12 +54,6 @@ function slotLabel(slot: EquipmentSlot): string {
 
 function shortSect(sect: string): string {
   return SECT_LIST.find((s) => s.name === sect)?.shortName ?? (sect || "—");
-}
-
-function clampInt(raw: string, min: number, max: number): number {
-  const n = Math.trunc(Number(raw));
-  if (!Number.isFinite(n)) return min;
-  return Math.max(min, Math.min(max, n));
 }
 
 export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => void }) {
@@ -392,14 +386,13 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                     />
                   </Field>
                   <Field label="等级 (0~175)">
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
                       max={175}
                       value={profile.basic.level}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         updateProfile((p) => {
-                          p.basic.level = clampInt(e.target.value, 0, 175);
+                          p.basic.level = n;
                         })
                       }
                     />
@@ -461,27 +454,25 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                     </select>
                   </Field>
                   <Field label="当前三界功绩">
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
                       max={profile.basic.sanJieCap}
                       value={profile.basic.sanJie}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         updateProfile((p) => {
-                          p.basic.sanJie = clampInt(e.target.value, 0, p.basic.sanJieCap);
+                          p.basic.sanJie = Math.min(n, p.basic.sanJieCap);
                         })
                       }
                     />
                   </Field>
                   <Field label="三界功绩上限">
-                    <input
-                      type="number"
+                    <NumberInput
                       min={1000}
                       max={9999}
                       value={profile.basic.sanJieCap}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         updateProfile((p) => {
-                          p.basic.sanJieCap = clampInt(e.target.value, 1000, 9999);
+                          p.basic.sanJieCap = n;
                         })
                       }
                     />
@@ -513,25 +504,25 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                     />
                   </Field>
                   <Field label="当前可用帮贡">
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
+                      max={999999}
                       value={profile.basic.gangContrib}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         updateProfile((p) => {
-                          p.basic.gangContrib = clampInt(e.target.value, 0, 999999);
+                          p.basic.gangContrib = n;
                         })
                       }
                     />
                   </Field>
                   <Field label="历史帮贡" hint={`限修 ${historyXiulianLimit} 级`}>
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
+                      max={999999}
                       value={profile.basic.gangHistoryContrib}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         updateProfile((p) => {
-                          p.basic.gangHistoryContrib = clampInt(e.target.value, 0, 999999);
+                          p.basic.gangHistoryContrib = n;
                         })
                       }
                     />
@@ -556,14 +547,13 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                       ] as const
                     ).map(([key, label]) => (
                       <Field label={label} key={key}>
-                        <input
-                          type="number"
+                        <NumberInput
                           min={0}
                           max={25}
                           value={profile.charCultivation[key]}
-                          onChange={(e) =>
+                          onChange={(n) =>
                             updateProfile((p) => {
-                              p.charCultivation[key] = clampInt(e.target.value, 0, 25);
+                              p.charCultivation[key] = n;
                             })
                           }
                         />
@@ -587,14 +577,13 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                       ] as const
                     ).map(([key, label]) => (
                       <Field label={label} key={key}>
-                        <input
-                          type="number"
+                        <NumberInput
                           min={0}
                           max={25}
                           value={profile.petCultivation[key]}
-                          onChange={(e) =>
+                          onChange={(n) =>
                             updateProfile((p) => {
-                              p.petCultivation[key] = clampInt(e.target.value, 0, 25);
+                              p.petCultivation[key] = n;
                             })
                           }
                         />
@@ -656,15 +645,14 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                           />
                           主技能
                         </label>
-                        <input
-                          type="number"
+                        <NumberInput
                           className="char-lv-input"
                           min={0}
                           max={180}
                           value={sk.level}
-                          onChange={(e) =>
+                          onChange={(n) =>
                             updateProfile((p) => {
-                              p.sectSkills[idx].level = clampInt(e.target.value, 0, 180);
+                              p.sectSkills[idx].level = n;
                             })
                           }
                         />
@@ -691,92 +679,115 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                 <div className="char-form-grid">
                   <label className="field">
                     <span>强身术</span>
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
                       max={160}
                       value={profile.gangSkills.qiangShen}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         updateProfile((p) => {
-                          p.gangSkills.qiangShen = clampInt(e.target.value, 0, 160);
+                          p.gangSkills.qiangShen = n;
                         })
                       }
                     />
                   </label>
                   <label className="field">
                     <span>冥想</span>
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
                       max={160}
                       value={profile.gangSkills.mingXiang}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         updateProfile((p) => {
-                          p.gangSkills.mingXiang = clampInt(e.target.value, 0, 160);
+                          p.gangSkills.mingXiang = n;
                         })
                       }
                     />
                   </label>
                   <label className="field">
                     <span>强壮（限 {qsCap} 级）</span>
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
                       max={60}
                       value={profile.gangSkills.qiangZhuang}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         updateProfile((p) => {
-                          p.gangSkills.qiangZhuang = clampInt(e.target.value, 0, 60);
+                          p.gangSkills.qiangZhuang = n;
                         })
                       }
                     />
                   </label>
                   <label className="field">
                     <span>神速（限 {qsCap} 级）</span>
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
                       max={60}
                       value={profile.gangSkills.shenSu}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         updateProfile((p) => {
-                          p.gangSkills.shenSu = clampInt(e.target.value, 0, 60);
+                          p.gangSkills.shenSu = n;
                         })
                       }
                     />
                   </label>
                   <label className="field">
                     <span>养生之道</span>
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
                       max={160}
                       value={profile.gangSkills.yangSheng}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         updateProfile((p) => {
-                          p.gangSkills.yangSheng = clampInt(e.target.value, 0, 160);
+                          p.gangSkills.yangSheng = n;
                         })
                       }
                     />
                   </label>
                   <label className="field">
                     <span>健身术</span>
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
                       max={160}
                       value={profile.gangSkills.jianShen}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         updateProfile((p) => {
-                          p.gangSkills.jianShen = clampInt(e.target.value, 0, 160);
+                          p.gangSkills.jianShen = n;
                         })
                       }
                     />
                   </label>
+                  {profile.gangSkills.lifeSkills.map((sk, idx) => (
+                    <label className="field" key={`${sk.name}-${idx}`}>
+                      <span className="field-label">
+                        <span>{sk.name}</span>
+                        <button
+                          type="button"
+                          className="char-field-del"
+                          title={`删除 ${sk.name}`}
+                          onClick={() =>
+                            updateProfile((p) => {
+                              p.gangSkills.lifeSkills.splice(idx, 1);
+                            })
+                          }
+                        >
+                          删除
+                        </button>
+                      </span>
+                      <NumberInput
+                        min={0}
+                        max={160}
+                        value={sk.level}
+                        onChange={(n) =>
+                          updateProfile((p) => {
+                            p.gangSkills.lifeSkills[idx].level = n;
+                          })
+                        }
+                      />
+                    </label>
+                  ))}
                 </div>
 
                 <div className="char-subhead">
-                  <h3>生活/其他帮派技能</h3>
+                  <h3>添加其他帮派技能</h3>
                   <div className="char-preset-chips">
                     {LIFE_SKILL_PRESETS.filter((n) => !profile.gangSkills.lifeSkills.some((x) => x.name === n)).map(
                       (preset) => (
@@ -819,35 +830,6 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                     添加
                   </button>
                 </div>
-                <div className="char-skill-list">
-                  {profile.gangSkills.lifeSkills.map((sk, idx) => (
-                    <div className="char-skill-row" key={`${sk.name}-${idx}`}>
-                      <span>{sk.name}</span>
-                      <input
-                        type="number"
-                        className="char-lv-input"
-                        min={0}
-                        max={160}
-                        value={sk.level}
-                        onChange={(e) =>
-                          updateProfile((p) => {
-                            p.gangSkills.lifeSkills[idx].level = clampInt(e.target.value, 0, 160);
-                          })
-                        }
-                      />
-                      <button
-                        className="btn danger ghost"
-                        onClick={() =>
-                          updateProfile((p) => {
-                            p.gangSkills.lifeSkills.splice(idx, 1);
-                          })
-                        }
-                      >
-                        删
-                      </button>
-                    </div>
-                  ))}
-                </div>
               </div>
             </div>
           )}
@@ -859,15 +841,14 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                   <h2>剧情技能</h2>
                   <label className="row small">
                     <span>剩余剧情点</span>
-                    <input
-                      type="number"
+                    <NumberInput
                       className="char-lv-input"
                       min={0}
                       max={100}
                       value={profile.storySkills.availablePoints}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         updateProfile((p) => {
-                          p.storySkills.availablePoints = clampInt(e.target.value, 0, 100);
+                          p.storySkills.availablePoints = n;
                         })
                       }
                     />
@@ -918,15 +899,14 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                   {profile.storySkills.learned.map((sk, idx) => (
                     <div className="char-skill-row" key={`${sk.name}-${idx}`}>
                       <span>{sk.name}</span>
-                      <input
-                        type="number"
+                      <NumberInput
                         className="char-lv-input"
                         min={0}
                         max={20}
                         value={sk.level}
-                        onChange={(e) =>
+                        onChange={(n) =>
                           updateProfile((p) => {
-                            p.storySkills.learned[idx].level = clampInt(e.target.value, 0, 20);
+                            p.storySkills.learned[idx].level = n;
                           })
                         }
                       />
@@ -953,14 +933,13 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                 <div className="char-form-grid">
                   <label className="field">
                     <span>已炼化乾元丹 (0~9)</span>
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
                       max={9}
                       value={profile.meridian.danCount}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         updateProfile((p) => {
-                          p.meridian.danCount = clampInt(e.target.value, 0, 9);
+                          p.meridian.danCount = n;
                         })
                       }
                     />
@@ -986,15 +965,14 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                   {Array.from({ length: 7 }, (_, i) => (
                     <label className="field" key={i}>
                       <span>第 {i + 1} 层</span>
-                      <input
-                        type="number"
+                      <NumberInput
                         min={0}
                         max={3}
                         value={profile.meridian.nodes[i] ?? 0}
-                        onChange={(e) =>
+                        onChange={(n) =>
                           updateProfile((p) => {
                             const next = [...p.meridian.nodes];
-                            next[i] = clampInt(e.target.value, 0, 3);
+                            next[i] = n;
                             p.meridian.nodes = next;
                           })
                         }
@@ -1111,16 +1089,15 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                           </option>
                         ))}
                       </select>
-                      <input
-                        type="number"
+                      <NumberInput
                         className="char-lv-input"
                         min={0}
                         max={20}
                         title="层数"
                         value={tr.level}
-                        onChange={(e) =>
+                        onChange={(n) =>
                           updateProfile((p) => {
-                            p.treasures[idx].level = clampInt(e.target.value, 0, 20);
+                            p.treasures[idx].level = n;
                           })
                         }
                       />
@@ -1222,12 +1199,11 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
           <div className="char-form-grid">
             <label className="field">
               <span>装备等级</span>
-              <input
-                type="number"
+              <NumberInput
                 min={0}
                 max={160}
                 value={equipDraft.level}
-                onChange={(e) => setEquipDraft({ ...equipDraft, level: clampInt(e.target.value, 0, 160) })}
+                onChange={(n) => setEquipDraft({ ...equipDraft, level: n })}
               />
             </label>
             <label className="field">
@@ -1241,12 +1217,11 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
             </label>
             <label className="field">
               <span>锻造段数</span>
-              <input
-                type="number"
+              <NumberInput
                 min={0}
                 max={20}
                 value={equipDraft.gemLevel}
-                onChange={(e) => setEquipDraft({ ...equipDraft, gemLevel: clampInt(e.target.value, 0, 20) })}
+                onChange={(n) => setEquipDraft({ ...equipDraft, gemLevel: n })}
               />
             </label>
             <label className="field">
