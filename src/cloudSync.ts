@@ -7,6 +7,7 @@ export const DEFAULT_API_BASE =
 
 const AUTH_FILE = "auth_session.json";
 const MAX_ITEM_IMAGE_CHARS = 512 * 1024;
+export const CURRENT_CLOUD_SCHEMA_VERSION = 2;
 
 export interface AuthUser {
   id: number;
@@ -60,6 +61,8 @@ export interface PendingBatch {
 
 export interface CloudState {
   userId: number;
+  /** 客户端缓存结构版本：升级新增同步实体时递增，用于触发旧缓存自动对账 */
+  schemaVersion?: number;
   syncedRevision: number;
   snapshot: DB;
   notes?: Note[];
@@ -121,6 +124,7 @@ export async function loadCloudState(userId: number): Promise<CloudState | null>
     const parsed = JSON.parse(raw) as CloudState;
     return {
       userId,
+      schemaVersion: typeof parsed.schemaVersion === "number" ? parsed.schemaVersion : 1,
       syncedRevision: Number(parsed.syncedRevision) || 0,
       snapshot: normalize(parsed.snapshot),
       notes: Array.isArray(parsed.notes) ? parsed.notes : undefined,
@@ -443,6 +447,27 @@ function sanitizeItemForSync(item: Item): Item {
     return rest;
   }
   return item;
+}
+
+/** 用云端快照对齐本地时，保留本地独有的超大物品图片（>512KB 未上传部分） */
+export function applyRemoteSnapshotPreservingLocalImages(local: DB, remote: DB): DB {
+  const localOversizedImages = new Map<string, string>();
+  for (const item of local.items) {
+    if (item.image && item.image.length > MAX_ITEM_IMAGE_CHARS) {
+      localOversizedImages.set(item.id, item.image);
+    }
+  }
+  if (localOversizedImages.size === 0) return remote;
+  return {
+    ...remote,
+    items: remote.items.map((item) => {
+      if (!item.image) {
+        const localImg = localOversizedImages.get(item.id);
+        if (localImg) return { ...item, image: localImg };
+      }
+      return item;
+    }),
+  };
 }
 
 /** 计算两次 DB 快照之间的增量同步操作列表 */

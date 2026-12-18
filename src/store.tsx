@@ -4,8 +4,10 @@ import { backupDB, loadDB, notes, saveDB } from "./storage";
 import { BUILTIN_CATALOG } from "./itemCatalog";
 import {
   AuthExpiredError,
+  applyRemoteSnapshotPreservingLocalImages,
   bootstrapCloudLedger,
   clearAuthSession,
+  CURRENT_CLOUD_SCHEMA_VERSION,
   diffDBToSyncOps,
   diffNotesToSyncOps,
   fetchCloudLedger,
@@ -137,7 +139,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setAuth(nextAuth);
   }, []);
 
-  const flushOutbox = useCallback(async (pullIfIdle = false, throwOnError = false, silent = false) => {
+  const flushOutbox = useCallback(async (pullIfIdle = false, throwOnError = false, silent = false, forceReconcile = false) => {
     if (flushingRef.current) {
       if (!throwOnError) return;
       if (flushingPromiseRef.current) {
@@ -166,6 +168,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     const run = (async () => {
       try {
+        const needsSchemaReconcile = (cs.schemaVersion ?? 1) < CURRENT_CLOUD_SCHEMA_VERSION;
+        const shouldReconcile = forceReconcile || needsSchemaReconcile;
+
         if (cs.pendingBatches.length > 0) {
           scheduleSyncingBadge();
 
@@ -189,23 +194,44 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             setLastSyncedAt(cs.lastSyncedAt);
             setPendingCount(cs.pendingBatches.length);
           }
-        } else if (pullIfIdle && dirtyBaseSnapshotRef.current === null) {
+        }
+
+        if ((pullIfIdle || shouldReconcile) && cs.pendingBatches.length === 0 && dirtyBaseSnapshotRef.current === null) {
           scheduleSyncingBadge();
           const remote = await fetchCloudLedger(session, updateAuthState);
-          if (
-            remote.revision !== cs.syncedRevision &&
-            cs.pendingBatches.length === 0 &&
-            dirtyBaseSnapshotRef.current === null
-          ) {
-            cs.syncedRevision = remote.revision;
-            cs.lastSyncedAt = Date.now();
-            cs.snapshot = remote.ledger;
-            cs.notes = remote.notes;
-            await saveCloudState(cs);
-            await applyCloudNotes(remote.notes);
-            applyActiveDB(remote.ledger);
-            setSyncedRevision(remote.revision);
-            setLastSyncedAt(cs.lastSyncedAt);
+          if (cs.pendingBatches.length === 0 && dirtyBaseSnapshotRef.current === null) {
+            if (remote.revision !== cs.syncedRevision) {
+              const nextLedger = applyRemoteSnapshotPreservingLocalImages(cs.snapshot, remote.ledger);
+              cs.syncedRevision = remote.revision;
+              cs.schemaVersion = CURRENT_CLOUD_SCHEMA_VERSION;
+              cs.lastSyncedAt = Date.now();
+              cs.snapshot = nextLedger;
+              cs.notes = remote.notes;
+              await saveCloudState(cs);
+              await applyCloudNotes(remote.notes);
+              applyActiveDB(nextLedger);
+              setSyncedRevision(remote.revision);
+              setLastSyncedAt(cs.lastSyncedAt);
+            } else if (shouldReconcile) {
+              // 版本号相同但触发了强制对账或缓存 schema 升级时，比对内容并补齐缺失实体
+              const nextLedger = applyRemoteSnapshotPreservingLocalImages(cs.snapshot, remote.ledger);
+              const hasDiff =
+                diffDBToSyncOps(cs.snapshot, nextLedger).length > 0 ||
+                diffNotesToSyncOps(cs.notes ?? [], remote.notes).length > 0;
+              if (hasDiff) {
+                cs.schemaVersion = CURRENT_CLOUD_SCHEMA_VERSION;
+                cs.lastSyncedAt = Date.now();
+                cs.snapshot = nextLedger;
+                cs.notes = remote.notes;
+                await saveCloudState(cs);
+                await applyCloudNotes(remote.notes);
+                applyActiveDB(nextLedger);
+                setLastSyncedAt(cs.lastSyncedAt);
+              } else if (needsSchemaReconcile) {
+                cs.schemaVersion = CURRENT_CLOUD_SCHEMA_VERSION;
+                await saveCloudState(cs);
+              }
+            }
           }
         }
 
@@ -239,6 +265,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 ...diffNotesToSyncOps(remote.notes, mergedNotes),
               ];
               cs.syncedRevision = remote.revision;
+              cs.schemaVersion = CURRENT_CLOUD_SCHEMA_VERSION;
               cs.lastSyncedAt = Date.now();
               cs.snapshot = merged;
               cs.notes = mergedNotes;
@@ -344,6 +371,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const now = Date.now();
           const fresh: CloudState = {
             userId: session.user.id,
+            schemaVersion: CURRENT_CLOUD_SCHEMA_VERSION,
             syncedRevision: remote.revision,
             snapshot: remote.ledger,
             notes: remote.notes,
@@ -490,6 +518,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const now = Date.now();
     const state: CloudState = {
       userId: session.user.id,
+      schemaVersion: CURRENT_CLOUD_SCHEMA_VERSION,
       syncedRevision: revision,
       snapshot: ledger,
       notes: cloudNotes,
@@ -637,7 +666,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!authRef.current) return;
     await commitPendingEdits();
     pendingRemotePullRef.current = false;
-    await flushOutbox(true, true);
+    await flushOutbox(true, true, false, true);
   }, [commitPendingEdits, flushOutbox]);
 
   if (loadError) {
