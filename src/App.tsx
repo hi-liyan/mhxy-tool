@@ -207,7 +207,13 @@ export default function App() {
           )}
           {visited.has("notes") && (
             <PageTransition active={page === "notes"}>
-              <NotesPage active={page === "notes"} />
+              <NotesPage
+                active={page === "notes"}
+                onGoVaultSettings={() => {
+                  setFocusSettingsTab("vault");
+                  navigate("settings");
+                }}
+              />
             </PageTransition>
           )}
           {visited.has("tools") && (

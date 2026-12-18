@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { NoteEditor } from "../components/NoteEditor";
-import { VaultUnlockModal } from "../components/VaultUnlockModal";
+import { VaultUnlockModal, type VaultUnlockMode } from "../components/VaultUnlockModal";
 import { Modal, useUi } from "../components/ui";
 import {
   isPrivateNoteContent,
@@ -182,7 +182,13 @@ function extractSecretFields(markdown: string): SecretField[] {
   return fields;
 }
 
-export default function NotesPage({ active }: { active: boolean }) {
+export default function NotesPage({
+  active,
+  onGoVaultSettings,
+}: {
+  active: boolean;
+  onGoVaultSettings?: () => void;
+}) {
   const { confirm, toast } = useUi();
   const [list, setList] = useState<Note[]>([]);
   const [loading, setLoading] = useState(true);
@@ -194,6 +200,7 @@ export default function NotesPage({ active }: { active: boolean }) {
   const [viewMode, setViewMode] = useState<ViewMode>("wysiwyg");
   const [tagDraft, setTagDraft] = useState("");
   const [showTemplates, setShowTemplates] = useState(false);
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [tagScrolling, setTagScrolling] = useState(false);
   const [tagEdge, setTagEdge] = useState<{ up: boolean; down: boolean }>({ up: false, down: false });
 
@@ -205,12 +212,14 @@ export default function NotesPage({ active }: { active: boolean }) {
   const [saveState, setSaveState] = useState<"saved" | "dirty" | "saving" | "error">("saved");
   const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
   const [unlockOpen, setUnlockOpen] = useState(false);
+  const [unlockMode, setUnlockMode] = useState<VaultUnlockMode>("unlock");
   const [pendingPrivateCreate, setPendingPrivateCreate] = useState(false);
   const [decryptedNoteId, setDecryptedNoteId] = useState<string | null>(null);
   const [decryptedTitles, setDecryptedTitles] = useState<Record<string, string>>({});
 
   const saveTimerRef = useRef<number | null>(null);
   const clipTimerRef = useRef<number | null>(null);
+  const createWrapRef = useRef<HTMLDivElement | null>(null);
   const tagBarRef = useRef<HTMLDivElement | null>(null);
   const tagScrollTimerRef = useRef<number | null>(null);
   const selectedIdRef = useRef<string | null>(null);
@@ -473,12 +482,31 @@ export default function NotesPage({ active }: { active: boolean }) {
       return;
     }
     if (!vaultStatus?.unlocked) {
+      setUnlockMode("create");
       setPendingPrivateCreate(true);
       setUnlockOpen(true);
       return;
     }
     await createPrivateNoteNow();
   };
+
+  useEffect(() => {
+    if (!createMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (createWrapRef.current && !createWrapRef.current.contains(e.target as Node)) {
+        setCreateMenuOpen(false);
+      }
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") setCreateMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [createMenuOpen]);
 
   const handleTogglePrivate = async () => {
     if (!selectedNote) return;
@@ -490,6 +518,7 @@ export default function NotesPage({ active }: { active: boolean }) {
     if (!currentlyPrivate) {
       if (!vaultStatus?.unlocked) {
         toast("请先解锁 Vaultwarden 保险库后再加密笔记", "err");
+        setUnlockMode("unlock");
         setUnlockOpen(true);
         return;
       }
@@ -515,6 +544,7 @@ export default function NotesPage({ active }: { active: boolean }) {
     }
 
     if (decryptedNoteId !== selectedNote.id) {
+      setUnlockMode("unlock");
       setUnlockOpen(true);
       return;
     }
@@ -709,17 +739,42 @@ export default function NotesPage({ active }: { active: boolean }) {
               <button type="button" className="btn small" onClick={() => setShowTemplates(true)}>
                 模板
               </button>
-              <button
-                type="button"
-                className="btn small"
-                onClick={handleCreatePrivateNote}
-                title="新建 AES-256-GCM 加密的私密笔记"
-              >
-                🔒 私密
-              </button>
-              <button type="button" className="btn primary small" onClick={() => handleCreateNote()}>
-                ＋ 新建
-              </button>
+              <div className="notes-create-wrap" ref={createWrapRef}>
+                <button
+                  type="button"
+                  className="btn primary small"
+                  onClick={() => setCreateMenuOpen((v) => !v)}
+                  aria-expanded={createMenuOpen}
+                >
+                  ＋ 新建 ▾
+                </button>
+                {createMenuOpen && (
+                  <div className="notes-create-menu" role="menu">
+                    <button
+                      type="button"
+                      className="notes-create-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setCreateMenuOpen(false);
+                        void handleCreateNote();
+                      }}
+                    >
+                      普通笔记
+                    </button>
+                    <button
+                      type="button"
+                      className="notes-create-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setCreateMenuOpen(false);
+                        void handleCreatePrivateNote();
+                      }}
+                    >
+                      🔒 加密笔记
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -964,7 +1019,14 @@ export default function NotesPage({ active }: { active: boolean }) {
                         : "私密笔记加解密需在桌面端应用中使用，浏览器预览模式暂不支持。"}
                     </p>
                     {vault.available && (
-                      <button type="button" className="btn primary" onClick={() => setUnlockOpen(true)}>
+                      <button
+                        type="button"
+                        className="btn primary"
+                        onClick={() => {
+                          setUnlockMode("unlock");
+                          setUnlockOpen(true);
+                        }}
+                      >
                         输入主密码解锁
                       </button>
                     )}
@@ -1046,7 +1108,9 @@ export default function NotesPage({ active }: { active: boolean }) {
       )}
       <VaultUnlockModal
         open={unlockOpen}
+        mode={unlockMode}
         status={vaultStatus}
+        onGoSettings={onGoVaultSettings}
         onClose={() => {
           setUnlockOpen(false);
           setPendingPrivateCreate(false);

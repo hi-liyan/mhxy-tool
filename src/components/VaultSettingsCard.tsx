@@ -351,7 +351,7 @@ export function VaultSettingsCard() {
               />
             </label>
             <div>
-              <button type="submit" className="btn btn-p" disabled={busy}>
+              <button type="submit" className="btn primary" disabled={busy}>
                 {busy ? "正在连接解锁…" : "登录并解锁"}
               </button>
             </div>
@@ -360,8 +360,21 @@ export function VaultSettingsCard() {
       )}
 
       {migrateOpen && (
-        <Modal onClose={() => !busy && setMigrateOpen(false)} title="换绑 Vaultwarden 服务器并迁移">
-        <form className="form-grid" onSubmit={handleMigrate}>
+        <Modal
+          onClose={() => !busy && setMigrateOpen(false)}
+          title="换绑 Vaultwarden 服务器并迁移"
+          footer={
+            <>
+              <button type="button" className="btn" onClick={() => setMigrateOpen(false)} disabled={busy}>
+                取消
+              </button>
+              <button type="submit" form="vault-migrate-form" className="btn primary" disabled={busy}>
+                {busy ? "正在迁移重加密…" : "确认迁移"}
+              </button>
+            </>
+          }
+        >
+        <form id="vault-migrate-form" className="form-grid" onSubmit={handleMigrate}>
           <p className="muted small">
             将使用当前已解锁的旧密钥解密全部私密笔记，并在新服务器生成或拉取新密钥后批量重加密。若新服务器已通过 Bitwarden 导入旧密钥条目，直接“退出账号并重登新服”即可，无需重加密。
           </p>
@@ -403,14 +416,6 @@ export function VaultSettingsCard() {
               disabled={busy}
             />
           </label>
-          <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-            <button type="button" className="btn" onClick={() => setMigrateOpen(false)} disabled={busy}>
-              取消
-            </button>
-            <button type="submit" className="btn btn-p" disabled={busy}>
-              {busy ? "正在迁移重加密…" : "确认迁移"}
-            </button>
-          </div>
         </form>
         </Modal>
       )}

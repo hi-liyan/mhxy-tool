@@ -1,38 +1,50 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { vault } from "../storage";
 import type { VaultStatus } from "../types";
 import { Modal, useUi } from "./ui";
 
+export type VaultUnlockMode = "unlock" | "create";
+
 export function VaultUnlockModal({
   open,
+  mode,
   status,
   onClose,
   onUnlocked,
+  onGoSettings,
 }: {
   open: boolean;
+  mode: VaultUnlockMode;
   status: VaultStatus | null;
   onClose: () => void;
   onUnlocked: (nextStatus: VaultStatus) => void;
+  onGoSettings?: () => void;
 }) {
   const { toast } = useUi();
-  const [serverUrl, setServerUrl] = useState("");
+  const formId = useId();
   const [email, setEmail] = useState("");
   const [masterPassword, setMasterPassword] = useState("");
   const [twoFactorCode, setTwoFactorCode] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const configuredServerUrl = (status?.config.serverUrl ?? status?.bwServerUrl ?? "").trim();
+  const isConfigured = Boolean(configuredServerUrl);
+  const needsLogin = !status || status.bwAuthStatus === "unauthenticated";
+  const modalTitle = mode === "create" ? "新建加密笔记" : "解锁私密笔记";
+
   useEffect(() => {
     if (!open || !status) return;
-    setServerUrl(status.config.serverUrl ?? status.bwServerUrl ?? "");
     setEmail(status.config.email ?? status.bwUserEmail ?? "");
     setMasterPassword("");
     setTwoFactorCode("");
   }, [open, status]);
 
+  if (!open) return null;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!serverUrl.trim()) {
-      toast("请先填写 Vaultwarden 服务器地址", "err");
+    if (!configuredServerUrl) {
+      toast("请先前往设置配置 Vaultwarden 服务器地址", "err");
       return;
     }
     if (!masterPassword) {
@@ -42,14 +54,14 @@ export function VaultUnlockModal({
     setBusy(true);
     try {
       const next = await vault.unlock({
-        serverUrl: serverUrl.trim(),
+        serverUrl: configuredServerUrl,
         email: email.trim() || undefined,
         masterPassword,
         twoFactorCode: twoFactorCode.trim() || undefined,
       });
       setMasterPassword("");
       setTwoFactorCode("");
-      toast("私密笔记已解锁");
+      toast(mode === "create" ? "已解锁，正在创建加密笔记" : "私密笔记已解锁");
       onUnlocked(next);
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), "err");
@@ -58,40 +70,76 @@ export function VaultUnlockModal({
     }
   };
 
-  const needsLogin = !status || status.bwAuthStatus === "unauthenticated";
-
-  if (!open) return null;
+  if (!isConfigured) {
+    return (
+      <Modal
+        onClose={() => !busy && onClose()}
+        title={modalTitle}
+        width={420}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={onClose}>
+              取消
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => {
+                onClose();
+                onGoSettings?.();
+              }}
+            >
+              前往设置
+            </button>
+          </>
+        }
+      >
+        <div className="form-grid">
+          <p style={{ margin: 0 }}>
+            尚未配置 Vaultwarden 服务器地址，无法进行加密或解密。
+          </p>
+          <p className="muted small" style={{ margin: 0 }}>
+            请先前往「设置 → 私密笔记保险库」填写自部署 Vaultwarden 地址并检查本地 <code>bw</code> CLI 状态。
+          </p>
+        </div>
+      </Modal>
+    );
+  }
 
   return (
-    <Modal onClose={() => !busy && onClose()} title="解锁私密笔记" width={420}>
-      <form className="form-grid" onSubmit={handleSubmit}>
-        <p className="muted small">
-          通过本地官方 <code>bw</code> CLI 连接自部署 Vaultwarden 获取解密密钥，主密码与明文密钥仅保存在安全内存中。
+    <Modal
+      onClose={() => !busy && onClose()}
+      title={modalTitle}
+      width={420}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
+            取消
+          </button>
+          <button type="submit" form={formId} className="btn primary" disabled={busy}>
+            {busy ? "解锁中…" : mode === "create" ? "解锁并新建" : "解锁"}
+          </button>
+        </>
+      }
+    >
+      <form id={formId} className="form-grid" onSubmit={handleSubmit}>
+        <p className="muted small" style={{ margin: 0 }}>
+          {mode === "create"
+            ? "新建加密笔记前需先通过官方 bw CLI 解锁 Vaultwarden 获取加密密钥，主密码与明文密钥仅保存在安全内存中。"
+            : "通过本地官方 bw CLI 连接自部署 Vaultwarden 获取解密密钥，主密码与明文密钥仅保存在安全内存中。"}
         </p>
 
         {needsLogin && (
-          <>
-            <label className="field">
-              <span>Vaultwarden 服务器地址</span>
-              <input
-                type="url"
-                value={serverUrl}
-                onChange={(e) => setServerUrl(e.target.value)}
-                placeholder="https://vault.example.com"
-                disabled={busy}
-              />
-            </label>
-            <label className="field">
-              <span>账号邮箱</span>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@example.com"
-                disabled={busy}
-              />
-            </label>
-          </>
+          <label className="field">
+            <span>Vaultwarden 账号邮箱</span>
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="name@example.com"
+              disabled={busy}
+            />
+          </label>
         )}
 
         <label className="field">
@@ -118,15 +166,6 @@ export function VaultUnlockModal({
             />
           </label>
         )}
-
-        <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-          <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            取消
-          </button>
-          <button type="submit" className="btn btn-p" disabled={busy}>
-            {busy ? "解锁中…" : "解锁"}
-          </button>
-        </div>
       </form>
     </Modal>
   );
