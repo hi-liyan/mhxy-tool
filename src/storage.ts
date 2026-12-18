@@ -563,20 +563,29 @@ export function isPrivateNoteContent(content: string): boolean {
 }
 
 const VAULT_LABEL = "加密笔记加解密";
+let cachedVaultStatus: VaultStatus | null = null;
+
+function setCachedVaultStatus(st: VaultStatus): VaultStatus {
+  cachedVaultStatus = st;
+  return st;
+}
 
 export const vault = {
   available: inTauri,
   EVENT: "mhxy-vault-updated",
+  getCachedStatus(): VaultStatus | null {
+    return cachedVaultStatus;
+  },
   notifyUpdated(): void {
     window.dispatchEvent(new CustomEvent("mhxy-vault-updated"));
   },
   async status(): Promise<VaultStatus> {
     requireTauri(VAULT_LABEL);
-    return invoke<VaultStatus>("vault_status");
+    return setCachedVaultStatus(await invoke<VaultStatus>("vault_status"));
   },
   async saveConfig(config: VaultConfig): Promise<VaultStatus> {
     requireTauri(VAULT_LABEL);
-    const st = await invoke<VaultStatus>("vault_save_config", { config });
+    const st = setCachedVaultStatus(await invoke<VaultStatus>("vault_save_config", { config }));
     vault.notifyUpdated();
     return st;
   },
@@ -587,25 +596,25 @@ export const vault = {
     twoFactorCode?: string;
   }): Promise<VaultStatus> {
     requireTauri(VAULT_LABEL);
-    const st = await invoke<VaultStatus>("vault_unlock", { input });
+    const st = setCachedVaultStatus(await invoke<VaultStatus>("vault_unlock", { input }));
     vault.notifyUpdated();
     return st;
   },
   async lock(): Promise<VaultStatus> {
     requireTauri(VAULT_LABEL);
-    const st = await invoke<VaultStatus>("vault_lock");
+    const st = setCachedVaultStatus(await invoke<VaultStatus>("vault_lock"));
     vault.notifyUpdated();
     return st;
   },
   async clearCachedDek(): Promise<VaultStatus> {
     requireTauri(VAULT_LABEL);
-    const st = await invoke<VaultStatus>("vault_clear_cached_dek");
+    const st = setCachedVaultStatus(await invoke<VaultStatus>("vault_clear_cached_dek"));
     vault.notifyUpdated();
     return st;
   },
   async logout(): Promise<VaultStatus> {
     requireTauri(VAULT_LABEL);
-    const st = await invoke<VaultStatus>("vault_bw_logout");
+    const st = setCachedVaultStatus(await invoke<VaultStatus>("vault_bw_logout"));
     vault.notifyUpdated();
     return st;
   },

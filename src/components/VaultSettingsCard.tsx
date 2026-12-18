@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { vault } from "../storage";
 import type { VaultConfig, VaultLockPolicy, VaultStatus } from "../types";
 import { Modal, useUi } from "./ui";
@@ -13,18 +13,21 @@ const LOCK_POLICY_OPTIONS: { value: VaultLockPolicy; label: string; desc: string
 
 export function VaultSettingsCard() {
   const { toast, confirm } = useUi();
-  const [status, setStatus] = useState<VaultStatus | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialStatus = vault.available ? vault.getCachedStatus() : null;
+  const [status, setStatus] = useState<VaultStatus | null>(initialStatus);
+  const [loading, setLoading] = useState<boolean>(() => vault.available && !initialStatus);
+  const [checking, setChecking] = useState<boolean>(false);
   const [busy, setBusy] = useState(false);
 
-  const [serverUrl, setServerUrl] = useState("");
-  const [bwPath, setBwPath] = useState("");
-  const [email, setEmail] = useState("");
+  const [serverUrl, setServerUrl] = useState(() => initialStatus?.config.serverUrl ?? initialStatus?.bwServerUrl ?? "");
+  const [bwPath, setBwPath] = useState(() => initialStatus?.config.bwPath ?? "");
+  const [email, setEmail] = useState(() => initialStatus?.config.email ?? initialStatus?.bwUserEmail ?? "");
   const [masterPassword, setMasterPassword] = useState("");
   const [twoFactorCode, setTwoFactorCode] = useState("");
   const [need2fa, setNeed2fa] = useState(false);
-  const [lockPolicy, setLockPolicy] = useState<VaultLockPolicy>("15m");
-  const [cacheDekDpapi, setCacheDekDpapi] = useState(false);
+  const [lockPolicy, setLockPolicy] = useState<VaultLockPolicy>(() => initialStatus?.config.lockPolicy ?? "15m");
+  const [cacheDekDpapi, setCacheDekDpapi] = useState(() => initialStatus?.config.cacheDekDpapi ?? false);
+  const formDirtyRef = useRef(false);
 
   const [migrateOpen, setMigrateOpen] = useState(false);
   const [newServerUrl, setNewServerUrl] = useState("");
@@ -33,34 +36,56 @@ export function VaultSettingsCard() {
   const [newTwoFactorCode, setNewTwoFactorCode] = useState("");
   const [migrateNeed2fa, setMigrateNeed2fa] = useState(false);
 
-  const refreshStatus = useCallback(async () => {
-    if (!vault.available) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const st = await vault.status();
-      setStatus(st);
-      setServerUrl(st.config.serverUrl ?? st.bwServerUrl ?? "");
-      setBwPath(st.config.bwPath ?? "");
-      setEmail(st.config.email ?? st.bwUserEmail ?? "");
-      setLockPolicy(st.config.lockPolicy);
-      setCacheDekDpapi(st.config.cacheDekDpapi);
-    } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), "err");
-    } finally {
-      setLoading(false);
-    }
-  }, [toast]);
+  const applyStatusToForm = useCallback((st: VaultStatus) => {
+    setServerUrl(st.config.serverUrl ?? st.bwServerUrl ?? "");
+    setBwPath(st.config.bwPath ?? "");
+    setEmail(st.config.email ?? st.bwUserEmail ?? "");
+    setLockPolicy(st.config.lockPolicy);
+    setCacheDekDpapi(st.config.cacheDekDpapi);
+  }, []);
+
+  const refreshStatus = useCallback(
+    async (silent = Boolean(vault.getCachedStatus())) => {
+      if (!vault.available) {
+        setLoading(false);
+        return;
+      }
+      setChecking(true);
+      try {
+        const st = await vault.status();
+        setStatus(st);
+        if (!formDirtyRef.current) {
+          applyStatusToForm(st);
+        }
+      } catch (e) {
+        if (!silent) {
+          toast(e instanceof Error ? e.message : String(e), "err");
+        }
+      } finally {
+        setLoading(false);
+        setChecking(false);
+      }
+    },
+    [applyStatusToForm, toast],
+  );
 
   useEffect(() => {
-    refreshStatus();
+    void refreshStatus(Boolean(vault.getCachedStatus()));
     const onUpdate = () => {
-      refreshStatus();
+      const cached = vault.getCachedStatus();
+      if (cached) {
+        setStatus(cached);
+        if (!formDirtyRef.current) {
+          applyStatusToForm(cached);
+        }
+        setLoading(false);
+      } else {
+        void refreshStatus(true);
+      }
     };
     window.addEventListener(vault.EVENT, onUpdate);
     return () => window.removeEventListener(vault.EVENT, onUpdate);
-  }, [refreshStatus]);
+  }, [applyStatusToForm, refreshStatus]);
 
   if (!vault.available) {
     return (
@@ -84,6 +109,7 @@ export function VaultSettingsCard() {
         cacheDekDpapi: override?.cacheDekDpapi ?? cacheDekDpapi,
       };
       const st = await vault.saveConfig(next);
+      formDirtyRef.current = false;
       setStatus(st);
       toast("Vaultwarden 设置已保存");
     } catch (e) {
@@ -111,6 +137,7 @@ export function VaultSettingsCard() {
         masterPassword,
         twoFactorCode: twoFactorCode.trim() || undefined,
       });
+      formDirtyRef.current = false;
       setStatus(st);
       setMasterPassword("");
       setTwoFactorCode("");
@@ -217,10 +244,15 @@ export function VaultSettingsCard() {
       <section className="card">
         <div className="card-head">
           <h2>加密笔记（Vaultwarden / Bitwarden）</h2>
-          {!loading && status && (
-            <span className={`pill ${status.unlocked ? "ok" : "warn"}`}>
-              {status.unlocked ? "已解锁" : "未解锁"}
-            </span>
+          {loading && !status ? (
+            <span className="pill muted">检测中…</span>
+          ) : (
+            status && (
+              <span className={`pill ${status.unlocked ? "ok" : "warn"}`}>
+                {status.unlocked ? "已解锁" : "未解锁"}
+                {checking ? " · 核验中" : ""}
+              </span>
+            )
           )}
         </div>
         <p className="muted small">
@@ -231,7 +263,9 @@ export function VaultSettingsCard() {
           <label className="field">
             <span>
               bw CLI 状态：
-              {status?.bwAvailable ? (
+              {!status ? (
+                <strong style={{ marginLeft: 6 }}>正在检测 bw CLI…</strong>
+              ) : status.bwAvailable ? (
                 <strong style={{ marginLeft: 6 }}>可用（{status.bwResolvedPath}）</strong>
               ) : (
                 <strong style={{ marginLeft: 6 }}>未检测到 bw，请安装或指定路径</strong>
@@ -240,7 +274,10 @@ export function VaultSettingsCard() {
             <input
               type="text"
               value={bwPath}
-              onChange={(e) => setBwPath(e.target.value)}
+              onChange={(e) => {
+                formDirtyRef.current = true;
+                setBwPath(e.target.value);
+              }}
               placeholder="可选：自定义 bw.exe 完整路径（留空则自动从系统 PATH 查找）"
               disabled={busy}
             />
@@ -254,7 +291,10 @@ export function VaultSettingsCard() {
             <input
               type="url"
               value={serverUrl}
-              onChange={(e) => setServerUrl(e.target.value)}
+              onChange={(e) => {
+                formDirtyRef.current = true;
+                setServerUrl(e.target.value);
+              }}
               placeholder="https://vault.example.com"
               disabled={busy}
             />
@@ -343,7 +383,10 @@ export function VaultSettingsCard() {
               <input
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  formDirtyRef.current = true;
+                  setEmail(e.target.value);
+                }}
                 placeholder="name@example.com"
                 disabled={busy}
               />

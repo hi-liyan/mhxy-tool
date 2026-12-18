@@ -83,7 +83,9 @@ export default function SettingsPage({
   const [dataDir, setDataDir] = useState("");
   const [cbgLoggedIn, setCbgLoggedIn] = useState<boolean | null>(null);
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
-  const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
+  const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(() =>
+    vault.available ? vault.getCachedStatus() : null,
+  );
 
   useEffect(() => {
     getDataDir().then(setDataDir).catch((e) => setDataDir(String(e)));
@@ -110,13 +112,23 @@ export default function SettingsPage({
 
   useEffect(() => {
     if (!vault.available) return;
-    const refreshVault = () => {
-      vault.status().then(setVaultStatus).catch(() => setVaultStatus(null));
+    const syncCachedOrFetch = () => {
+      const cached = vault.getCachedStatus();
+      if (cached) setVaultStatus(cached);
+      vault.status().then(setVaultStatus).catch(() => {});
     };
-    refreshVault();
-    window.addEventListener(vault.EVENT, refreshVault);
-    return () => window.removeEventListener(vault.EVENT, refreshVault);
-  }, [tab]);
+    const onVaultUpdate = () => {
+      const cached = vault.getCachedStatus();
+      if (cached) {
+        setVaultStatus(cached);
+      } else {
+        vault.status().then(setVaultStatus).catch(() => setVaultStatus(null));
+      }
+    };
+    syncCachedOrFetch();
+    window.addEventListener(vault.EVENT, onVaultUpdate);
+    return () => window.removeEventListener(vault.EVENT, onVaultUpdate);
+  }, []);
 
   const tabStatus = (key: SettingsTab): { label: string; tone: "ok" | "warn" | "muted" } | null => {
     if (key === "cloud") {
