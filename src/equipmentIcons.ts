@@ -1,6 +1,18 @@
-import rawCatalog from "./equipmentCatalog.json";
+import rawCatalog from "./cbgCatalog.json";
 import { isEquipmentBlank } from "./inmoodAssets";
 import type { CharacterEquipment, EquipmentSlot } from "./types";
+
+export interface CbgCatalogEntry {
+  id: string;
+  category: string;
+  subCategory: string;
+  slot: EquipmentSlot | null;
+  level: number | null;
+  name: string;
+  variant: boolean | null;
+  iconPath: string;
+  source: string;
+}
 
 export interface EquipmentCatalogEntry {
   id: string;
@@ -9,9 +21,18 @@ export interface EquipmentCatalogEntry {
   name: string;
 }
 
-const CATALOG = rawCatalog as EquipmentCatalogEntry[];
+const ALL_CATALOG = rawCatalog as CbgCatalogEntry[];
+const CATALOG: EquipmentCatalogEntry[] = ALL_CATALOG.filter(
+  (e): e is CbgCatalogEntry & { slot: EquipmentSlot; level: number } =>
+    (e.category === "equipment" || e.category === "ling_shi") && e.slot !== null && e.level !== null,
+).map((e) => ({
+  id: e.id,
+  slot: e.slot,
+  level: e.level,
+  name: e.name,
+}));
 
-const ICON_MODULES = import.meta.glob("./assets/equipments/*.gif", {
+const ICON_MODULES = import.meta.glob("./assets/cbg/equipments/*.{gif,png,jpg}", {
   eager: true,
   import: "default",
 }) as Record<string, string>;
@@ -29,7 +50,12 @@ const STYLE_ALIASES: Record<string, string[]> = {
 };
 
 function iconUrlById(id: string): string | null {
-  return ICON_MODULES[`./assets/equipments/${id}.gif`] ?? null;
+  return (
+    ICON_MODULES[`./assets/cbg/equipments/${id}.gif`] ??
+    ICON_MODULES[`./assets/cbg/equipments/${id}.png`] ??
+    ICON_MODULES[`./assets/cbg/equipments/${id}.jpg`] ??
+    null
+  );
 }
 
 function matchesEntryName(haystack: string, name: string): boolean {
