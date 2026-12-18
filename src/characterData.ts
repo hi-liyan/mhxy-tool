@@ -246,6 +246,7 @@ export function createEmptyProfile(): CharacterProfile {
   return {
     basic: {
       nickname: "",
+      role: "",
       level: 0,
       sect: "",
       school: "",
@@ -335,6 +336,7 @@ export function normalizeCharacterProfile(raw: unknown): CharacterProfile {
   const stage = b.stage === "ascended" || b.stage === "tribulation" || b.stage === "saint" ? b.stage : "normal";
   base.basic = {
     nickname: str(b.nickname).trim(),
+    role: str(b.role).trim(),
     level: Math.min(175, intNum(b.level)),
     sect: str(b.sect).trim(),
     school: str(b.school).trim(),

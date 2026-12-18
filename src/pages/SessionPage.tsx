@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Account, Session, SessionAccount } from "../types";
+import { resolveRoleAvatar } from "../cbgIcons";
 import { SECT_LIST } from "../characterData";
 import { useNow, useStore } from "../store";
 import { CoinDropForm, DropList, ItemDropForm } from "../components/drops";
@@ -117,10 +118,15 @@ function StartPanel() {
           <div className="accounts">
             {db.accounts.map((a) => {
               const { displayName, sect, sectShort } = accountDisplay(a, a.name);
+              const avatar = resolveRoleAvatar(a.profile, "small");
+              const isOn = selected.has(a.id);
               const tip = [a.name, displayName !== a.name ? displayName : "", sect].filter(Boolean).join(" · ");
               return (
-                <button key={a.id} className={`account ${selected.has(a.id) ? "on" : ""}`} onClick={() => toggle(a.id)} title={tip}>
-                  <span className="check">{selected.has(a.id) ? "✓" : ""}</span>
+                <button key={a.id} className={`account ${isOn ? "on" : ""}`} onClick={() => toggle(a.id)} title={tip}>
+                  <span className="check">{isOn ? "✓" : ""}</span>
+                  {avatar && (
+                    <img className={`account-avatar ${isOn ? "online" : "offline"}`} src={avatar} alt="" />
+                  )}
                   <span>{displayName}</span>
                   {sectShort && <span className="account-sect">{sectShort}</span>}
                 </button>
@@ -415,6 +421,7 @@ function SessionAccounts({ session }: { session: Session }) {
           const at = changedAt(a);
           const acc = db.accounts.find((x) => x.id === a.id);
           const { displayName, sect, sectShort } = accountDisplay(acc, a.name);
+          const avatar = resolveRoleAvatar(acc?.profile, "small");
           const actionHint = on ? "点击让这个号下线" : "点击让这个号重新上线";
           const tip = [a.name, displayName !== a.name ? displayName : "", sect, actionHint].filter(Boolean).join(" · ");
           return (
@@ -425,6 +432,7 @@ function SessionAccounts({ session }: { session: Session }) {
               title={tip}
             >
               <span className="check">{on ? "✓" : ""}</span>
+              {avatar && <img className={`account-avatar ${on ? "online" : "offline"}`} src={avatar} alt="" />}
               <span className="account-meta">
                 <span className="account-name">
                   <span>{displayName}</span>
@@ -440,10 +448,12 @@ function SessionAccounts({ session }: { session: Session }) {
         <div className="accounts add-accounts">
           {others.map((a) => {
             const { displayName, sect, sectShort } = accountDisplay(a, a.name);
+            const avatar = resolveRoleAvatar(a.profile, "small");
             const tip = [a.name, displayName !== a.name ? displayName : "", sect].filter(Boolean).join(" · ");
             return (
               <button key={a.id} className="account" onClick={() => add(a.id, displayName)} title={tip}>
                 <span className="check">＋</span>
+                {avatar && <img className="account-avatar offline" src={avatar} alt="" />}
                 <span>{displayName}</span>
                 {sectShort && <span className="account-sect">{sectShort}</span>}
               </button>

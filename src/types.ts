@@ -66,6 +66,8 @@ export interface CharacterEquipment {
 export interface CharacterProfile {
   basic: {
     nickname?: string;
+    /** 角色造型（如 骨精灵、飞燕女、逍遥生） */
+    role?: string;
     level: number;
     sect: string;
     school?: string;

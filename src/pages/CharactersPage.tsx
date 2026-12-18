@@ -17,6 +17,7 @@ import {
 import { CharacterAssetCard } from "../components/CharacterAssetCard";
 import { EquipmentHoverTooltip, type EquipmentTooltipState } from "../components/EquipmentHoverTooltip";
 import { Field, Modal, NumberInput, SegmentedControl, TabBar, useUi, WanInput } from "../components/ui";
+import { ROLE_OPTIONS, resolveRoleAvatar, resolveRoleName, resolveRoleSkillIcon } from "../cbgIcons";
 import { resolveEquipmentIcon } from "../equipmentIcons";
 import {
   fetchInMoodBooks,
@@ -369,9 +370,15 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                 const nick = acc.profile?.basic.nickname ? `(${acc.profile.basic.nickname})` : "";
                 const sectText = acc.profile?.basic.sect ? `·${shortSect(acc.profile.basic.sect)}` : "";
                 const lvText = acc.profile?.basic.level ? ` ${acc.profile.basic.level}` : "";
+                const avatar = resolveRoleAvatar(acc.profile, "small");
                 return {
                   key: acc.id,
-                  label: `${acc.name}${nick}${sectText}${lvText}`,
+                  label: (
+                    <span className="char-seg-acc">
+                      {avatar && <img className="char-avatar-xs" src={avatar} alt="" />}
+                      <span>{`${acc.name}${nick}${sectText}${lvText}`}</span>
+                    </span>
+                  ),
                 };
               })}
             />
@@ -413,6 +420,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                   const p = acc.profile;
                   const lowSanJie = p ? p.basic.sanJie < 500 : false;
                   const cap = p ? charXiulianCap(p.basic.level, p.basic.stage) : 20;
+                  const avatar = resolveRoleAvatar(p, "small");
                   return (
                     <tr
                       key={acc.id}
@@ -423,9 +431,14 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                       }}
                     >
                       <td>
-                        <b>{acc.name}</b>
-                        {p?.basic.nickname && <span className="muted small"> · {p.basic.nickname}</span>}
-                        {acc.defaultSelected && <span className="char-mini-tag">默认</span>}
+                        <div className="char-overview-name">
+                          {avatar && <img className="char-avatar-sm" src={avatar} alt="" />}
+                          <span>
+                            <b>{acc.name}</b>
+                            {p?.basic.nickname && <span className="muted small"> · {p.basic.nickname}</span>}
+                            {acc.defaultSelected && <span className="char-mini-tag">默认</span>}
+                          </span>
+                        </div>
                       </td>
                       <td>{p && p.basic.level > 0 ? `${p.basic.level} 级` : <span className="muted">未填</span>}</td>
                       <td>{p?.basic.sect ? shortSect(p.basic.sect) : <span className="muted">—</span>}</td>
@@ -530,10 +543,19 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
             <div className="grid-2">
               <div className="card">
                 <div className="card-head">
-                  <h2>基础信息与资产</h2>
+                  <div className="row" style={{ gap: 10, alignItems: "center" }}>
+                    {(() => {
+                      const bigAvatar = resolveRoleAvatar(profile, "big");
+                      const rName = resolveRoleName(profile);
+                      return bigAvatar ? (
+                        <img className="char-avatar-lg" src={bigAvatar} alt={rName ?? ""} title={rName ?? undefined} />
+                      ) : null;
+                    })()}
+                    <h2>基础信息与资产</h2>
+                  </div>
                 </div>
                 <div className="char-form-grid">
-                  <Field label="角色昵称" spanFull>
+                  <Field label="角色昵称">
                     <input
                       type="text"
                       placeholder="游戏内角色名称（选填）"
@@ -544,6 +566,25 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         })
                       }
                     />
+                  </Field>
+                  <Field label="角色造型">
+                    <select
+                      value={profile.basic.role ?? ""}
+                      onChange={(e) =>
+                        updateProfile((p) => {
+                          p.basic.role = e.target.value;
+                        })
+                      }
+                    >
+                      <option value="">
+                        {resolveRoleName(profile) ? `自动匹配（${resolveRoleName(profile)}）` : "自动（按门派匹配）"}
+                      </option>
+                      {ROLE_OPTIONS.map((r) => (
+                        <option key={r.id} value={r.name}>
+                          {r.name}
+                        </option>
+                      ))}
+                    </select>
                   </Field>
                   <Field label="等级 (0~175)">
                     <NumberInput
@@ -825,6 +866,10 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         <span className="char-drag-handle" title="拖动调整技能顺序">
                           ⋮⋮
                         </span>
+                        {(() => {
+                          const icon = resolveRoleSkillIcon(sk.name);
+                          return icon ? <img className="char-skill-icon" src={icon} alt="" /> : null;
+                        })()}
                         <input
                           type="text"
                           value={sk.name}
@@ -878,88 +923,45 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                   <h2>帮派辅助与生活技能</h2>
                 </div>
                 <div className="char-form-grid">
-                  <label className="field">
-                    <span>强身术</span>
-                    <NumberInput
-                      min={0}
-                      max={160}
-                      value={profile.gangSkills.qiangShen}
-                      onChange={(n) =>
-                        updateProfile((p) => {
-                          p.gangSkills.qiangShen = n;
-                        })
-                      }
-                    />
-                  </label>
-                  <label className="field">
-                    <span>冥想</span>
-                    <NumberInput
-                      min={0}
-                      max={160}
-                      value={profile.gangSkills.mingXiang}
-                      onChange={(n) =>
-                        updateProfile((p) => {
-                          p.gangSkills.mingXiang = n;
-                        })
-                      }
-                    />
-                  </label>
-                  <label className="field">
-                    <span>强壮（限 {qsCap} 级）</span>
-                    <NumberInput
-                      min={0}
-                      max={60}
-                      value={profile.gangSkills.qiangZhuang}
-                      onChange={(n) =>
-                        updateProfile((p) => {
-                          p.gangSkills.qiangZhuang = n;
-                        })
-                      }
-                    />
-                  </label>
-                  <label className="field">
-                    <span>神速（限 {qsCap} 级）</span>
-                    <NumberInput
-                      min={0}
-                      max={60}
-                      value={profile.gangSkills.shenSu}
-                      onChange={(n) =>
-                        updateProfile((p) => {
-                          p.gangSkills.shenSu = n;
-                        })
-                      }
-                    />
-                  </label>
-                  <label className="field">
-                    <span>养生之道</span>
-                    <NumberInput
-                      min={0}
-                      max={160}
-                      value={profile.gangSkills.yangSheng}
-                      onChange={(n) =>
-                        updateProfile((p) => {
-                          p.gangSkills.yangSheng = n;
-                        })
-                      }
-                    />
-                  </label>
-                  <label className="field">
-                    <span>健身术</span>
-                    <NumberInput
-                      min={0}
-                      max={160}
-                      value={profile.gangSkills.jianShen}
-                      onChange={(n) =>
-                        updateProfile((p) => {
-                          p.gangSkills.jianShen = n;
-                        })
-                      }
-                    />
-                  </label>
-                  {profile.gangSkills.lifeSkills.map((sk, idx) => (
+                  {(
+                    [
+                      { key: "qiangShen", label: "强身术", iconName: "强身术", max: 160 },
+                      { key: "mingXiang", label: "冥想", iconName: "冥想", max: 160 },
+                      { key: "qiangZhuang", label: `强壮（限 ${qsCap} 级）`, iconName: "强壮", max: 60 },
+                      { key: "shenSu", label: `神速（限 ${qsCap} 级）`, iconName: "神速", max: 60 },
+                      { key: "yangSheng", label: "养生之道", iconName: "养生之道", max: 160 },
+                      { key: "jianShen", label: "健身术", iconName: "健身术", max: 160 },
+                    ] as const
+                  ).map((item) => {
+                    const icon = resolveRoleSkillIcon(item.iconName);
+                    return (
+                      <label className="field" key={item.key}>
+                        <span className="char-skill-label">
+                          {icon && <img className="char-skill-icon-sm" src={icon} alt="" />}
+                          <span>{item.label}</span>
+                        </span>
+                        <NumberInput
+                          min={0}
+                          max={item.max}
+                          value={profile.gangSkills[item.key]}
+                          onChange={(n) =>
+                            updateProfile((p) => {
+                              p.gangSkills[item.key] = n;
+                            })
+                          }
+                        />
+                      </label>
+                    );
+                  })}
+                  {profile.gangSkills.lifeSkills.map((sk, idx) => {
+                    const icon = resolveRoleSkillIcon(sk.name);
+                    return (
                     <label className="field" key={`${sk.name}-${idx}`}>
                       <span className="field-label">
-                        <span>{sk.name}</span>
+                        <span className="char-skill-label">
+                          {icon && <img className="char-skill-icon-sm" src={icon} alt="" />}
+                          <span>{sk.name}</span>
+                        </span>
                         <button
                           type="button"
                           className="char-field-del"
@@ -984,7 +986,8 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         }
                       />
                     </label>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <div className="char-subhead">
@@ -1097,9 +1100,14 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                   </button>
                 </div>
                 <div className="char-skill-list">
-                  {profile.storySkills.learned.map((sk, idx) => (
+                  {profile.storySkills.learned.map((sk, idx) => {
+                    const icon = resolveRoleSkillIcon(sk.name);
+                    return (
                     <div className="char-skill-row" key={`${sk.name}-${idx}`}>
-                      <span>{sk.name}</span>
+                      <span className="char-skill-label">
+                        {icon && <img className="char-skill-icon-sm" src={icon} alt="" />}
+                        <span>{sk.name}</span>
+                      </span>
                       <NumberInput
                         className="char-lv-input"
                         min={0}
@@ -1122,7 +1130,8 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         删
                       </button>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 

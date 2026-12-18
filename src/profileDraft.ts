@@ -66,6 +66,7 @@ export interface ProfileDraftItem {
 
 const BASIC_FIELDS: { key: keyof CharacterProfile["basic"]; label: string; kind: DraftFieldKind; max?: number }[] = [
   { key: "nickname", label: "角色昵称", kind: "string" },
+  { key: "role", label: "角色造型", kind: "string" },
   { key: "level", label: "等级", kind: "number", max: 175 },
   { key: "sect", label: "门派", kind: "string" },
   { key: "school", label: "流派", kind: "string" },

@@ -928,6 +928,24 @@ nav button.active {
   border-color: var(--line-strong);
   color: var(--red-deep);
 }
+.account-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(184, 135, 58, 0.45);
+  background: var(--panel-2);
+  transition: filter var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease-out);
+}
+.account-avatar.offline {
+  filter: grayscale(100%);
+  opacity: 0.62;
+}
+.account-avatar.online {
+  filter: none;
+  opacity: 1;
+}
 .start-row {
   display: flex;
   align-items: center;
@@ -6021,6 +6039,65 @@ nav button.active {
 }
 .char-equip-tags {
   color: var(--gold);
+}
+.char-seg-acc {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.char-avatar-xs {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.char-avatar-sm {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(184, 135, 58, 0.45);
+  background: var(--panel-2);
+}
+.char-avatar-lg {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  box-shadow: var(--shadow-xs);
+}
+.char-overview-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.char-skill-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.char-skill-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(184, 135, 58, 0.35);
+  background: var(--panel-2);
+}
+.char-skill-icon-sm {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(184, 135, 58, 0.35);
+  background: var(--panel-2);
 }
 /* 梦幻西游装备悬浮属性卡片（参考 InMood 深青蓝面板） */
 .equip-hover-tip {
