@@ -1,5 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { resolveEquipmentIcon } from "../equipmentIcons";
 import type { CharacterEquipment } from "../types";
 
 export interface EquipmentTooltipState {
@@ -81,7 +82,8 @@ export function EquipmentHoverTooltip({ state }: { state: EquipmentTooltipState 
   if (!state) return null;
 
   const { equipment: eq, slotLabel, group } = state;
-  const title = eq.cachedAssetName || slotLabel;
+  const iconInfo = resolveEquipmentIcon(eq, eq.slot);
+  const title = eq.cachedAssetName || eq.styleName || iconInfo?.matchedName || slotLabel;
   const typeTag = `${group === "lingShi" ? "灵饰" : "装备"} · ${slotLabel}`;
   const gemText =
     eq.gemLevel > 0 ? `${eq.gemType || (group === "lingShi" ? "星辉石" : "宝石")} ${eq.gemLevel}段` : "";
@@ -96,8 +98,15 @@ export function EquipmentHoverTooltip({ state }: { state: EquipmentTooltipState 
       role="tooltip"
     >
       <div className="equip-tip-head">
-        <span className="equip-tip-title">{title}</span>
-        <span className="equip-tip-badge">{typeTag}</span>
+        {iconInfo && (
+          <div className="equip-tip-icon">
+            <img src={iconInfo.url} alt={iconInfo.matchedName} />
+          </div>
+        )}
+        <div className="equip-tip-head-main">
+          <span className="equip-tip-title">{title}</span>
+          <span className="equip-tip-badge">{typeTag}</span>
+        </div>
       </div>
 
       <div className="equip-tip-meta">

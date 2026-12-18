@@ -43,6 +43,8 @@ export interface CharacterTreasure {
 export interface CharacterEquipment {
   slot: EquipmentSlot;
   level: number;
+  /** 装备/灵饰造型名称（如 魏武青虹、明月珰） */
+  styleName?: string;
   gemType?: string;
   gemLevel: number;
   mainStats: string;

@@ -17,6 +17,7 @@ import {
 import { CharacterAssetCard } from "../components/CharacterAssetCard";
 import { EquipmentHoverTooltip, type EquipmentTooltipState } from "../components/EquipmentHoverTooltip";
 import { Field, Modal, NumberInput, SegmentedControl, TabBar, useUi, WanInput } from "../components/ui";
+import { resolveEquipmentIcon } from "../equipmentIcons";
 import {
   fetchInMoodBooks,
   fetchInMoodMhxyAssets,
@@ -1337,6 +1338,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                 <div className="char-equip-grid">
                   {EQUIPMENT_SLOTS.filter((s) => s.group === "gear").map(({ slot, label }) => {
                     const eq = profile.equipments.find((e) => e.slot === slot);
+                    const iconInfo = resolveEquipmentIcon(eq, slot);
                     return (
                       <button
                         key={slot}
@@ -1345,24 +1347,36 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         onMouseEnter={(e) => scheduleEquipHover(e.currentTarget, eq, label, "gear")}
                         onMouseLeave={clearEquipHover}
                       >
-                        <div className="char-equip-title">
-                          <b>{label}</b>
-                          <span className="muted small">
-                            {eq && eq.level > 0 ? `${eq.level}级` : "未填"}
-                            {eq && eq.gemLevel > 0 ? ` · ${eq.gemType || "宝石"}${eq.gemLevel}段` : ""}
-                            {eq?.inmoodAssetUuid ? " · 已关联资产" : ""}
-                          </span>
-                        </div>
-                        <div className="char-equip-body small">
-                          {eq?.mainStats || eq?.cachedAssetName || (
-                            <span className="muted">点击填写属性、特技、符石</span>
+                        <div className={`char-equip-slot-box ${iconInfo ? "equipped" : ""}`}>
+                          {iconInfo ? (
+                            <>
+                              <img src={iconInfo.url} alt={iconInfo.matchedName} />
+                              {eq && eq.level > 0 && <span className="char-equip-lv">{eq.level}</span>}
+                            </>
+                          ) : (
+                            <span className="char-equip-slot-empty">{label.slice(0, 1)}</span>
                           )}
                         </div>
-                        {(eq?.specialSkill || eq?.specialEffect || eq?.setEffect) && (
-                          <div className="char-equip-tags small">
-                            {[eq.specialSkill, eq.specialEffect, eq.setEffect].filter(Boolean).join(" · ")}
+                        <div className="char-equip-info">
+                          <div className="char-equip-title">
+                            <b>{label}</b>
+                            <span className="muted small">
+                              {eq && eq.level > 0 ? `${eq.level}级` : "未填"}
+                              {eq && eq.gemLevel > 0 ? ` · ${eq.gemType || "宝石"}${eq.gemLevel}段` : ""}
+                              {eq?.inmoodAssetUuid ? " · 已关联资产" : ""}
+                            </span>
                           </div>
-                        )}
+                          <div className="char-equip-body small">
+                            {eq?.mainStats || eq?.cachedAssetName || (
+                              <span className="muted">点击填写属性、特技、符石</span>
+                            )}
+                          </div>
+                          {(eq?.specialSkill || eq?.specialEffect || eq?.setEffect) && (
+                            <div className="char-equip-tags small">
+                              {[eq.specialSkill, eq.specialEffect, eq.setEffect].filter(Boolean).join(" · ")}
+                            </div>
+                          )}
+                        </div>
                       </button>
                     );
                   })}
@@ -1376,6 +1390,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                 <div className="char-equip-grid">
                   {EQUIPMENT_SLOTS.filter((s) => s.group === "lingShi").map(({ slot, label }) => {
                     const eq = profile.equipments.find((e) => e.slot === slot);
+                    const iconInfo = resolveEquipmentIcon(eq, slot);
                     return (
                       <button
                         key={slot}
@@ -1384,24 +1399,36 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                         onMouseEnter={(e) => scheduleEquipHover(e.currentTarget, eq, label, "lingShi")}
                         onMouseLeave={clearEquipHover}
                       >
-                        <div className="char-equip-title">
-                          <b>{label}</b>
-                          <span className="muted small">
-                            {eq && eq.level > 0 ? `${eq.level}级` : "未填"}
-                            {eq && eq.gemLevel > 0 ? ` · 星辉${eq.gemLevel}段` : ""}
-                            {eq?.inmoodAssetUuid ? " · 已关联资产" : ""}
-                          </span>
-                        </div>
-                        <div className="char-equip-body small">
-                          {eq?.mainStats || eq?.cachedAssetName || (
-                            <span className="muted">点击填写主属性、下排属性</span>
+                        <div className={`char-equip-slot-box ${iconInfo ? "equipped" : ""}`}>
+                          {iconInfo ? (
+                            <>
+                              <img src={iconInfo.url} alt={iconInfo.matchedName} />
+                              {eq && eq.level > 0 && <span className="char-equip-lv">{eq.level}</span>}
+                            </>
+                          ) : (
+                            <span className="char-equip-slot-empty">{label.slice(0, 1)}</span>
                           )}
                         </div>
-                        {(eq?.subStats || eq?.specialEffect || eq?.setEffect) && (
-                          <div className="char-equip-tags small">
-                            {[eq.subStats, eq.specialEffect, eq.setEffect].filter(Boolean).join(" · ")}
+                        <div className="char-equip-info">
+                          <div className="char-equip-title">
+                            <b>{label}</b>
+                            <span className="muted small">
+                              {eq && eq.level > 0 ? `${eq.level}级` : "未填"}
+                              {eq && eq.gemLevel > 0 ? ` · 星辉${eq.gemLevel}段` : ""}
+                              {eq?.inmoodAssetUuid ? " · 已关联资产" : ""}
+                            </span>
                           </div>
-                        )}
+                          <div className="char-equip-body small">
+                            {eq?.mainStats || eq?.cachedAssetName || (
+                              <span className="muted">点击填写主属性、下排属性</span>
+                            )}
+                          </div>
+                          {(eq?.subStats || eq?.specialEffect || eq?.setEffect) && (
+                            <div className="char-equip-tags small">
+                              {[eq.subStats, eq.specialEffect, eq.setEffect].filter(Boolean).join(" · ")}
+                            </div>
+                          )}
+                        </div>
                       </button>
                     );
                   })}

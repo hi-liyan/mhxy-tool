@@ -404,6 +404,10 @@ export function mapInMoodAssetToEquipment(
   const next: CharacterEquipment = {
     slot,
     level: base?.level ?? 0,
+    styleName:
+      (typeof attrs.styleName === "string" && attrs.styleName.trim()) ||
+      base?.styleName ||
+      undefined,
     gemType: base?.gemType ?? "",
     gemLevel: base?.gemLevel ?? 0,
     mainStats: base?.mainStats ?? "",
