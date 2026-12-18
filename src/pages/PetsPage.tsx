@@ -386,31 +386,30 @@ export default function PetsPage({
 
         {mode === "detail" && db.pets.length > 0 && currentPet && (
           <>
-            <div className="char-account-bar">
-              <div className="segmented" style={{ maxWidth: "100%", overflowX: "auto" }}>
-                {db.pets.map((p) => {
+            <div className="card char-account-bar">
+              <SegmentedControl
+                layoutId="pet-acc-seg"
+                value={currentPet.id}
+                onChange={setSelectedId}
+                options={db.pets.map((p) => {
                   const avatar = resolvePetAvatar(p.profile.basic.species, p.profile.basic.petType);
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className={p.id === currentPet.id ? "active" : ""}
-                      onClick={() => setSelectedId(p.id)}
-                    >
+                  const lvText = p.profile.basic.level > 0 ? ` ${p.profile.basic.level}级` : "";
+                  return {
+                    key: p.id,
+                    label: (
                       <span className="char-seg-acc">
-                        {avatar && <img className="char-avatar-sm" src={avatar} alt="" />}
-                        <span>
-                          {p.name}
-                          {p.profile.basic.level > 0 ? ` · ${p.profile.basic.level}级` : ""}
-                        </span>
+                        {avatar && <img className="char-avatar-xs" src={avatar} alt="" />}
+                        <span>{`${p.name}${lvText}`}</span>
                       </span>
-                    </button>
-                  );
+                    ),
+                  };
                 })}
+              />
+              <div className="actions">
+                <button type="button" className="btn danger ghost" onClick={() => handleDeletePet(currentPet)}>
+                  删除此召唤兽
+                </button>
               </div>
-              <button type="button" className="btn danger ghost small" onClick={() => handleDeletePet(currentPet)}>
-                删除此召唤兽
-              </button>
             </div>
             <TabBar
               tabs={DETAIL_TABS}
