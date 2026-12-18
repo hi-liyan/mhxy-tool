@@ -308,40 +308,20 @@ export async function prepareCharacterAttrSync(
   return { current, domainSubCategory: nextSubCategory, domainAttributes, diffs };
 }
 
-/** 将确认后的属性变更写入 InMood，完整保留财务、图片、位置与订阅等原有字段 */
+/** 将确认后的属性变更通过局部更新接口写入 InMood，完整保留财务、图片、位置与订阅等原有字段 */
 export async function commitCharacterAttrSync(
   session: AuthSession,
   preview: CharacterAttrSyncPreview,
   onSessionUpdated: (s: AuthSession) => void,
 ): Promise<InMoodAsset> {
   const { current, domainSubCategory, domainAttributes } = preview;
-  const isSold = current.status === "sold";
   return authedFetch<InMoodAsset>(
     session,
-    `/api/assets/${encodeURIComponent(current.uuid)}`,
+    `/api/assets/${encodeURIComponent(current.uuid)}/domain`,
     {
-      method: "PUT",
+      method: "PATCH",
       body: JSON.stringify({
-        name: current.name,
-        emoji: current.emoji ?? null,
-        itemType: current.itemType,
-        purchaseDate: current.purchaseDate,
-        purchasePrice: current.purchasePrice,
-        targetDailyUseCost: current.targetDailyUseCost ?? null,
-        status: current.status,
-        retiredDate: current.retiredDate ?? null,
-        soldDate: isSold ? null : (current.soldDate ?? null),
-        soldPrice: isSold ? null : (current.soldPrice ?? null),
         editVersion: current.editVersion,
-        tagNames: current.tags ?? [],
-        notes: current.notes ?? null,
-        location: current.location ?? null,
-        fileUuids: current.fileUuids ?? [],
-        subscriptionCycleUnit: current.subscriptionCycleUnit ?? null,
-        subscriptionCycleCount: current.subscriptionCycleCount ?? null,
-        nextRenewalDate: current.nextRenewalDate ?? null,
-        domainCode: current.domainCode ?? "mhxy",
-        domainCategory: current.domainCategory ?? "character",
         domainSubCategory: domainSubCategory ?? null,
         domainAttributes,
       }),
