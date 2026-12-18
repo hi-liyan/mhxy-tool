@@ -1,0 +1,1832 @@
+[
+  {
+    "id": "2607",
+    "slot": "armor",
+    "level": 60,
+    "name": "夜魔披风"
+  },
+  {
+    "id": "2616",
+    "slot": "armor",
+    "level": 60,
+    "name": "霓裳羽衣"
+  },
+  {
+    "id": "2608",
+    "slot": "armor",
+    "level": 70,
+    "name": "龙骨甲"
+  },
+  {
+    "id": "2617",
+    "slot": "armor",
+    "level": 70,
+    "name": "流云素裙"
+  },
+  {
+    "id": "2609",
+    "slot": "armor",
+    "level": 80,
+    "name": "死亡斗篷"
+  },
+  {
+    "id": "2618",
+    "slot": "armor",
+    "level": 80,
+    "name": "七宝天衣"
+  },
+  {
+    "id": "2651",
+    "slot": "armor",
+    "level": 90,
+    "name": "神谕披风"
+  },
+  {
+    "id": "2661",
+    "slot": "armor",
+    "level": 90,
+    "name": "飞天羽衣"
+  },
+  {
+    "id": "2652",
+    "slot": "armor",
+    "level": 100,
+    "name": "珊瑚玉衣"
+  },
+  {
+    "id": "2662",
+    "slot": "armor",
+    "level": 100,
+    "name": "穰花翠裙"
+  },
+  {
+    "id": "2653",
+    "slot": "armor",
+    "level": 110,
+    "name": "金蚕披风"
+  },
+  {
+    "id": "2663",
+    "slot": "armor",
+    "level": 110,
+    "name": "金蚕丝裙"
+  },
+  {
+    "id": "2654",
+    "slot": "armor",
+    "level": 120,
+    "name": "乾坤护心甲"
+  },
+  {
+    "id": "2664",
+    "slot": "armor",
+    "level": 120,
+    "name": "紫香金乌裙"
+  },
+  {
+    "id": "2655",
+    "slot": "armor",
+    "level": 130,
+    "name": "蝉翼金丝甲"
+  },
+  {
+    "id": "2665",
+    "slot": "armor",
+    "level": 130,
+    "name": "碧霞彩云衣"
+  },
+  {
+    "id": "2656",
+    "slot": "armor",
+    "level": 140,
+    "name": "金丝鱼鳞甲"
+  },
+  {
+    "id": "2666",
+    "slot": "armor",
+    "level": 140,
+    "name": "金丝蝉翼衫"
+  },
+  {
+    "id": "2657",
+    "slot": "armor",
+    "level": 150,
+    "name": "紫金磐龙甲"
+  },
+  {
+    "id": "2667",
+    "slot": "armor",
+    "level": 150,
+    "name": "五彩凤翅衣"
+  },
+  {
+    "id": "2658",
+    "slot": "armor",
+    "level": 160,
+    "name": "混元一气甲"
+  },
+  {
+    "id": "2668",
+    "slot": "armor",
+    "level": 160,
+    "name": "鎏金浣月衣"
+  },
+  {
+    "id": "2910",
+    "slot": "belt",
+    "level": 60,
+    "name": "攫魂铃"
+  },
+  {
+    "id": "2911",
+    "slot": "belt",
+    "level": 60,
+    "name": "双魂引"
+  },
+  {
+    "id": "2912",
+    "slot": "belt",
+    "level": 70,
+    "name": "兽王腰带"
+  },
+  {
+    "id": "2913",
+    "slot": "belt",
+    "level": 70,
+    "name": "百窜云"
+  },
+  {
+    "id": "2914",
+    "slot": "belt",
+    "level": 80,
+    "name": "八卦锻带"
+  },
+  {
+    "id": "2915",
+    "slot": "belt",
+    "level": 80,
+    "name": "圣王坠"
+  },
+  {
+    "id": "2951",
+    "slot": "belt",
+    "level": 90,
+    "name": "幻彩玉带"
+  },
+  {
+    "id": "2952",
+    "slot": "belt",
+    "level": 100,
+    "name": "珠翠玉环"
+  },
+  {
+    "id": "2953",
+    "slot": "belt",
+    "level": 110,
+    "name": "金蟾含珠"
+  },
+  {
+    "id": "2954",
+    "slot": "belt",
+    "level": 120,
+    "name": "乾坤紫玉带"
+  },
+  {
+    "id": "2955",
+    "slot": "belt",
+    "level": 130,
+    "name": "琉璃寒玉带"
+  },
+  {
+    "id": "2956",
+    "slot": "belt",
+    "level": 140,
+    "name": "蝉翼鱼佩带"
+  },
+  {
+    "id": "2957",
+    "slot": "belt",
+    "level": 150,
+    "name": "磐龙凤翔带"
+  },
+  {
+    "id": "2958",
+    "slot": "belt",
+    "level": 160,
+    "name": "紫霄云芒带"
+  },
+  {
+    "id": "2707",
+    "slot": "boots",
+    "level": 60,
+    "name": "追星踏月"
+  },
+  {
+    "id": "2708",
+    "slot": "boots",
+    "level": 70,
+    "name": "九州履"
+  },
+  {
+    "id": "2709",
+    "slot": "boots",
+    "level": 80,
+    "name": "万里追云履"
+  },
+  {
+    "id": "2751",
+    "slot": "boots",
+    "level": 90,
+    "name": "踏雪无痕"
+  },
+  {
+    "id": "2752",
+    "slot": "boots",
+    "level": 100,
+    "name": "平步青云"
+  },
+  {
+    "id": "2753",
+    "slot": "boots",
+    "level": 110,
+    "name": "追云逐电"
+  },
+  {
+    "id": "2754",
+    "slot": "boots",
+    "level": 120,
+    "name": "乾坤天罡履"
+  },
+  {
+    "id": "2755",
+    "slot": "boots",
+    "level": 130,
+    "name": "七星逐月靴"
+  },
+  {
+    "id": "2756",
+    "slot": "boots",
+    "level": 140,
+    "name": "碧霞流云履"
+  },
+  {
+    "id": "2757",
+    "slot": "boots",
+    "level": 150,
+    "name": "金丝逐日履"
+  },
+  {
+    "id": "2758",
+    "slot": "boots",
+    "level": 160,
+    "name": "辟尘分光履"
+  },
+  {
+    "id": "27201",
+    "slot": "bracelet",
+    "level": 60,
+    "name": "香木镯"
+  },
+  {
+    "id": "27202",
+    "slot": "bracelet",
+    "level": 80,
+    "name": "翡玉镯"
+  },
+  {
+    "id": "27203",
+    "slot": "bracelet",
+    "level": 100,
+    "name": "墨影扣"
+  },
+  {
+    "id": "27204",
+    "slot": "bracelet",
+    "level": 120,
+    "name": "花映月"
+  },
+  {
+    "id": "27205",
+    "slot": "bracelet",
+    "level": 140,
+    "name": "金水菩提"
+  },
+  {
+    "id": "27206",
+    "slot": "bracelet",
+    "level": 160,
+    "name": "浮雪幻音"
+  },
+  {
+    "id": "27101",
+    "slot": "earring",
+    "level": 60,
+    "name": "翠叶环"
+  },
+  {
+    "id": "27102",
+    "slot": "earring",
+    "level": 80,
+    "name": "明月珰"
+  },
+  {
+    "id": "27103",
+    "slot": "earring",
+    "level": 100,
+    "name": "玉蝶翩"
+  },
+  {
+    "id": "27104",
+    "slot": "earring",
+    "level": 120,
+    "name": "点星芒"
+  },
+  {
+    "id": "27105",
+    "slot": "earring",
+    "level": 140,
+    "name": "凤羽流苏"
+  },
+  {
+    "id": "27106",
+    "slot": "earring",
+    "level": 160,
+    "name": "焰云霞珠"
+  },
+  {
+    "id": "2507",
+    "slot": "helmet",
+    "level": 60,
+    "name": "水晶帽"
+  },
+  {
+    "id": "2516",
+    "slot": "helmet",
+    "level": 60,
+    "name": "玉女发冠"
+  },
+  {
+    "id": "2508",
+    "slot": "helmet",
+    "level": 70,
+    "name": "乾坤帽"
+  },
+  {
+    "id": "2517",
+    "slot": "helmet",
+    "level": 70,
+    "name": "魔女发冠"
+  },
+  {
+    "id": "2509",
+    "slot": "helmet",
+    "level": 80,
+    "name": "黑魔冠"
+  },
+  {
+    "id": "2518",
+    "slot": "helmet",
+    "level": 80,
+    "name": "七彩花环"
+  },
+  {
+    "id": "2551",
+    "slot": "helmet",
+    "level": 90,
+    "name": "白玉龙冠"
+  },
+  {
+    "id": "2561",
+    "slot": "helmet",
+    "level": 90,
+    "name": "凤翅金翎"
+  },
+  {
+    "id": "2552",
+    "slot": "helmet",
+    "level": 100,
+    "name": "水晶夔帽"
+  },
+  {
+    "id": "2562",
+    "slot": "helmet",
+    "level": 100,
+    "name": "寒雉霜蚕"
+  },
+  {
+    "id": "2553",
+    "slot": "helmet",
+    "level": 110,
+    "name": "翡翠曜冠"
+  },
+  {
+    "id": "2563",
+    "slot": "helmet",
+    "level": 110,
+    "name": "曜月嵌星"
+  },
+  {
+    "id": "2554",
+    "slot": "helmet",
+    "level": 120,
+    "name": "金丝黑玉冠"
+  },
+  {
+    "id": "2564",
+    "slot": "helmet",
+    "level": 120,
+    "name": "郁金流苏簪"
+  },
+  {
+    "id": "2555",
+    "slot": "helmet",
+    "level": 130,
+    "name": "白玉琉璃冠"
+  },
+  {
+    "id": "2565",
+    "slot": "helmet",
+    "level": 130,
+    "name": "玉翼附蝉翎"
+  },
+  {
+    "id": "2556",
+    "slot": "helmet",
+    "level": 140,
+    "name": "兽鬼珐琅面"
+  },
+  {
+    "id": "2566",
+    "slot": "helmet",
+    "level": 140,
+    "name": "鸾羽九凤冠"
+  },
+  {
+    "id": "2557",
+    "slot": "helmet",
+    "level": 150,
+    "name": "紫金磐龙冠"
+  },
+  {
+    "id": "2567",
+    "slot": "helmet",
+    "level": 150,
+    "name": "金珰紫焰冠"
+  },
+  {
+    "id": "2558",
+    "slot": "helmet",
+    "level": 160,
+    "name": "浑天玄火盔"
+  },
+  {
+    "id": "2568",
+    "slot": "helmet",
+    "level": 160,
+    "name": "乾元鸣凤冕"
+  },
+  {
+    "id": "2810",
+    "slot": "necklace",
+    "level": 60,
+    "name": "风月宝链"
+  },
+  {
+    "id": "2811",
+    "slot": "necklace",
+    "level": 60,
+    "name": "八卦坠"
+  },
+  {
+    "id": "2812",
+    "slot": "necklace",
+    "level": 70,
+    "name": "碧水青龙"
+  },
+  {
+    "id": "2813",
+    "slot": "necklace",
+    "level": 70,
+    "name": "鬼牙攫魂"
+  },
+  {
+    "id": "2814",
+    "slot": "necklace",
+    "level": 80,
+    "name": "万里卷云"
+  },
+  {
+    "id": "2815",
+    "slot": "necklace",
+    "level": 80,
+    "name": "疾风之铃"
+  },
+  {
+    "id": "2851",
+    "slot": "necklace",
+    "level": 90,
+    "name": "七彩玲珑"
+  },
+  {
+    "id": "2852",
+    "slot": "necklace",
+    "level": 100,
+    "name": "黄玉琉佩"
+  },
+  {
+    "id": "2853",
+    "slot": "necklace",
+    "level": 110,
+    "name": "鸾飞凤舞"
+  },
+  {
+    "id": "2854",
+    "slot": "necklace",
+    "level": 120,
+    "name": "衔珠金凤佩"
+  },
+  {
+    "id": "2855",
+    "slot": "necklace",
+    "level": 130,
+    "name": "七璜珠玉佩"
+  },
+  {
+    "id": "2856",
+    "slot": "necklace",
+    "level": 140,
+    "name": "鎏金点翠佩"
+  },
+  {
+    "id": "2857",
+    "slot": "necklace",
+    "level": 150,
+    "name": "紫金碧玺佩"
+  },
+  {
+    "id": "2858",
+    "slot": "necklace",
+    "level": 160,
+    "name": "落霞陨星坠"
+  },
+  {
+    "id": "27301",
+    "slot": "pendant",
+    "level": 60,
+    "name": "芝兰佩"
+  },
+  {
+    "id": "27302",
+    "slot": "pendant",
+    "level": 80,
+    "name": "逸云佩"
+  },
+  {
+    "id": "27303",
+    "slot": "pendant",
+    "level": 100,
+    "name": "莲音玦"
+  },
+  {
+    "id": "27304",
+    "slot": "pendant",
+    "level": 120,
+    "name": "相思染"
+  },
+  {
+    "id": "27305",
+    "slot": "pendant",
+    "level": 140,
+    "name": "玄龙苍珀"
+  },
+  {
+    "id": "27306",
+    "slot": "pendant",
+    "level": 160,
+    "name": "碧海青天"
+  },
+  {
+    "id": "27001",
+    "slot": "ring",
+    "level": 60,
+    "name": "枫华戒"
+  },
+  {
+    "id": "27002",
+    "slot": "ring",
+    "level": 80,
+    "name": "芙蓉戒"
+  },
+  {
+    "id": "27003",
+    "slot": "ring",
+    "level": 100,
+    "name": "金麟绕"
+  },
+  {
+    "id": "27004",
+    "slot": "ring",
+    "level": 120,
+    "name": "悦碧水"
+  },
+  {
+    "id": "27005",
+    "slot": "ring",
+    "level": 140,
+    "name": "九曜光华"
+  },
+  {
+    "id": "27006",
+    "slot": "ring",
+    "level": 160,
+    "name": "太虚渺云"
+  },
+  {
+    "id": "1007",
+    "slot": "weapon",
+    "level": 60,
+    "name": "游龙剑"
+  },
+  {
+    "id": "1107",
+    "slot": "weapon",
+    "level": 60,
+    "name": "狼牙刀"
+  },
+  {
+    "id": "1207",
+    "slot": "weapon",
+    "level": 60,
+    "name": "震天锤"
+  },
+  {
+    "id": "1307",
+    "slot": "weapon",
+    "level": 60,
+    "name": "青刚刺"
+  },
+  {
+    "id": "1407",
+    "slot": "weapon",
+    "level": 60,
+    "name": "乌金鬼头镰"
+  },
+  {
+    "id": "1507",
+    "slot": "weapon",
+    "level": 60,
+    "name": "神火扇"
+  },
+  {
+    "id": "1607",
+    "slot": "weapon",
+    "level": 60,
+    "name": "玄铁矛"
+  },
+  {
+    "id": "1707",
+    "slot": "weapon",
+    "level": 60,
+    "name": "青藤柳叶鞭"
+  },
+  {
+    "id": "1807",
+    "slot": "weapon",
+    "level": 60,
+    "name": "满天星"
+  },
+  {
+    "id": "1907",
+    "slot": "weapon",
+    "level": 60,
+    "name": "七彩罗刹"
+  },
+  {
+    "id": "2007",
+    "slot": "weapon",
+    "level": 60,
+    "name": "蛇形月"
+  },
+  {
+    "id": "2107",
+    "slot": "weapon",
+    "level": 60,
+    "name": "赤焰双剑"
+  },
+  {
+    "id": "2207",
+    "slot": "weapon",
+    "level": 60,
+    "name": "腾云杖"
+  },
+  {
+    "id": "2307",
+    "slot": "weapon",
+    "level": 60,
+    "name": "如意宝珠"
+  },
+  {
+    "id": "2407",
+    "slot": "weapon",
+    "level": 60,
+    "name": "连珠神弓"
+  },
+  {
+    "id": "31007",
+    "slot": "weapon",
+    "level": 60,
+    "name": "惊涛雪"
+  },
+  {
+    "id": "31207",
+    "slot": "weapon",
+    "level": 60,
+    "name": "玲珑盏"
+  },
+  {
+    "id": "31307",
+    "slot": "weapon",
+    "level": 60,
+    "name": "孔雀羽"
+  },
+  {
+    "id": "1008",
+    "slot": "weapon",
+    "level": 70,
+    "name": "北斗七星剑"
+  },
+  {
+    "id": "1108",
+    "slot": "weapon",
+    "level": 70,
+    "name": "龙鳞宝刀"
+  },
+  {
+    "id": "1208",
+    "slot": "weapon",
+    "level": 70,
+    "name": "巨灵神锤"
+  },
+  {
+    "id": "1308",
+    "slot": "weapon",
+    "level": 70,
+    "name": "华光刺"
+  },
+  {
+    "id": "1408",
+    "slot": "weapon",
+    "level": 70,
+    "name": "狂魔镰"
+  },
+  {
+    "id": "1508",
+    "slot": "weapon",
+    "level": 70,
+    "name": "阴风扇"
+  },
+  {
+    "id": "1608",
+    "slot": "weapon",
+    "level": 70,
+    "name": "金蛇信"
+  },
+  {
+    "id": "1708",
+    "slot": "weapon",
+    "level": 70,
+    "name": "雷鸣嗜血鞭"
+  },
+  {
+    "id": "1808",
+    "slot": "weapon",
+    "level": 70,
+    "name": "水晶棒"
+  },
+  {
+    "id": "1908",
+    "slot": "weapon",
+    "level": 70,
+    "name": "缚神绫"
+  },
+  {
+    "id": "2008",
+    "slot": "weapon",
+    "level": 70,
+    "name": "子母双月"
+  },
+  {
+    "id": "2108",
+    "slot": "weapon",
+    "level": 70,
+    "name": "墨玉双剑"
+  },
+  {
+    "id": "2208",
+    "slot": "weapon",
+    "level": 70,
+    "name": "引魂杖"
+  },
+  {
+    "id": "2308",
+    "slot": "weapon",
+    "level": 70,
+    "name": "沧海明珠"
+  },
+  {
+    "id": "2408",
+    "slot": "weapon",
+    "level": 70,
+    "name": "游鱼戏珠"
+  },
+  {
+    "id": "31008",
+    "slot": "weapon",
+    "level": 70,
+    "name": "醉浮生"
+  },
+  {
+    "id": "31208",
+    "slot": "weapon",
+    "level": 70,
+    "name": "玉兔盏"
+  },
+  {
+    "id": "31308",
+    "slot": "weapon",
+    "level": 70,
+    "name": "金刚伞"
+  },
+  {
+    "id": "1009",
+    "slot": "weapon",
+    "level": 80,
+    "name": "碧玉剑"
+  },
+  {
+    "id": "1109",
+    "slot": "weapon",
+    "level": 80,
+    "name": "黑炎魔刀"
+  },
+  {
+    "id": "1209",
+    "slot": "weapon",
+    "level": 80,
+    "name": "天崩地裂"
+  },
+  {
+    "id": "1309",
+    "slot": "weapon",
+    "level": 80,
+    "name": "龙鳞刺"
+  },
+  {
+    "id": "1409",
+    "slot": "weapon",
+    "level": 80,
+    "name": "恶龙之齿"
+  },
+  {
+    "id": "1509",
+    "slot": "weapon",
+    "level": 80,
+    "name": "风云雷电"
+  },
+  {
+    "id": "1609",
+    "slot": "weapon",
+    "level": 80,
+    "name": "丈八点钢矛"
+  },
+  {
+    "id": "1709",
+    "slot": "weapon",
+    "level": 80,
+    "name": "混元金钩"
+  },
+  {
+    "id": "1809",
+    "slot": "weapon",
+    "level": 80,
+    "name": "日月光华"
+  },
+  {
+    "id": "1909",
+    "slot": "weapon",
+    "level": 80,
+    "name": "九天仙绫"
+  },
+  {
+    "id": "2009",
+    "slot": "weapon",
+    "level": 80,
+    "name": "斜月狼牙"
+  },
+  {
+    "id": "2109",
+    "slot": "weapon",
+    "level": 80,
+    "name": "梅花双剑"
+  },
+  {
+    "id": "2209",
+    "slot": "weapon",
+    "level": 80,
+    "name": "碧玺杖"
+  },
+  {
+    "id": "2309",
+    "slot": "weapon",
+    "level": 80,
+    "name": "无量玉璧"
+  },
+  {
+    "id": "2409",
+    "slot": "weapon",
+    "level": 80,
+    "name": "灵犀望月"
+  },
+  {
+    "id": "31009",
+    "slot": "weapon",
+    "level": 80,
+    "name": "沉戟天戉"
+  },
+  {
+    "id": "31209",
+    "slot": "weapon",
+    "level": 80,
+    "name": "冰心盏"
+  },
+  {
+    "id": "31309",
+    "slot": "weapon",
+    "level": 80,
+    "name": "落梅伞"
+  },
+  {
+    "id": "1050",
+    "slot": "weapon",
+    "level": 90,
+    "name": "鱼肠"
+  },
+  {
+    "id": "1051",
+    "slot": "weapon",
+    "level": 90,
+    "name": "倚天"
+  },
+  {
+    "id": "1052",
+    "slot": "weapon",
+    "level": 90,
+    "name": "湛卢"
+  },
+  {
+    "id": "1150",
+    "slot": "weapon",
+    "level": 90,
+    "name": "冷月"
+  },
+  {
+    "id": "1151",
+    "slot": "weapon",
+    "level": 90,
+    "name": "屠龙"
+  },
+  {
+    "id": "1152",
+    "slot": "weapon",
+    "level": 90,
+    "name": "血刃"
+  },
+  {
+    "id": "1250",
+    "slot": "weapon",
+    "level": 90,
+    "name": "八卦"
+  },
+  {
+    "id": "1251",
+    "slot": "weapon",
+    "level": 90,
+    "name": "鬼牙"
+  },
+  {
+    "id": "1252",
+    "slot": "weapon",
+    "level": 90,
+    "name": "雷神"
+  },
+  {
+    "id": "1350",
+    "slot": "weapon",
+    "level": 90,
+    "name": "撕天"
+  },
+  {
+    "id": "1351",
+    "slot": "weapon",
+    "level": 90,
+    "name": "毒牙"
+  },
+  {
+    "id": "1352",
+    "slot": "weapon",
+    "level": 90,
+    "name": "胭脂"
+  },
+  {
+    "id": "1450",
+    "slot": "weapon",
+    "level": 90,
+    "name": "破魄"
+  },
+  {
+    "id": "1451",
+    "slot": "weapon",
+    "level": 90,
+    "name": "肃魂"
+  },
+  {
+    "id": "1452",
+    "slot": "weapon",
+    "level": 90,
+    "name": "无敌"
+  },
+  {
+    "id": "1550",
+    "slot": "weapon",
+    "level": 90,
+    "name": "太极"
+  },
+  {
+    "id": "1551",
+    "slot": "weapon",
+    "level": 90,
+    "name": "玉龙"
+  },
+  {
+    "id": "1552",
+    "slot": "weapon",
+    "level": 90,
+    "name": "秋风"
+  },
+  {
+    "id": "1650",
+    "slot": "weapon",
+    "level": 90,
+    "name": "暗夜"
+  },
+  {
+    "id": "1651",
+    "slot": "weapon",
+    "level": 90,
+    "name": "梨花"
+  },
+  {
+    "id": "1652",
+    "slot": "weapon",
+    "level": 90,
+    "name": "霹雳"
+  },
+  {
+    "id": "1750",
+    "slot": "weapon",
+    "level": 90,
+    "name": "龙筋"
+  },
+  {
+    "id": "1751",
+    "slot": "weapon",
+    "level": 90,
+    "name": "百花"
+  },
+  {
+    "id": "1752",
+    "slot": "weapon",
+    "level": 90,
+    "name": "吹雪"
+  },
+  {
+    "id": "1850",
+    "slot": "weapon",
+    "level": 90,
+    "name": "沧海"
+  },
+  {
+    "id": "1851",
+    "slot": "weapon",
+    "level": 90,
+    "name": "红莲"
+  },
+  {
+    "id": "1852",
+    "slot": "weapon",
+    "level": 90,
+    "name": "盘龙"
+  },
+  {
+    "id": "1950",
+    "slot": "weapon",
+    "level": 90,
+    "name": "彩虹"
+  },
+  {
+    "id": "1951",
+    "slot": "weapon",
+    "level": 90,
+    "name": "流云"
+  },
+  {
+    "id": "1952",
+    "slot": "weapon",
+    "level": 90,
+    "name": "碧波"
+  },
+  {
+    "id": "2050",
+    "slot": "weapon",
+    "level": 90,
+    "name": "如意"
+  },
+  {
+    "id": "2051",
+    "slot": "weapon",
+    "level": 90,
+    "name": "乾坤"
+  },
+  {
+    "id": "2052",
+    "slot": "weapon",
+    "level": 90,
+    "name": "月光"
+  },
+  {
+    "id": "2150",
+    "slot": "weapon",
+    "level": 90,
+    "name": "阴阳"
+  },
+  {
+    "id": "2151",
+    "slot": "weapon",
+    "level": 90,
+    "name": "月光"
+  },
+  {
+    "id": "2152",
+    "slot": "weapon",
+    "level": 90,
+    "name": "灵蛇"
+  },
+  {
+    "id": "2250",
+    "slot": "weapon",
+    "level": 90,
+    "name": "业焰"
+  },
+  {
+    "id": "2251",
+    "slot": "weapon",
+    "level": 90,
+    "name": "鹿鸣"
+  },
+  {
+    "id": "2252",
+    "slot": "weapon",
+    "level": 90,
+    "name": "玉辉"
+  },
+  {
+    "id": "2350",
+    "slot": "weapon",
+    "level": 90,
+    "name": "离火"
+  },
+  {
+    "id": "2351",
+    "slot": "weapon",
+    "level": 90,
+    "name": "飞星"
+  },
+  {
+    "id": "2352",
+    "slot": "weapon",
+    "level": 90,
+    "name": "月华"
+  },
+  {
+    "id": "2450",
+    "slot": "weapon",
+    "level": 90,
+    "name": "非攻"
+  },
+  {
+    "id": "2451",
+    "slot": "weapon",
+    "level": 90,
+    "name": "幽篁"
+  },
+  {
+    "id": "2452",
+    "slot": "weapon",
+    "level": 90,
+    "name": "百鬼"
+  },
+  {
+    "id": "31050",
+    "slot": "weapon",
+    "level": 90,
+    "name": "昆吾"
+  },
+  {
+    "id": "31051",
+    "slot": "weapon",
+    "level": 90,
+    "name": "弦歌"
+  },
+  {
+    "id": "31052",
+    "slot": "weapon",
+    "level": 90,
+    "name": "鸦九"
+  },
+  {
+    "id": "31250",
+    "slot": "weapon",
+    "level": 90,
+    "name": "蟠龙"
+  },
+  {
+    "id": "31251",
+    "slot": "weapon",
+    "level": 90,
+    "name": "云鹤"
+  },
+  {
+    "id": "31252",
+    "slot": "weapon",
+    "level": 90,
+    "name": "风荷"
+  },
+  {
+    "id": "31350",
+    "slot": "weapon",
+    "level": 90,
+    "name": "鬼骨"
+  },
+  {
+    "id": "31351",
+    "slot": "weapon",
+    "level": 90,
+    "name": "云梦"
+  },
+  {
+    "id": "31352",
+    "slot": "weapon",
+    "level": 90,
+    "name": "枕霞"
+  },
+  {
+    "id": "1060",
+    "slot": "weapon",
+    "level": 120,
+    "name": "魏武青虹"
+  },
+  {
+    "id": "1061",
+    "slot": "weapon",
+    "level": 120,
+    "name": "灵犀神剑"
+  },
+  {
+    "id": "1062",
+    "slot": "weapon",
+    "level": 120,
+    "name": "四法青云"
+  },
+  {
+    "id": "1160",
+    "slot": "weapon",
+    "level": 120,
+    "name": "偃月青龙"
+  },
+  {
+    "id": "1161",
+    "slot": "weapon",
+    "level": 120,
+    "name": "晓风残月"
+  },
+  {
+    "id": "1162",
+    "slot": "weapon",
+    "level": 120,
+    "name": "斩妖泣血"
+  },
+  {
+    "id": "1260",
+    "slot": "weapon",
+    "level": 120,
+    "name": "混元金锤"
+  },
+  {
+    "id": "1261",
+    "slot": "weapon",
+    "level": 120,
+    "name": "九瓣莲花"
+  },
+  {
+    "id": "1262",
+    "slot": "weapon",
+    "level": 120,
+    "name": "鬼王蚀日"
+  },
+  {
+    "id": "1360",
+    "slot": "weapon",
+    "level": 120,
+    "name": "九阴勾魂"
+  },
+  {
+    "id": "1361",
+    "slot": "weapon",
+    "level": 120,
+    "name": "雪蚕之刺"
+  },
+  {
+    "id": "1362",
+    "slot": "weapon",
+    "level": 120,
+    "name": "贵霜之牙"
+  },
+  {
+    "id": "1460",
+    "slot": "weapon",
+    "level": 120,
+    "name": "五丁开山"
+  },
+  {
+    "id": "1461",
+    "slot": "weapon",
+    "level": 120,
+    "name": "元神禁锢"
+  },
+  {
+    "id": "1462",
+    "slot": "weapon",
+    "level": 120,
+    "name": "护法灭魔"
+  },
+  {
+    "id": "1560",
+    "slot": "weapon",
+    "level": 120,
+    "name": "画龙点睛"
+  },
+  {
+    "id": "1561",
+    "slot": "weapon",
+    "level": 120,
+    "name": "秋水人家"
+  },
+  {
+    "id": "1562",
+    "slot": "weapon",
+    "level": 120,
+    "name": "逍遥江湖"
+  },
+  {
+    "id": "1660",
+    "slot": "weapon",
+    "level": 120,
+    "name": "刑天之逆"
+  },
+  {
+    "id": "1661",
+    "slot": "weapon",
+    "level": 120,
+    "name": "五虎断魂"
+  },
+  {
+    "id": "1662",
+    "slot": "weapon",
+    "level": 120,
+    "name": "飞龙在天"
+  },
+  {
+    "id": "1760",
+    "slot": "weapon",
+    "level": 120,
+    "name": "游龙惊鸿"
+  },
+  {
+    "id": "1761",
+    "slot": "weapon",
+    "level": 120,
+    "name": "仙人指路"
+  },
+  {
+    "id": "1762",
+    "slot": "weapon",
+    "level": 120,
+    "name": "血之刺藤"
+  },
+  {
+    "id": "1860",
+    "slot": "weapon",
+    "level": 120,
+    "name": "降魔玉杵"
+  },
+  {
+    "id": "1861",
+    "slot": "weapon",
+    "level": 120,
+    "name": "青藤玉树"
+  },
+  {
+    "id": "1862",
+    "slot": "weapon",
+    "level": 120,
+    "name": "墨玉骷髅"
+  },
+  {
+    "id": "1960",
+    "slot": "weapon",
+    "level": 120,
+    "name": "秋水落霞"
+  },
+  {
+    "id": "1961",
+    "slot": "weapon",
+    "level": 120,
+    "name": "晃金仙绳"
+  },
+  {
+    "id": "1962",
+    "slot": "weapon",
+    "level": 120,
+    "name": "此最相思"
+  },
+  {
+    "id": "2060",
+    "slot": "weapon",
+    "level": 120,
+    "name": "别情离恨"
+  },
+  {
+    "id": "2061",
+    "slot": "weapon",
+    "level": 120,
+    "name": "金玉双环"
+  },
+  {
+    "id": "2062",
+    "slot": "weapon",
+    "level": 120,
+    "name": "九天金线"
+  },
+  {
+    "id": "2160",
+    "slot": "weapon",
+    "level": 120,
+    "name": "金龙双剪"
+  },
+  {
+    "id": "2161",
+    "slot": "weapon",
+    "level": 120,
+    "name": "连理双树"
+  },
+  {
+    "id": "2162",
+    "slot": "weapon",
+    "level": 120,
+    "name": "祖龙对剑"
+  },
+  {
+    "id": "2260",
+    "slot": "weapon",
+    "level": 120,
+    "name": "庄周梦蝶"
+  },
+  {
+    "id": "2261",
+    "slot": "weapon",
+    "level": 120,
+    "name": "凤翼流珠"
+  },
+  {
+    "id": "2262",
+    "slot": "weapon",
+    "level": 120,
+    "name": "雪蟒霜寒"
+  },
+  {
+    "id": "2360",
+    "slot": "weapon",
+    "level": 120,
+    "name": "回风舞雪"
+  },
+  {
+    "id": "2361",
+    "slot": "weapon",
+    "level": 120,
+    "name": "紫金葫芦"
+  },
+  {
+    "id": "2362",
+    "slot": "weapon",
+    "level": 120,
+    "name": "裂云啸日"
+  },
+  {
+    "id": "2460",
+    "slot": "weapon",
+    "level": 120,
+    "name": "冥火薄天"
+  },
+  {
+    "id": "2461",
+    "slot": "weapon",
+    "level": 120,
+    "name": "龙鸣寒水"
+  },
+  {
+    "id": "2462",
+    "slot": "weapon",
+    "level": 120,
+    "name": "太极流光"
+  },
+  {
+    "id": "31060",
+    "slot": "weapon",
+    "level": 120,
+    "name": "秋水澄流"
+  },
+  {
+    "id": "31061",
+    "slot": "weapon",
+    "level": 120,
+    "name": "腾蛇郁刃"
+  },
+  {
+    "id": "31062",
+    "slot": "weapon",
+    "level": 120,
+    "name": "墨骨枯麟"
+  },
+  {
+    "id": "31260",
+    "slot": "weapon",
+    "level": 120,
+    "name": "金风玉露"
+  },
+  {
+    "id": "31261",
+    "slot": "weapon",
+    "level": 120,
+    "name": "凰火燎原"
+  },
+  {
+    "id": "31262",
+    "slot": "weapon",
+    "level": 120,
+    "name": "风露清愁"
+  },
+  {
+    "id": "31360",
+    "slot": "weapon",
+    "level": 120,
+    "name": "月影星痕"
+  },
+  {
+    "id": "31361",
+    "slot": "weapon",
+    "level": 120,
+    "name": "雪羽穿云"
+  },
+  {
+    "id": "31362",
+    "slot": "weapon",
+    "level": 120,
+    "name": "碧火琉璃"
+  },
+  {
+    "id": "1070",
+    "slot": "weapon",
+    "level": 150,
+    "name": "霜冷九州"
+  },
+  {
+    "id": "1170",
+    "slot": "weapon",
+    "level": 150,
+    "name": "业火三灾"
+  },
+  {
+    "id": "1270",
+    "slot": "weapon",
+    "level": 150,
+    "name": "狂澜碎岳"
+  },
+  {
+    "id": "1370",
+    "slot": "weapon",
+    "level": 150,
+    "name": "忘川三途"
+  },
+  {
+    "id": "1470",
+    "slot": "weapon",
+    "level": 150,
+    "name": "碧血干戚"
+  },
+  {
+    "id": "1570",
+    "slot": "weapon",
+    "level": 150,
+    "name": "浩气长舒"
+  },
+  {
+    "id": "1670",
+    "slot": "weapon",
+    "level": 150,
+    "name": "天龙破城"
+  },
+  {
+    "id": "1770",
+    "slot": "weapon",
+    "level": 150,
+    "name": "牧云清歌"
+  },
+  {
+    "id": "1870",
+    "slot": "weapon",
+    "level": 150,
+    "name": "丝萝乔木"
+  },
+  {
+    "id": "1970",
+    "slot": "weapon",
+    "level": 150,
+    "name": "揽月摘星"
+  },
+  {
+    "id": "2070",
+    "slot": "weapon",
+    "level": 150,
+    "name": "无关风月"
+  },
+  {
+    "id": "2170",
+    "slot": "weapon",
+    "level": 150,
+    "name": "紫电青霜"
+  },
+  {
+    "id": "2270",
+    "slot": "weapon",
+    "level": 150,
+    "name": "碧海潮生"
+  },
+  {
+    "id": "2370",
+    "slot": "weapon",
+    "level": 150,
+    "name": "云雷万里"
+  },
+  {
+    "id": "2470",
+    "slot": "weapon",
+    "level": 150,
+    "name": "九霄风雷"
+  },
+  {
+    "id": "31070",
+    "slot": "weapon",
+    "level": 150,
+    "name": "百辟镇魂"
+  },
+  {
+    "id": "31270",
+    "slot": "weapon",
+    "level": 150,
+    "name": "夭桃秾李"
+  },
+  {
+    "id": "31370",
+    "slot": "weapon",
+    "level": 150,
+    "name": "浮生归梦"
+  },
+  {
+    "id": "1080",
+    "slot": "weapon",
+    "level": 160,
+    "name": "擒龙"
+  },
+  {
+    "id": "1180",
+    "slot": "weapon",
+    "level": 160,
+    "name": "鸣鸿"
+  },
+  {
+    "id": "1280",
+    "slot": "weapon",
+    "level": 160,
+    "name": "碎寂"
+  },
+  {
+    "id": "1380",
+    "slot": "weapon",
+    "level": 160,
+    "name": "离钩"
+  },
+  {
+    "id": "1480",
+    "slot": "weapon",
+    "level": 160,
+    "name": "裂天"
+  },
+  {
+    "id": "1580",
+    "slot": "weapon",
+    "level": 160,
+    "name": "星瀚"
+  },
+  {
+    "id": "1680",
+    "slot": "weapon",
+    "level": 160,
+    "name": "弑皇"
+  },
+  {
+    "id": "1780",
+    "slot": "weapon",
+    "level": 160,
+    "name": "霜陨"
+  },
+  {
+    "id": "1880",
+    "slot": "weapon",
+    "level": 160,
+    "name": "醍醐"
+  },
+  {
+    "id": "1980",
+    "slot": "weapon",
+    "level": 160,
+    "name": "九霄"
+  },
+  {
+    "id": "2080",
+    "slot": "weapon",
+    "level": 160,
+    "name": "朝夕"
+  },
+  {
+    "id": "2180",
+    "slot": "weapon",
+    "level": 160,
+    "name": "浮犀"
+  },
+  {
+    "id": "2280",
+    "slot": "weapon",
+    "level": 160,
+    "name": "弦月"
+  },
+  {
+    "id": "2380",
+    "slot": "weapon",
+    "level": 160,
+    "name": "赤明"
+  },
+  {
+    "id": "2480",
+    "slot": "weapon",
+    "level": 160,
+    "name": "若木"
+  },
+  {
+    "id": "31080",
+    "slot": "weapon",
+    "level": 160,
+    "name": "长息"
+  },
+  {
+    "id": "31280",
+    "slot": "weapon",
+    "level": 160,
+    "name": "荒尘"
+  },
+  {
+    "id": "31380",
+    "slot": "weapon",
+    "level": 160,
+    "name": "晴雪"
+  }
+]
