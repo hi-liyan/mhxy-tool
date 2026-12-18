@@ -1,18 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { DB, Item } from "./types";
-import { backupDB, loadDB, saveDB } from "./storage";
+import type { DB, Item, Note } from "./types";
+import { backupDB, loadDB, notes, saveDB } from "./storage";
 import { BUILTIN_CATALOG } from "./itemCatalog";
 import {
   AuthExpiredError,
   bootstrapCloudLedger,
   clearAuthSession,
   diffDBToSyncOps,
+  diffNotesToSyncOps,
   fetchCloudLedger,
   isLocalNonEmpty,
   loadAuthSession,
   loadCloudState,
   loginWithEmail,
   mergeDBs,
+  mergeNotes,
   newOpId,
   pushSyncOps,
   saveCloudState,
@@ -29,7 +31,9 @@ const icons = import.meta.glob("./assets/items/*.{png,jpg,gif}", { eager: true, 
 
 export interface FirstLoginChoiceState {
   local: DB;
+  localNotes: Note[];
   cloud: DB;
+  cloudNotes: Note[];
   cloudRevision: number;
   cloudEmpty: boolean;
 }
@@ -45,8 +49,10 @@ interface StoreValue {
   syncStatus: SyncStatus;
   syncError: string | null;
   syncedRevision: number;
+  lastSyncedAt: number | null;
   pendingCount: number;
   firstLoginChoice: FirstLoginChoiceState | null;
+  updateAuthSession: (next: AuthSession) => void;
   login: (serverUrl: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   syncNow: () => Promise<void>;
@@ -67,6 +73,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("local");
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncedRevision, setSyncedRevision] = useState<number>(0);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [firstLoginChoice, setFirstLoginChoice] = useState<FirstLoginChoiceState | null>(null);
 
@@ -74,6 +81,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const authRef = useRef<AuthSession | null>(null);
   const cloudStateRef = useRef<CloudState | null>(null);
   const flushingRef = useRef(false);
+  const applyingCloudNotesRef = useRef(false);
   const retryTimerRef = useRef<number | null>(null);
   const retryAttemptRef = useRef(0);
   const syncDebounceTimerRef = useRef<number | null>(null);
@@ -108,6 +116,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setDb(next);
   }, []);
 
+  const applyCloudNotes = useCallback(async (cloudNotes: Note[]) => {
+    applyingCloudNotesRef.current = true;
+    try {
+      await notes.replaceAll(cloudNotes);
+      notes.notifyUpdated();
+    } finally {
+      applyingCloudNotesRef.current = false;
+    }
+  }, []);
+
   const updateAuthState = useCallback((nextAuth: AuthSession | null) => {
     authRef.current = nextAuth;
     setAuth(nextAuth);
@@ -140,9 +158,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             updateAuthState,
           );
           cs.syncedRevision = res.revision;
+          cs.lastSyncedAt = Date.now();
           cs.pendingBatches.shift();
           await saveCloudState(cs);
           setSyncedRevision(cs.syncedRevision);
+          setLastSyncedAt(cs.lastSyncedAt);
           setPendingCount(cs.pendingBatches.length);
         }
       } else if (pullIfIdle && dirtyBaseSnapshotRef.current === null) {
@@ -155,10 +175,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           dirtyBaseSnapshotRef.current === null
         ) {
           cs.syncedRevision = remote.revision;
+          cs.lastSyncedAt = Date.now();
           cs.snapshot = remote.ledger;
+          cs.notes = remote.notes;
           await saveCloudState(cs);
+          await applyCloudNotes(remote.notes);
           applyActiveDB(remote.ledger);
           setSyncedRevision(remote.revision);
+          setLastSyncedAt(cs.lastSyncedAt);
         }
       }
 
@@ -182,13 +206,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             dirtyBaseSnapshotRef.current = null;
             const remote = await fetchCloudLedger(currentSession, updateAuthState);
             const merged = mergeDBs(cs.snapshot, remote.ledger);
-            const diffOps = diffDBToSyncOps(remote.ledger, merged);
+            const localNotes = cs.notes ?? (await notes.list());
+            const mergedNotes = mergeNotes(localNotes, remote.notes);
+            const diffOps = [
+              ...diffDBToSyncOps(remote.ledger, merged),
+              ...diffNotesToSyncOps(remote.notes, mergedNotes),
+            ];
             cs.syncedRevision = remote.revision;
+            cs.lastSyncedAt = Date.now();
             cs.snapshot = merged;
+            cs.notes = mergedNotes;
             cs.pendingBatches = diffOps.length > 0 ? [{ opId: newOpId(), ops: diffOps, createdAt: Date.now() }] : [];
             await saveCloudState(cs);
+            await applyCloudNotes(mergedNotes);
             applyActiveDB(merged);
             setSyncedRevision(cs.syncedRevision);
+            setLastSyncedAt(cs.lastSyncedAt);
             setPendingCount(cs.pendingBatches.length);
 
             if (cs.pendingBatches.length > 0) {
@@ -215,7 +248,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       flushingRef.current = false;
     }
-  }, [applyActiveDB, clearDebounceTimer, updateAuthState]);
+  }, [applyActiveDB, applyCloudNotes, clearDebounceTimer, updateAuthState]);
 
   const commitPendingEdits = useCallback(async (): Promise<boolean> => {
     clearDebounceTimer();
@@ -245,9 +278,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const cached = await loadCloudState(session.user.id);
           if (cancelled) return;
           if (cached) {
+            if (!cached.notes) {
+              cached.notes = await notes.list();
+            } else {
+              await applyCloudNotes(cached.notes);
+            }
             updateAuthState(session);
             cloudStateRef.current = cached;
             setSyncedRevision(cached.syncedRevision);
+            setLastSyncedAt(cached.lastSyncedAt ?? null);
             setPendingCount(cached.pendingBatches.length);
             setSyncStatus(cached.pendingBatches.length > 0 ? "pending" : "synced");
             applyActiveDB(cached.snapshot);
@@ -258,15 +297,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           updateAuthState(session);
           const remote = await fetchCloudLedger(session, updateAuthState);
           if (cancelled) return;
+          const now = Date.now();
           const fresh: CloudState = {
             userId: session.user.id,
             syncedRevision: remote.revision,
             snapshot: remote.ledger,
+            notes: remote.notes,
             pendingBatches: [],
+            lastSyncedAt: now,
           };
           await saveCloudState(fresh);
+          await applyCloudNotes(remote.notes);
           cloudStateRef.current = fresh;
           setSyncedRevision(remote.revision);
+          setLastSyncedAt(now);
           setPendingCount(0);
           setSyncStatus("synced");
           applyActiveDB(remote.ledger);
@@ -286,7 +330,34 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearRetryTimer();
       clearDebounceTimer();
     };
-  }, [applyActiveDB, clearDebounceTimer, flushOutbox, updateAuthState]);
+  }, [applyActiveDB, applyCloudNotes, clearDebounceTimer, flushOutbox, updateAuthState]);
+
+  // 监听本地笔记变更（含页面编辑与 AI 助手操作），增量同步到云端
+  useEffect(() => {
+    if (!auth || firstLoginChoice) return;
+    const onNotesUpdated = () => {
+      if (applyingCloudNotesRef.current) return;
+      const cs = cloudStateRef.current;
+      if (!authRef.current || !cs) return;
+      void (async () => {
+        try {
+          const latestNotes = await notes.list();
+          const ops = diffNotesToSyncOps(cs.notes ?? [], latestNotes);
+          if (ops.length === 0) return;
+          cs.notes = latestNotes;
+          cs.pendingBatches.push({ opId: newOpId(), ops, createdAt: Date.now() });
+          await saveCloudState(cs);
+          setPendingCount(cs.pendingBatches.length);
+          setSyncStatus("pending");
+          void flushOutbox(false);
+        } catch (e) {
+          setSaveError(String(e));
+        }
+      })();
+    };
+    window.addEventListener(notes.EVENT, onNotesUpdated);
+    return () => window.removeEventListener(notes.EVENT, onNotesUpdated);
+  }, [auth?.user.id, firstLoginChoice, flushOutbox]);
 
   // 页面隐藏或即将关闭时，立即将防抖中的变更落盘并触发同步，避免丢失最近输入
   useEffect(() => {
@@ -371,31 +442,42 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }, SYNC_DEBOUNCE_MS);
   }, [applyActiveDB, clearDebounceTimer, commitPendingEdits, flushOutbox]);
 
-  const activateCloudState = useCallback(async (session: AuthSession, revision: number, ledger: DB) => {
+  const activateCloudState = useCallback(async (session: AuthSession, revision: number, ledger: DB, cloudNotes: Note[]) => {
+    const now = Date.now();
     const state: CloudState = {
       userId: session.user.id,
       syncedRevision: revision,
       snapshot: ledger,
+      notes: cloudNotes,
       pendingBatches: [],
+      lastSyncedAt: now,
     };
     await saveCloudState(state);
+    await applyCloudNotes(cloudNotes);
     cloudStateRef.current = state;
     updateAuthState(session);
     applyActiveDB(ledger);
     setSyncedRevision(revision);
+    setLastSyncedAt(now);
     setPendingCount(0);
     setSyncStatus("synced");
     setSyncError(null);
-  }, [applyActiveDB, updateAuthState]);
+  }, [applyActiveDB, applyCloudNotes, updateAuthState]);
 
   const login = useCallback(async (serverUrl: string, email: string, password: string) => {
     const session = await loginWithEmail(serverUrl, email, password);
     const existingCache = await loadCloudState(session.user.id);
     if (existingCache) {
+      if (!existingCache.notes) {
+        existingCache.notes = await notes.list();
+      } else {
+        await applyCloudNotes(existingCache.notes);
+      }
       updateAuthState(session);
       cloudStateRef.current = existingCache;
       applyActiveDB(existingCache.snapshot);
       setSyncedRevision(existingCache.syncedRevision);
+      setLastSyncedAt(existingCache.lastSyncedAt ?? null);
       setPendingCount(existingCache.pendingBatches.length);
       setSyncStatus(existingCache.pendingBatches.length > 0 ? "pending" : "synced");
       void flushOutbox(true);
@@ -403,13 +485,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
 
     const localDb = dbRef.current ?? (await loadDB());
+    const localNotes = await notes.list();
     const remote = await fetchCloudLedger(session, updateAuthState);
-    const localHasData = isLocalNonEmpty(localDb);
-    const cloudEmpty = remote.revision === 0 && !isLocalNonEmpty(remote.ledger);
+    const localHasData = isLocalNonEmpty(localDb) || localNotes.length > 0;
+    const cloudEmpty = remote.revision === 0 && !isLocalNonEmpty(remote.ledger) && remote.notes.length === 0;
 
     if (!localHasData) {
       // 本地无数据，直接切入云端账本
-      await activateCloudState(session, remote.revision, remote.ledger);
+      await activateCloudState(session, remote.revision, remote.ledger, remote.notes);
       return;
     }
 
@@ -417,11 +500,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     updateAuthState(session);
     setFirstLoginChoice({
       local: localDb,
+      localNotes,
       cloud: remote.ledger,
+      cloudNotes: remote.notes,
       cloudRevision: remote.revision,
       cloudEmpty,
     });
-  }, [activateCloudState, applyActiveDB, flushOutbox, updateAuthState]);
+  }, [activateCloudState, applyActiveDB, applyCloudNotes, flushOutbox, updateAuthState]);
 
   const resolveFirstLogin = useCallback(async (strategy: "cloud" | "merge" | "local") => {
     const choice = firstLoginChoice;
@@ -439,7 +524,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     if (strategy === "cloud") {
       setFirstLoginChoice(null);
-      await activateCloudState(session, choice.cloudRevision, choice.cloud);
+      await activateCloudState(session, choice.cloudRevision, choice.cloud, choice.cloudNotes);
       return;
     }
 
@@ -449,26 +534,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         choice.cloudRevision,
         !choice.cloudEmpty,
         newOpId(),
-        choice.local,
+        { ...choice.local, notes: choice.localNotes },
         updateAuthState,
       );
       setFirstLoginChoice(null);
-      await activateCloudState(session, res.revision, choice.local);
+      await activateCloudState(session, res.revision, choice.local, choice.localNotes);
       return;
     }
 
-    // merge：按 ID 智能合并后推送到云端
+    // merge：按 ID 与时间戳智能合并后推送到云端
     const merged = mergeDBs(choice.local, choice.cloud);
+    const mergedNotes = mergeNotes(choice.localNotes, choice.cloudNotes);
     const res = await bootstrapCloudLedger(
       session,
       choice.cloudRevision,
       !choice.cloudEmpty,
       newOpId(),
-      merged,
+      { ...merged, notes: mergedNotes },
       updateAuthState,
     );
     setFirstLoginChoice(null);
-    await activateCloudState(session, res.revision, merged);
+    await activateCloudState(session, res.revision, merged, mergedNotes);
   }, [activateCloudState, firstLoginChoice, updateAuthState]);
 
   const cancelFirstLogin = useCallback(async () => {
@@ -493,6 +579,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     cloudStateRef.current = null;
     setFirstLoginChoice(null);
     setSyncedRevision(0);
+    setLastSyncedAt(null);
     setPendingCount(0);
     setSyncError(null);
     setSyncStatus("local");
@@ -529,8 +616,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         syncStatus,
         syncError,
         syncedRevision,
+        lastSyncedAt,
         pendingCount,
         firstLoginChoice,
+        updateAuthSession: updateAuthState,
         login,
         logout,
         syncNow,

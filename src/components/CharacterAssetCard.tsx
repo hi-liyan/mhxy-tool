@@ -1,0 +1,535 @@
+import { useMemo, useState } from "react";
+import {
+  applyInMoodAssetToProfile,
+  createInMoodCharacterAsset,
+  fetchInMoodBooks,
+  fetchInMoodMhxyAssets,
+  getInMoodAsset,
+  syncCharacterAttrsToInMood,
+  toFiniteNumber,
+  type InMoodAccountBook,
+  type InMoodAsset,
+} from "../inmoodAssets";
+import { useStore } from "../store";
+import type { Account, CharacterProfile } from "../types";
+import { sessionStats } from "../utils";
+import { Field, Modal, NumberInput, useUi } from "./ui";
+
+type BindStrategy = "link_only" | "push_profile" | "pull_profile";
+
+function todayYmd(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function statusLabel(status?: string): string {
+  if (status === "sold") return "已卖出";
+  if (status === "retired") return "已退役";
+  return "在用";
+}
+
+function fmtYuan(n: number | undefined): string {
+  if (n === undefined || !Number.isFinite(n)) return "—";
+  return `¥${n.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
+}
+
+export function CharacterAssetCard({
+  account,
+  profile,
+}: {
+  account: Account;
+  profile: CharacterProfile;
+}) {
+  const { db, auth, update, updateAuthSession } = useStore();
+  const { confirm, toast } = useUi();
+
+  const [busy, setBusy] = useState(false);
+  const [books, setBooks] = useState<InMoodAccountBook[]>([]);
+  const [selectedBookUuid, setSelectedBookUuid] = useState<string>(db.settings.inmoodBookUuid || "");
+
+  // 关联已有资产弹窗
+  const [bindOpen, setBindOpen] = useState(false);
+  const [assets, setAssets] = useState<InMoodAsset[]>([]);
+  const [loadingAssets, setLoadingAssets] = useState(false);
+  const [pickedUuid, setPickedUuid] = useState<string>("");
+  const [bindStrategy, setBindStrategy] = useState<BindStrategy>("link_only");
+
+  // 一键建档弹窗
+  const [createOpen, setCreateOpen] = useState(false);
+  const [purchaseDate, setPurchaseDate] = useState<string>(() => todayYmd());
+  const [purchasePrice, setPurchasePrice] = useState<number>(0);
+  const [estimatedValue, setEstimatedValue] = useState<number>(0);
+  const [serverName, setServerName] = useState<string>("");
+
+  const link = account.assetLink;
+
+  // 计算该账号参与场次的折合人民币净收益（按单场参与号数均摊，按当前金价折算）
+  const accountRmbProfit = useMemo(() => {
+    const goldPrice = db.settings.goldPrice || 300_000;
+    let totalCoin = 0;
+    for (const s of db.sessions) {
+      const count = s.accounts.length;
+      if (count === 0) continue;
+      if (!s.accounts.some((a) => a.id === account.id)) continue;
+      totalCoin += sessionStats(s).profit / count;
+    }
+    return totalCoin / goldPrice;
+  }, [account.id, db.sessions, db.settings.goldPrice]);
+
+  // 已被其他账号绑定的 assetUuid 集合，防止重复绑定
+  const boundByOtherMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const a of db.accounts) {
+      if (a.id !== account.id && a.assetLink?.assetUuid) {
+        map.set(a.assetLink.assetUuid, a.name);
+      }
+    }
+    return map;
+  }, [account.id, db.accounts]);
+
+  const ensureBooksLoaded = async (): Promise<string | null> => {
+    if (!auth) return null;
+    const list = books.length > 0 ? books : await fetchInMoodBooks(auth, updateAuthSession);
+    if (books.length === 0) setBooks(list);
+    const preferred =
+      (selectedBookUuid && list.some((b) => b.uuid === selectedBookUuid) ? selectedBookUuid : null) ??
+      (db.settings.inmoodBookUuid && list.some((b) => b.uuid === db.settings.inmoodBookUuid)
+        ? db.settings.inmoodBookUuid
+        : null) ??
+      list.find((b) => b.isDefault)?.uuid ??
+      list[0]?.uuid ??
+      null;
+    if (preferred) setSelectedBookUuid(preferred);
+    return preferred;
+  };
+
+  const loadAssetsForBook = async (bookUuid: string) => {
+    if (!auth || !bookUuid) return;
+    setLoadingAssets(true);
+    try {
+      const list = await fetchInMoodMhxyAssets(auth, bookUuid, "character", updateAuthSession);
+      setAssets(list);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoadingAssets(false);
+    }
+  };
+
+  const openBindModal = async () => {
+    if (!auth) {
+      toast("请先在设置页登录 InMood 账号");
+      return;
+    }
+    setPickedUuid("");
+    setBindStrategy("link_only");
+    setBindOpen(true);
+    try {
+      const bookUuid = await ensureBooksLoaded();
+      if (bookUuid) await loadAssetsForBook(bookUuid);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const openCreateModal = async () => {
+    if (!auth) {
+      toast("请先在设置页登录 InMood 账号");
+      return;
+    }
+    setPurchaseDate(todayYmd());
+    setPurchasePrice(0);
+    setEstimatedValue(0);
+    setServerName(db.settings.cbgServer ? `${db.settings.cbgServer.areaName}-${db.settings.cbgServer.name}` : "");
+    setCreateOpen(true);
+    try {
+      await ensureBooksLoaded();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const sortedAssets = useMemo(() => {
+    const nick = profile.basic.nickname?.trim().toLowerCase();
+    const sect = profile.basic.sect.trim();
+    const score = (a: InMoodAsset) => {
+      const attrs = a.domainAttributes ?? {};
+      let s = 0;
+      if (nick && typeof attrs.roleName === "string" && attrs.roleName.toLowerCase() === nick) s += 3;
+      if (sect && attrs.sect === sect) s += 2;
+      if (profile.basic.level > 0 && toFiniteNumber(attrs.level as string | number) === profile.basic.level) s += 1;
+      return s;
+    };
+    return [...assets].sort((a, b) => score(b) - score(a));
+  }, [assets, profile.basic.level, profile.basic.nickname, profile.basic.sect]);
+
+  const handleConfirmBind = async () => {
+    if (!auth || !pickedUuid || !selectedBookUuid) return;
+    const asset = assets.find((a) => a.uuid === pickedUuid);
+    if (!asset) return;
+    if (boundByOtherMap.has(asset.uuid)) {
+      toast(`该资产已绑定到「${boundByOtherMap.get(asset.uuid)}」，请勿重复绑定`);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      let latest = asset;
+      if (bindStrategy === "push_profile") {
+        latest = await syncCharacterAttrsToInMood(auth, asset.uuid, account, profile, updateAuthSession);
+      }
+
+      const now = Date.now();
+      update((d) => {
+        d.settings.inmoodBookUuid = selectedBookUuid;
+        const acc = d.accounts.find((a) => a.id === account.id);
+        if (!acc) return;
+        acc.assetLink = {
+          assetUuid: latest.uuid,
+          accountBookUuid: latest.accountBookUuid || selectedBookUuid,
+          bizId: latest.bizId ?? undefined,
+          cachedName: latest.name,
+          cachedPurchasePrice: toFiniteNumber(latest.purchasePrice),
+          cachedEstimatedValue: toFiniteNumber(latest.estimatedValue),
+          cachedStatus: latest.status,
+          syncedAt: now,
+        };
+        if (bindStrategy === "pull_profile") {
+          acc.profile = applyInMoodAssetToProfile(latest, acc.profile);
+        }
+        acc.updatedAt = now;
+      });
+      setBindOpen(false);
+      toast("已手动关联 InMood 角色资产");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmCreate = async () => {
+    if (!auth) return;
+    if (!selectedBookUuid) {
+      toast("请选择要写入的 InMood 账本");
+      return;
+    }
+    setBusy(true);
+    try {
+      const created = await createInMoodCharacterAsset(
+        auth,
+        {
+          accountBookUuid: selectedBookUuid,
+          account,
+          profile,
+          purchaseDate,
+          purchasePrice,
+          estimatedValue: estimatedValue > 0 ? estimatedValue : undefined,
+          serverName,
+        },
+        updateAuthSession,
+      );
+      const now = Date.now();
+      update((d) => {
+        d.settings.inmoodBookUuid = selectedBookUuid;
+        const acc = d.accounts.find((a) => a.id === account.id);
+        if (!acc) return;
+        acc.assetLink = {
+          assetUuid: created.uuid,
+          accountBookUuid: created.accountBookUuid || selectedBookUuid,
+          bizId: created.bizId ?? undefined,
+          cachedName: created.name,
+          cachedPurchasePrice: toFiniteNumber(created.purchasePrice),
+          cachedEstimatedValue: toFiniteNumber(created.estimatedValue),
+          cachedStatus: created.status,
+          syncedAt: now,
+        };
+        acc.updatedAt = now;
+      });
+      setCreateOpen(false);
+      toast("已在 InMood 创建角色资产并完成关联");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRefreshAsset = async () => {
+    if (!auth || !link) return;
+    setBusy(true);
+    try {
+      const latest = await getInMoodAsset(auth, link.assetUuid, updateAuthSession);
+      const now = Date.now();
+      update((d) => {
+        const acc = d.accounts.find((a) => a.id === account.id);
+        if (!acc || !acc.assetLink) return;
+        acc.assetLink = {
+          ...acc.assetLink,
+          bizId: latest.bizId ?? acc.assetLink.bizId,
+          cachedName: latest.name,
+          cachedPurchasePrice: toFiniteNumber(latest.purchasePrice),
+          cachedEstimatedValue: toFiniteNumber(latest.estimatedValue),
+          cachedStatus: latest.status,
+          syncedAt: now,
+        };
+        acc.updatedAt = now;
+      });
+      toast("已刷新 InMood 资产估值与状态");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePushAttrs = async () => {
+    if (!auth || !link) return;
+    setBusy(true);
+    try {
+      const updated = await syncCharacterAttrsToInMood(
+        auth,
+        link.assetUuid,
+        account,
+        profile,
+        updateAuthSession,
+      );
+      const now = Date.now();
+      update((d) => {
+        const acc = d.accounts.find((a) => a.id === account.id);
+        if (!acc || !acc.assetLink) return;
+        acc.assetLink = {
+          ...acc.assetLink,
+          cachedName: updated.name,
+          cachedPurchasePrice: toFiniteNumber(updated.purchasePrice),
+          cachedEstimatedValue: toFiniteNumber(updated.estimatedValue),
+          cachedStatus: updated.status,
+          syncedAt: now,
+        };
+        acc.updatedAt = now;
+      });
+      toast("已将角色属性同步到 InMood（财务字段保持不变）");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUnlink = async () => {
+    const ok = await confirm({
+      title: "解除资产关联",
+      message: `确定解除「${account.name}」与 InMood 资产的关联吗？（仅解除引用，不会删除 InMood 中的资产记录）`,
+      okText: "解除",
+      danger: true,
+    });
+    if (!ok) return;
+    update((d) => {
+      const acc = d.accounts.find((a) => a.id === account.id);
+      if (!acc) return;
+      delete acc.assetLink;
+      acc.updatedAt = Date.now();
+    });
+    toast("已解除关联");
+  };
+
+  const cost = link?.cachedPurchasePrice;
+  const roiPct = cost && cost > 0 ? Math.round((accountRmbProfit / cost) * 1000) / 10 : null;
+
+  return (
+    <div className="card" style={{ marginBottom: 14 }}>
+      <div className="card-head">
+        <div>
+          <h2>InMood 资产关联</h2>
+          <p className="muted small">
+            {link
+              ? `已关联：${link.bizId ? `${link.bizId} · ` : ""}${link.cachedName || "梦幻西游角色"}（${statusLabel(link.cachedStatus)}）`
+              : "手动关联或一键建档到 InMood 资产库，联动统计角色投入与刷本回本率"}
+          </p>
+        </div>
+        <div className="row" style={{ gap: 8 }}>
+          {!auth ? (
+            <span className="muted small">登录 InMood 后可用</span>
+          ) : link ? (
+            <>
+              <button type="button" className="btn" onClick={handleRefreshAsset} disabled={busy}>
+                刷新估值
+              </button>
+              <button type="button" className="btn" onClick={handlePushAttrs} disabled={busy}>
+                同步属性到 InMood
+              </button>
+              <button type="button" className="btn danger" onClick={handleUnlink} disabled={busy}>
+                解除关联
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn" onClick={openBindModal} disabled={busy}>
+                关联已有资产
+              </button>
+              <button type="button" className="btn primary" onClick={openCreateModal} disabled={busy}>
+                一键建档到 InMood
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {link && (
+        <div className="row" style={{ gap: 24, flexWrap: "wrap", paddingTop: 4 }}>
+          <div>
+            <span className="muted small">购入成本：</span>
+            <b>{fmtYuan(link.cachedPurchasePrice)}</b>
+          </div>
+          <div>
+            <span className="muted small">当前估值：</span>
+            <b>{fmtYuan(link.cachedEstimatedValue)}</b>
+          </div>
+          <div>
+            <span className="muted small">累计刷本折合：</span>
+            <b>{fmtYuan(accountRmbProfit)}</b>
+            {roiPct !== null && <span className="muted small">（回本 {roiPct}%）</span>}
+          </div>
+        </div>
+      )}
+
+      {bindOpen && (
+        <Modal title={`关联 InMood 角色资产 · ${account.name}`} onClose={() => setBindOpen(false)}>
+          <div className="stack" style={{ gap: 12 }}>
+            <Field label="选择 InMood 账本">
+              <select
+                value={selectedBookUuid}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setSelectedBookUuid(v);
+                  setPickedUuid("");
+                  void loadAssetsForBook(v);
+                }}
+              >
+                {books.map((b) => (
+                  <option key={b.uuid} value={b.uuid}>
+                    {b.name}
+                    {b.isDefault ? "（默认）" : ""}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            <div className="muted small">
+              请手动核对编号、门派与等级后点选确认（系统不会自动绑定）：
+            </div>
+
+            {loadingAssets ? (
+              <div className="muted">正在加载 InMood 梦幻角色资产…</div>
+            ) : sortedAssets.length === 0 ? (
+              <div className="muted">该账本下暂无「梦幻西游 · 角色」资产，可使用“一键建档到 InMood”。</div>
+            ) : (
+              <div className="stack" style={{ gap: 8, maxHeight: 240, overflowY: "auto" }}>
+                {sortedAssets.map((a) => {
+                  const boundTo = boundByOtherMap.get(a.uuid);
+                  const attrs = a.domainAttributes ?? {};
+                  const selected = pickedUuid === a.uuid;
+                  const meta = [
+                    a.bizId,
+                    typeof attrs.serverName === "string" ? attrs.serverName : "",
+                    typeof attrs.sect === "string" ? attrs.sect : "",
+                    toFiniteNumber(attrs.level as string | number) ? `${attrs.level}级` : "",
+                    `购入 ${fmtYuan(toFiniteNumber(a.purchasePrice))}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+
+                  return (
+                    <button
+                      key={a.uuid}
+                      type="button"
+                      className={`btn ${selected ? "primary" : ""}`}
+                      style={{ textAlign: "left", justifyContent: "space-between", opacity: boundTo ? 0.55 : 1 }}
+                      disabled={Boolean(boundTo)}
+                      onClick={() => setPickedUuid(a.uuid)}
+                    >
+                      <div>
+                        <div>
+                          <b>{a.name}</b>
+                          {boundTo ? `（已绑定：${boundTo}）` : ""}
+                        </div>
+                        <div className="muted small">{meta}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <Field label="绑定后属性处理">
+              <select value={bindStrategy} onChange={(e) => setBindStrategy(e.target.value as BindStrategy)}>
+                <option value="link_only">仅建立关联（互不改写现有属性，推荐）</option>
+                <option value="push_profile">以当前客户端档案更新 InMood 游戏属性（保留财务字段）</option>
+                <option value="pull_profile">从 InMood 资产补全昵称/门派/等级到客户端</option>
+              </select>
+            </Field>
+
+            <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="btn" onClick={() => setBindOpen(false)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={!pickedUuid || busy}
+                onClick={handleConfirmBind}
+              >
+                {busy ? "绑定中…" : "确认关联"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {createOpen && (
+        <Modal title={`一键建档到 InMood · ${account.name}`} onClose={() => setCreateOpen(false)}>
+          <div className="stack" style={{ gap: 12 }}>
+            <Field label="目标 InMood 账本">
+              <select value={selectedBookUuid} onChange={(e) => setSelectedBookUuid(e.target.value)}>
+                {books.map((b) => (
+                  <option key={b.uuid} value={b.uuid}>
+                    {b.name}
+                    {b.isDefault ? "（默认）" : ""}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="购入日期">
+              <input type="date" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} />
+            </Field>
+            <Field label="购入价格（元 RMB）">
+              <NumberInput min={0} value={purchasePrice} onChange={setPurchasePrice} />
+            </Field>
+            <Field label="当前估值（元 RMB，0 表示暂不填）">
+              <NumberInput min={0} value={estimatedValue} onChange={setEstimatedValue} />
+            </Field>
+            <Field label="所属区服（选填）">
+              <input
+                type="text"
+                placeholder="如：北京2区-龙争虎斗"
+                value={serverName}
+                onChange={(e) => setServerName(e.target.value)}
+              />
+            </Field>
+            <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="btn" onClick={() => setCreateOpen(false)}>
+                取消
+              </button>
+              <button type="button" className="btn primary" disabled={busy || !selectedBookUuid} onClick={handleConfirmCreate}>
+                {busy ? "创建中…" : "创建并关联"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

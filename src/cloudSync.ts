@@ -1,4 +1,4 @@
-import type { Account, DB, Drop, Item, ItemPriceRecord, Session, TodoItem } from "./types";
+import type { Account, DB, Drop, Item, ItemPriceRecord, Note, Session, TodoItem } from "./types";
 import { auxStorage, normalize } from "./storage";
 
 export const DEFAULT_API_BASE =
@@ -34,6 +34,8 @@ export type SyncOp =
   | { type: "updateSettings"; settings: DB["settings"] }
   | { type: "updateBuiltinValues"; builtinValues: Record<string, number> }
   | { type: "replaceAccounts"; accounts: Account[] }
+  | { type: "upsertAccount"; account: Account }
+  | { type: "deleteAccount"; accountId: string }
   | { type: "upsertItem"; item: Item }
   | { type: "deleteItem"; itemId: string }
   | { type: "upsertSession"; session: Session }
@@ -43,7 +45,9 @@ export type SyncOp =
   | { type: "upsertTodo"; todo: TodoItem }
   | { type: "deleteTodo"; todoId: string }
   | { type: "upsertItemPriceRecord"; record: ItemPriceRecord }
-  | { type: "deleteItemPriceRecord"; recordId: string };
+  | { type: "deleteItemPriceRecord"; recordId: string }
+  | { type: "upsertNote"; note: Note }
+  | { type: "deleteNote"; noteId: string };
 
 export interface PendingBatch {
   opId: string;
@@ -55,7 +59,9 @@ export interface CloudState {
   userId: number;
   syncedRevision: number;
   snapshot: DB;
+  notes?: Note[];
   pendingBatches: PendingBatch[];
+  lastSyncedAt?: number;
 }
 
 export class SyncConflictError extends Error {
@@ -105,7 +111,9 @@ export async function loadCloudState(userId: number): Promise<CloudState | null>
       userId,
       syncedRevision: Number(parsed.syncedRevision) || 0,
       snapshot: normalize(parsed.snapshot),
+      notes: Array.isArray(parsed.notes) ? parsed.notes : undefined,
       pendingBatches: Array.isArray(parsed.pendingBatches) ? parsed.pendingBatches : [],
+      lastSyncedAt: typeof parsed.lastSyncedAt === "number" ? parsed.lastSyncedAt : undefined,
     };
   } catch {
     return null;
@@ -217,7 +225,7 @@ async function refreshSessionToken(session: AuthSession): Promise<AuthSession> {
   return updated;
 }
 
-async function authedFetch<T>(
+export async function authedFetch<T>(
   session: AuthSession,
   path: string,
   init: RequestInit,
@@ -250,14 +258,18 @@ async function authedFetch<T>(
 export async function fetchCloudLedger(
   session: AuthSession,
   onSessionUpdated: (s: AuthSession) => void,
-): Promise<{ revision: number; ledger: DB }> {
-  const res = await authedFetch<{ revision: number; ledger: Partial<DB> }>(
+): Promise<{ revision: number; ledger: DB; notes: Note[] }> {
+  const res = await authedFetch<{ revision: number; ledger: Partial<DB> & { notes?: Note[] } }>(
     session,
     "/api/mhxy/ledger",
     { method: "GET" },
     onSessionUpdated,
   );
-  return { revision: res.revision, ledger: normalize(res.ledger) };
+  return {
+    revision: res.revision,
+    ledger: normalize(res.ledger),
+    notes: Array.isArray(res.ledger?.notes) ? res.ledger.notes : [],
+  };
 }
 
 export async function pushSyncOps(
@@ -283,7 +295,7 @@ export async function bootstrapCloudLedger(
   baseRevision: number,
   force: boolean,
   opId: string,
-  ledger: DB,
+  ledger: DB & { notes?: Note[] },
   onSessionUpdated: (s: AuthSession) => void,
 ): Promise<{ revision: number; deduplicated: boolean }> {
   return authedFetch<{ revision: number; deduplicated: boolean }>(
@@ -431,7 +443,21 @@ export function diffDBToSyncOps(prev: DB, next: DB): SyncOp[] {
     ops.push({ type: "updateBuiltinValues", builtinValues: next.builtinValues });
   }
   if (!eqJson(prev.accounts, next.accounts)) {
-    ops.push({ type: "replaceAccounts", accounts: next.accounts });
+    const prevIds = prev.accounts.map((a) => a.id);
+    const nextIds = next.accounts.map((a) => a.id);
+    const sameOrder =
+      prevIds.length === nextIds.length && prevIds.every((id, idx) => id === nextIds[idx]);
+    if (sameOrder) {
+      const prevMap = new Map(prev.accounts.map((a) => [a.id, a]));
+      for (const acc of next.accounts) {
+        const old = prevMap.get(acc.id);
+        if (!old || !eqJson(old, acc)) {
+          ops.push({ type: "upsertAccount", account: acc });
+        }
+      }
+    } else {
+      ops.push({ type: "replaceAccounts", accounts: next.accounts });
+    }
   }
 
   // Items
@@ -514,7 +540,65 @@ export function diffDBToSyncOps(prev: DB, next: DB): SyncOp[] {
   return ops;
 }
 
-/** 首次登录时将本地与云端按 ID 智能去重合并 */
+function accountTimestamp(acc: Account): number {
+  return Math.max(acc.updatedAt ?? 0, acc.profile?.updatedAt ?? 0);
+}
+
+function mergeAccount(cloudAcc: Account, localAcc: Account): Account {
+  const localTs = accountTimestamp(localAcc);
+  const cloudTs = accountTimestamp(cloudAcc);
+  const preferLocal = localTs > cloudTs;
+  const primary = preferLocal ? localAcc : cloudAcc;
+  const secondary = preferLocal ? cloudAcc : localAcc;
+
+  let profile = primary.profile;
+  if (!profile && secondary.profile) {
+    profile = secondary.profile;
+  } else if (localAcc.profile && cloudAcc.profile) {
+    profile = localAcc.profile.updatedAt > cloudAcc.profile.updatedAt ? localAcc.profile : cloudAcc.profile;
+  }
+
+  return {
+    ...primary,
+    profile,
+    assetLink: primary.assetLink ?? secondary.assetLink,
+    updatedAt: Math.max(localTs, cloudTs) || undefined,
+  };
+}
+
+/** 计算两次笔记快照之间的增量同步操作列表 */
+export function diffNotesToSyncOps(prev: Note[], next: Note[]): SyncOp[] {
+  const ops: SyncOp[] = [];
+  const prevMap = new Map(prev.map((n) => [n.id, n]));
+  const nextMap = new Map(next.map((n) => [n.id, n]));
+  for (const [id] of prevMap) {
+    if (!nextMap.has(id)) ops.push({ type: "deleteNote", noteId: id });
+  }
+  for (const [id, note] of nextMap) {
+    const old = prevMap.get(id);
+    if (!old || !eqJson(old, note)) {
+      ops.push({ type: "upsertNote", note });
+    }
+  }
+  return ops;
+}
+
+/** 按 updatedAt LWW 合并本地与云端笔记 */
+export function mergeNotes(local: Note[], cloud: Note[]): Note[] {
+  const map = new Map<string, Note>();
+  for (const n of cloud) map.set(n.id, n);
+  for (const n of local) {
+    const existing = map.get(n.id);
+    if (!existing || n.updatedAt > existing.updatedAt) {
+      map.set(n.id, n);
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt,
+  );
+}
+
+/** 首次登录或冲突时将本地与云端按 ID 与时间戳智能去重合并 */
 export function mergeDBs(local: DB, cloud: DB): DB {
   const mergeById = <T extends { id: string }>(base: T[], extra: T[]): T[] => {
     const map = new Map<string, T>();
@@ -524,6 +608,14 @@ export function mergeDBs(local: DB, cloud: DB): DB {
     }
     return Array.from(map.values());
   };
+
+  // 合并账号：保留较新的角色档案与互补的 InMood 资产关联
+  const accountMap = new Map<string, Account>();
+  for (const a of cloud.accounts) accountMap.set(a.id, a);
+  for (const a of local.accounts) {
+    const existing = accountMap.get(a.id);
+    accountMap.set(a.id, existing ? mergeAccount(existing, a) : a);
+  }
 
   // 合并场次时，同 ID 场次内部也合并 drops
   const sessionMap = new Map<string, Session>();
@@ -543,7 +635,7 @@ export function mergeDBs(local: DB, cloud: DB): DB {
   return {
     version: 1,
     settings: cloud.settings,
-    accounts: mergeById(cloud.accounts, local.accounts),
+    accounts: Array.from(accountMap.values()),
     items: mergeById(cloud.items, local.items).map(sanitizeItemForSync),
     builtinValues: { ...local.builtinValues, ...cloud.builtinValues },
     sessions: Array.from(sessionMap.values()).sort((a, b) => a.startAt - b.startAt),

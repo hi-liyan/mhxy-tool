@@ -14,7 +14,14 @@ import {
   sectSkillCap,
   STORY_SKILL_PRESETS,
 } from "../characterData";
+import { CharacterAssetCard } from "../components/CharacterAssetCard";
 import { Field, Modal, NumberInput, SegmentedControl, Stat, TabBar, useUi, WanInput } from "../components/ui";
+import {
+  fetchInMoodBooks,
+  fetchInMoodMhxyAssets,
+  toFiniteNumber,
+  type InMoodAsset,
+} from "../inmoodAssets";
 import { useStore } from "../store";
 import type {
   Account,
@@ -57,7 +64,7 @@ function shortSect(sect: string): string {
 }
 
 export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => void }) {
-  const { db, update } = useStore();
+  const { db, auth, update, updateAuthSession } = useStore();
   const { confirm, toast } = useUi();
 
   const [mode, setMode] = useState<ViewMode>("overview");
@@ -67,6 +74,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
   // 弹窗状态：装备编辑、复制模板
   const [editingSlot, setEditingSlot] = useState<EquipmentSlot | null>(null);
   const [equipDraft, setEquipDraft] = useState<CharacterEquipment | null>(null);
+  const [equipAssets, setEquipAssets] = useState<InMoodAsset[]>([]);
   const [copyOpen, setCopyOpen] = useState(false);
 
   // 快捷新增输入
@@ -92,7 +100,9 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
       if (!acc) return;
       if (!acc.profile) acc.profile = createEmptyProfile();
       mutator(acc.profile);
-      acc.profile.updatedAt = Date.now();
+      const now = Date.now();
+      acc.profile.updatedAt = now;
+      acc.updatedAt = now;
     });
   };
 
@@ -146,6 +156,23 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
     };
     setEquipDraft({ ...found });
     setEditingSlot(slot);
+    if (auth && equipAssets.length === 0) {
+      void (async () => {
+        try {
+          let bookUuid = db.settings.inmoodBookUuid || currentAccount?.assetLink?.accountBookUuid || "";
+          if (!bookUuid) {
+            const books = await fetchInMoodBooks(auth, updateAuthSession);
+            bookUuid = books.find((b) => b.isDefault)?.uuid ?? books[0]?.uuid ?? "";
+          }
+          if (bookUuid) {
+            const list = await fetchInMoodMhxyAssets(auth, bookUuid, "equipment,ling_shi", updateAuthSession);
+            setEquipAssets(list);
+          }
+        } catch {
+          // 离线或拉取失败时不阻塞装备编辑
+        }
+      })();
+    }
   };
 
   const saveEquipModal = () => {
@@ -362,6 +389,9 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
               sub={`已佩戴法宝 ${equippedTreasureCount} / 3`}
             />
           </div>
+
+          {/* InMood 资产关联 */}
+          <CharacterAssetCard account={currentAccount} profile={profile} />
 
           {/* 模块选项卡 */}
           <TabBar tabs={DETAIL_TABS} value={tab} onChange={setTab} />
@@ -1144,6 +1174,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                           <span className="muted small">
                             {eq && eq.level > 0 ? `${eq.level}级` : "未填"}
                             {eq && eq.gemLevel > 0 ? ` · ${eq.gemType || "宝石"}${eq.gemLevel}段` : ""}
+                            {eq?.inmoodAssetUuid ? " · 已关联资产" : ""}
                           </span>
                         </div>
                         <div className="char-equip-body small">
@@ -1174,6 +1205,7 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                           <span className="muted small">
                             {eq && eq.level > 0 ? `${eq.level}级` : "未填"}
                             {eq && eq.gemLevel > 0 ? ` · 星辉${eq.gemLevel}段` : ""}
+                            {eq?.inmoodAssetUuid ? " · 已关联资产" : ""}
                           </span>
                         </div>
                         <div className="char-equip-body small">
@@ -1278,6 +1310,34 @@ export default function CharactersPage({ onGoAccounts }: { onGoAccounts: () => v
                 onChange={(e) => setEquipDraft({ ...equipDraft, runes: e.target.value })}
               />
             </label>
+            {auth && (
+              <label className="field" style={{ gridColumn: "1 / -1" }}>
+                <span>关联 InMood 装备/灵饰资产（手动绑定，同步后写入 asset_relations）</span>
+                <select
+                  value={equipDraft.inmoodAssetUuid ?? ""}
+                  onChange={(e) =>
+                    setEquipDraft({
+                      ...equipDraft,
+                      inmoodAssetUuid: e.target.value || undefined,
+                    })
+                  }
+                >
+                  <option value="">不关联</option>
+                  {equipAssets.map((a) => (
+                    <option key={a.uuid} value={a.uuid}>
+                      {[
+                        a.bizId,
+                        a.name,
+                        a.domainSubCategory,
+                        toFiniteNumber(a.purchasePrice) !== undefined ? `¥${toFiniteNumber(a.purchasePrice)}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
           <div className="row" style={{ justifyContent: "flex-end", marginTop: 14 }}>
             <button className="btn" onClick={() => setEditingSlot(null)}>

@@ -478,6 +478,12 @@ pub fn notes_delete(app: AppHandle, id: String) -> Result<Note, String> {
     delete_note(&dir, &id)
 }
 
+#[tauri::command]
+pub fn notes_replace_all(app: AppHandle, notes: Vec<Note>) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    save_notes(&dir, &notes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

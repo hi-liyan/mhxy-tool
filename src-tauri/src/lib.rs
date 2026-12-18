@@ -261,6 +261,7 @@ pub fn run() {
             notes::notes_create,
             notes::notes_update,
             notes::notes_delete,
+            notes::notes_replace_all,
             desktop::tray_update,
             desktop::main_show,
             desktop::main_toggle,
@@ -306,6 +307,7 @@ pub fn run() {
         notes::notes_create,
         notes::notes_update,
         notes::notes_delete,
+        notes::notes_replace_all,
         updater::get_app_version,
         updater::open_release_page
     ]);

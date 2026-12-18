@@ -3,12 +3,26 @@ import { useStore } from "../store";
 import { DEFAULT_API_BASE, type SyncStatus } from "../cloudSync";
 import { Modal, useUi } from "./ui";
 
-export function formatSyncStatusLabel(status: SyncStatus, revision: number, pendingCount: number): string {
+function fmtClock(ms: number | null | undefined): string {
+  if (!ms) return "";
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+export function formatSyncStatusLabel(
+  status: SyncStatus,
+  pendingCount: number,
+  lastSyncedAt?: number | null,
+): string {
   switch (status) {
     case "local":
       return "本地模式（未登录）";
-    case "synced":
-      return `云端已同步 (v${revision})`;
+    case "synced": {
+      const clock = fmtClock(lastSyncedAt);
+      return clock ? `已同步 · ${clock}` : "云端已同步";
+    }
     case "syncing":
       return "正在同步…";
     case "pending":
@@ -23,7 +37,7 @@ export function formatSyncStatusLabel(status: SyncStatus, revision: number, pend
 }
 
 export function CloudSyncCard() {
-  const { auth, syncStatus, syncError, syncedRevision, pendingCount, login, logout, syncNow } = useStore();
+  const { auth, syncStatus, syncError, syncedRevision, lastSyncedAt, pendingCount, login, logout, syncNow } = useStore();
   const { confirm, toast } = useUi();
   const [email, setEmail] = useState(auth?.user.email || "");
   const [password, setPassword] = useState("");
@@ -74,7 +88,9 @@ export function CloudSyncCard() {
     <section className="card span-2">
       <div className="card-head">
         <h2>云同步与账号</h2>
-        <span className="muted small">{formatSyncStatusLabel(syncStatus, syncedRevision, pendingCount)}</span>
+        <span className="muted small" title={auth ? `内部版本 v${syncedRevision}` : undefined}>
+          {formatSyncStatusLabel(syncStatus, pendingCount, lastSyncedAt)}
+        </span>
       </div>
 
       {!auth ? (
@@ -117,8 +133,8 @@ export function CloudSyncCard() {
               <div>
                 当前账号：<b>{auth.user.email}</b>
               </div>
-              <div className="muted small">
-                云端版本：v{syncedRevision}
+              <div className="muted small" title={`内部版本 v${syncedRevision}`}>
+                {lastSyncedAt ? `最近同步：${fmtClock(lastSyncedAt)}` : "云端已连接"}
                 {pendingCount > 0 ? ` · 待同步批次：${pendingCount}` : ""}
               </div>
             </div>

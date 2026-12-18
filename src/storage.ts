@@ -452,7 +452,11 @@ export const notes = {
     return found;
   },
   async create(input: NoteCreateInput): Promise<Note> {
-    if (inTauri) return invoke<Note>("notes_create", { input });
+    if (inTauri) {
+      const created = await invoke<Note>("notes_create", { input });
+      notes.notifyUpdated();
+      return created;
+    }
     const title = input.title.trim();
     if (!title) throw new Error("笔记标题不能为空");
     const now = Date.now();
@@ -468,10 +472,15 @@ export const notes = {
     };
     const next = [note, ...readLocalNotes()];
     writeLocalNotes(next);
+    notes.notifyUpdated();
     return note;
   },
   async update(input: NoteUpdateInput): Promise<Note> {
-    if (inTauri) return invoke<Note>("notes_update", { input });
+    if (inTauri) {
+      const updated = await invoke<Note>("notes_update", { input });
+      notes.notifyUpdated();
+      return updated;
+    }
     const list = readLocalNotes();
     const idx = list.findIndex((n) => n.id === input.id);
     if (idx < 0) throw new Error(`找不到笔记: ${input.id}`);
@@ -493,16 +502,29 @@ export const notes = {
     cur.updatedAt = Date.now();
     list[idx] = cur;
     writeLocalNotes(list);
+    notes.notifyUpdated();
     return cur;
   },
   async remove(id: string): Promise<Note> {
-    if (inTauri) return invoke<Note>("notes_delete", { id });
+    if (inTauri) {
+      const removed = await invoke<Note>("notes_delete", { id });
+      notes.notifyUpdated();
+      return removed;
+    }
     const list = readLocalNotes();
     const idx = list.findIndex((n) => n.id === id);
     if (idx < 0) throw new Error(`找不到笔记: ${id}`);
     const [removed] = list.splice(idx, 1);
     writeLocalNotes(list);
+    notes.notifyUpdated();
     return removed;
+  },
+  async replaceAll(list: Note[]): Promise<void> {
+    if (inTauri) {
+      await invoke<void>("notes_replace_all", { notes: list });
+      return;
+    }
+    writeLocalNotes(sortNotes(list));
   },
 };
 

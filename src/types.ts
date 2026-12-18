@@ -46,6 +46,8 @@ export interface CharacterEquipment {
   specialEffect?: string;
   runes?: string;
   setEffect?: string;
+  /** 关联的 InMood 装备/灵饰资产 UUID */
+  inmoodAssetUuid?: string;
 }
 
 export interface CharacterProfile {
@@ -101,6 +103,18 @@ export interface CharacterProfile {
   updatedAt: number;
 }
 
+export interface InMoodAssetLink {
+  assetUuid: string;
+  accountBookUuid: string;
+  bizId?: string;
+  /** 只读缓存：用于展示与 ROI 计算，不反向覆盖 InMood */
+  cachedName?: string;
+  cachedPurchasePrice?: number;
+  cachedEstimatedValue?: number;
+  cachedStatus?: "active" | "retired" | "sold";
+  syncedAt?: number;
+}
+
 export interface Account {
   id: string;
   name: string;
@@ -108,6 +122,10 @@ export interface Account {
   defaultSelected: boolean;
   /** 绑定的角色档案（可选，向后兼容旧数据） */
   profile?: CharacterProfile;
+  /** 关联的 InMood 角色资产（可选，手动绑定） */
+  assetLink?: InMoodAssetLink;
+  /** 最后修改毫秒时间戳，用于多端冲突 LWW 合并 */
+  updatedAt?: number;
 }
 
 export interface ItemPriceRecord {
@@ -181,6 +199,8 @@ export interface Settings {
   windfallThreshold: number | null;
   /** 全局快捷键 */
   hotkeys: Hotkeys;
+  /** 关联的 InMood 资产账本 UUID */
+  inmoodBookUuid?: string | null;
 }
 
 /** 快捷键写法如 "Ctrl+Alt+J"，null 表示不启用 */
