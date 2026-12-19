@@ -2416,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "mhxy-ledger"
-version = "0.31.4"
+version = "0.31.5"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
