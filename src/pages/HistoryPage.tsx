@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Session } from "../types";
+import { resolveRoleAvatar } from "../cbgIcons";
+import { accountDisplay } from "../characterData";
 import { useStore } from "../store";
 import { CoinDropForm, DropList, ItemDropForm } from "../components/drops";
 import { ItemIcon } from "../components/items";
@@ -269,14 +271,35 @@ function SessionRow({ session, open, onToggle }: { session: Session; open: boole
   const crossDay = startOfDay(session.endAt!) !== startOfDay(session.startAt);
   return (
     <div id={`session-${session.id}`} className={`session history-session ${open ? "open" : ""}`}>
-      <button type="button" className="session-row" onClick={onToggle}>
-        <span className={`when ${crossDay ? "cross-day" : ""}`}>{rowTimeText(session)}</span>
-        <span className="muted small">{fmtDuration(st.duration)}</span>
-        <span className="note">{session.note}</span>
-        <span className="num small loss">-{fmtCoin(st.cost)}</span>
-        <span className="num small gold">+{fmtCoin(st.income)}</span>
-        <span className={`num strong ${profitTone(st.profit)}`}>{fmtSignedCoin(st.profit)}</span>
-        <span className="chev">{open ? "▾" : "▸"}</span>
+      <button type="button" className="session-row history-session-row" onClick={onToggle}>
+        <div className="history-row-top">
+          <span className={`when ${crossDay ? "cross-day" : ""}`}>{rowTimeText(session)}</span>
+          <span className="muted small">{fmtDuration(st.duration)}</span>
+          <span className="note">{session.note}</span>
+          <span className="chev">{open ? "▾" : "▸"}</span>
+        </div>
+        <div className="history-row-metrics">
+          <span className="metric-chip">
+            <span className="muted">总收益</span>
+            <b className="num gold">+{fmtCoin(st.income)}</b>
+          </span>
+          <span className="metric-chip">
+            <span className="muted">梦幻币</span>
+            <b className="num gold">+{fmtCoin(st.coinIncome)}</b>
+          </span>
+          <span className="metric-chip">
+            <span className="muted">物品</span>
+            <b className="num gold">+{fmtCoin(st.itemIncome)}</b>
+          </span>
+          <span className="metric-chip">
+            <span className="muted">点卡</span>
+            <b className="num loss">-{fmtCoin(st.cost)}</b>
+          </span>
+          <span className="metric-chip metric-net">
+            <span className="muted">净收益</span>
+            <b className={`num strong ${profitTone(st.profit)}`}>{fmtSignedCoin(st.profit)}</b>
+          </span>
+        </div>
       </button>
       {open && <SessionDetail session={session} />}
     </div>
@@ -284,13 +307,17 @@ function SessionRow({ session, open, onToggle }: { session: Session; open: boole
 }
 
 function SessionDetail({ session }: { session: Session }) {
-  const { update } = useStore();
+  const { db, update } = useStore();
   const { confirm, toast } = useUi();
   const [reporting, setReporting] = useState(false);
   const sessions = useMemo(() => [session], [session]);
   const st = sessionStats(session);
+  const accountMap = useMemo(() => new Map(db.accounts.map((a) => [a.id, a])), [db.accounts]);
   const timeline = session.accounts
-    .map((a) => ({ name: a.name, events: accountEvents(session, a) }))
+    .map((a) => {
+      const { displayName } = accountDisplay(accountMap.get(a.id), a.name);
+      return { id: a.id, name: displayName, events: accountEvents(session, a) };
+    })
     .filter((t) => t.events.length > 0);
 
   const patch = (fn: (s: Session) => void) =>
@@ -323,13 +350,21 @@ function SessionDetail({ session }: { session: Session }) {
     <div className="session-detail">
       <div className="session-meta-bar">
         <div className="session-meta-item">
-          <span className="muted small">账号</span>
+          <span className="muted small">角色</span>
           <span className="session-meta-accounts">
-            {session.accounts.map((a) => (
-              <span key={a.id} className="recent-acc">
-                {a.name}
-              </span>
-            ))}
+            {session.accounts.map((a) => {
+              const acc = accountMap.get(a.id);
+              const { displayName, sect, sectShort, level } = accountDisplay(acc, a.name);
+              const avatar = resolveRoleAvatar(acc?.profile, "small");
+              const tip = [a.name, displayName !== a.name ? displayName : "", sect, level ? `${level}级` : ""].filter(Boolean).join(" · ");
+              return (
+                <span key={a.id} className="recent-acc session-acc-chip" title={tip}>
+                  {avatar && <img className="char-avatar-xs" src={avatar} alt="" />}
+                  <span>{displayName}</span>
+                  {sectShort && <span className="account-sect">{sectShort}</span>}
+                </span>
+              );
+            })}
           </span>
         </div>
         <span className="muted small">
@@ -340,12 +375,20 @@ function SessionDetail({ session }: { session: Session }) {
         <div className="muted small account-timeline">
           中途上下线：
           {timeline.map((t) => (
-            <span key={t.name}>
+            <span key={t.id}>
               {t.name} {t.events.map((e) => `${fmtTime(e.at)} ${e.online ? "上线" : "下线"}`).join(" · ")}
             </span>
           ))}
         </div>
       )}
+
+      <div className="stats session-detail-stats">
+        <Stat label="总收益" value={fmtCoin(st.income)} tone="gold" />
+        <Stat label="梦幻币收益" value={fmtCoin(st.coinIncome)} tone="gold" />
+        <Stat label="物品收益" value={fmtCoin(st.itemIncome)} tone="gold" />
+        <Stat label="点卡消耗" value={fmtCoin(st.cost)} sub={`${fmtPoints(st.points)} 点`} tone="loss" />
+        <Stat label="净收益" value={fmtSignedCoin(st.profit)} tone={profitTone(st.profit)} />
+      </div>
 
       <div className="session-edit-fields">
         <div className="field field-time">
@@ -399,8 +442,10 @@ function SessionDetail({ session }: { session: Session }) {
 
       <div className="session-detail-foot">
         <div className="muted small session-detail-summary">
+          <span>总收益 <b className="gold">+{fmtCoin(st.income)}</b></span>
+          <span>梦幻币 <b className="gold">+{fmtCoin(st.coinIncome)}</b></span>
+          <span>物品 <b className="gold">+{fmtCoin(st.itemIncome)}</b></span>
           <span>点卡 <b className="loss">-{fmtCoin(st.cost)}</b></span>
-          <span>收入 <b className="gold">+{fmtCoin(st.income)}</b></span>
           <span>净收益 <b className={profitTone(st.profit)}>{fmtSignedCoin(st.profit)}</b></span>
         </div>
         <div className="actions">

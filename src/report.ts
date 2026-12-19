@@ -2,7 +2,8 @@
  * 战报海报：汇总场次数据并用 Canvas 绘制成高信息密度、去卡片化的 PNG。
  * Logo 与品牌头尾为固定模板，其余数据模块支持按需勾选显示。
  */
-import type { Item, Session } from "./types";
+import type { Account, Item, Session } from "./types";
+import { formatAccountTag } from "./characterData";
 import { itemStats, perHour } from "./analysis";
 import { accountHours } from "./sessionTime";
 import { VIZ } from "./components/charts";
@@ -80,12 +81,14 @@ export function buildReport(
     title,
     rangeText,
     sessions,
+    accounts = [],
     serverName = null,
     goldPrice = 0,
   }: {
     title: string;
     rangeText: string;
     sessions: Session[];
+    accounts?: Account[];
     single: boolean;
     serverName?: string | null;
     goldPrice?: number;
@@ -104,11 +107,12 @@ export function buildReport(
     else regularIncome += it.value;
   }
 
+  const accountMap = new Map(accounts.map((a) => [a.id, a]));
   const accSet = new Set<string>();
   for (const s of sessions) {
     for (const a of s.accounts) {
-      const n = a.name.trim();
-      if (n) accSet.add(n);
+      const label = formatAccountTag(accountMap.get(a.id), a.name.trim());
+      if (label) accSet.add(label);
     }
   }
 

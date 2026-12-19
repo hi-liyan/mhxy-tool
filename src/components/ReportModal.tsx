@@ -82,7 +82,7 @@ export function ReportModal({
     let alive = true;
     setError(null);
     const data = buildReport(
-      { title, rangeText, sessions, single, serverName, goldPrice },
+      { title, rangeText, sessions, accounts: db.accounts, single, serverName, goldPrice },
       items,
       threshold,
       opts,
@@ -93,7 +93,7 @@ export function ReportModal({
     return () => {
       alive = false;
     };
-  }, [title, rangeText, sessions, single, serverName, goldPrice, items, threshold, opts]);
+  }, [title, rangeText, sessions, db.accounts, single, serverName, goldPrice, items, threshold, opts]);
 
   const url = useMemo(() => (png ? URL.createObjectURL(png) : null), [png]);
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);

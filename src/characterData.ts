@@ -1,4 +1,5 @@
 import type {
+  Account,
   CharacterEquipment,
   CharacterNamedLevel,
   CharacterProfile,
@@ -485,4 +486,21 @@ export function normalizeCharacterProfile(raw: unknown): CharacterProfile {
 
   base.updatedAt = intNum(r.updatedAt);
   return base;
+}
+
+/** 读取账号对应的角色显示名、门派简称与等级（优先角色档案昵称） */
+export function accountDisplay(account: Account | undefined, fallbackName: string) {
+  const nickname = account?.profile?.basic.nickname?.trim() || "";
+  const sect = account?.profile?.basic.sect?.trim() || "";
+  const sectShort = sect ? (SECT_LIST.find((s) => s.name === sect)?.shortName ?? sect) : "";
+  const level = account?.profile?.basic.level && account.profile.basic.level > 0 ? account.profile.basic.level : 0;
+  const displayName = nickname || account?.name || fallbackName;
+  return { displayName, sect, sectShort, level };
+}
+
+/** 战报等纯文本场景的角色展示：优先昵称，附带门派简称 */
+export function formatAccountTag(account: Account | undefined, fallbackName: string): string {
+  const { displayName, sectShort } = accountDisplay(account, fallbackName);
+  if (!displayName) return "";
+  return sectShort ? `${displayName}(${sectShort})` : displayName;
 }

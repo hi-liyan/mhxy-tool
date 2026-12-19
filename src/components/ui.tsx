@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type Ref } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { EASE_EXIT, EASE_INK, SPRING_GENTLE, SPRING_SNAP } from "./motion";
 
@@ -23,7 +24,7 @@ export function Modal({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  return (
+  return createPortal(
     <motion.div
       className="modal-mask"
       data-tauri-drag-region="false"
@@ -50,7 +51,8 @@ export function Modal({
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body,
   );
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Account, Session, SessionAccount } from "../types";
+import type { Session, SessionAccount } from "../types";
 import { resolveRoleAvatar } from "../cbgIcons";
-import { SECT_LIST } from "../characterData";
+import { accountDisplay } from "../characterData";
 import { useNow, useStore } from "../store";
 import { CoinDropForm, DropList, ItemDropForm } from "../components/drops";
 import { Modal, Stat, profitTone, useUi } from "../components/ui";
@@ -27,15 +27,6 @@ import {
 } from "../utils";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-/** 读取账号对应的角色显示名与门派简称 */
-function accountDisplay(account: Account | undefined, fallbackName: string) {
-  const nickname = account?.profile?.basic.nickname?.trim() || "";
-  const sect = account?.profile?.basic.sect?.trim() || "";
-  const sectShort = sect ? (SECT_LIST.find((s) => s.name === sect)?.shortName ?? sect) : "";
-  const displayName = nickname || account?.name || fallbackName;
-  return { displayName, sect, sectShort };
-}
 
 export default function SessionPage({ offlineRequested, onOfflineHandled }: { offlineRequested: boolean; onOfflineHandled: () => void }) {
   const { db } = useStore();
@@ -294,9 +285,10 @@ function ActiveSession({ session, offlineRequested, onOfflineHandled }: { sessio
           </div>
         </div>
         <div className="stats">
-          <Stat label="点卡消耗" value={`${fmtPoints(st.points)} 点`} sub={`≈ ${fmtCoin(st.cost)} 梦幻币`} tone="loss" />
-          <Stat label="梦幻币收入" value={fmtCoin(st.coinIncome)} tone="gold" />
-          <Stat label="物品价值" value={fmtCoin(st.itemIncome)} tone="gold" />
+          <Stat label="总收益" value={fmtCoin(st.income)} tone="gold" />
+          <Stat label="梦幻币收益" value={fmtCoin(st.coinIncome)} tone="gold" />
+          <Stat label="物品收益" value={fmtCoin(st.itemIncome)} tone="gold" />
+          <Stat label="点卡消耗" value={fmtCoin(st.cost)} sub={`${fmtPoints(st.points)} 点`} tone="loss" />
           <Stat label="净收益" value={fmtCoin(st.profit)} tone={profitTone(st.profit)} />
         </div>
       </section>

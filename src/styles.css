@@ -2614,6 +2614,45 @@ nav button.active {
 .history-session .session-row {
   background: transparent;
 }
+.history-session .history-session-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.history-row-top {
+  display: grid;
+  grid-template-columns: 112px 72px 1fr 16px;
+  gap: 8px;
+  align-items: center;
+}
+.history-row-top > span:not(.note) {
+  white-space: nowrap;
+}
+.history-row-top .note {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-row-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.metric-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.metric-chip.metric-net {
+  margin-left: auto;
+}
 .session-row .when {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
@@ -2670,6 +2709,20 @@ nav button.active {
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
+}
+.session-acc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.session-detail-stats {
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+}
+.session-detail-stats .stat {
+  padding: 8px 10px;
+}
+.session-detail-stats .stat-value {
+  font-size: 16px;
 }
 .session-edit-fields {
   display: flex;
