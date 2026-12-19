@@ -467,6 +467,7 @@ export default function CharactersPage({
             <div className="char-account-bar">
               <SegmentedControl
                 layoutId="char-acc-seg"
+                scrollable
                 value={currentAccount?.id ?? ""}
                 onChange={setSelectedId}
                 options={db.accounts.map((acc) => {

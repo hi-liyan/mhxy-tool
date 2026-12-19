@@ -349,8 +349,12 @@ export default function PetsPage({
             <div className="pet-skill-cell" key={`${item.name}-${idx}`} title={item.name}>
               <div className="pet-skill-box">
                 {icon ? <img src={icon} alt={item.name} /> : <span>{item.name.slice(0, 2)}</span>}
-                {item.tag && <span className={`pet-skill-tag ${item.tag === "特殊" ? "special" : ""}`}>{item.tag}</span>}
-                {isBless && <span className="pet-skill-tag bless">赐福</span>}
+                {(item.tag || isBless) && (
+                  <div className="pet-skill-tags">
+                    {item.tag && <span className={`pet-skill-tag ${item.tag === "特殊" ? "special" : ""}`}>{item.tag}</span>}
+                    {isBless && <span className="pet-skill-tag bless">赐福</span>}
+                  </div>
+                )}
               </div>
               <span className="pet-skill-name">{item.name}</span>
             </div>
@@ -393,6 +397,7 @@ export default function PetsPage({
             <div className="char-account-bar">
               <SegmentedControl
                 layoutId="pet-acc-seg"
+                scrollable
                 value={currentPet.id}
                 onChange={setSelectedId}
                 options={db.pets.map((p) => {

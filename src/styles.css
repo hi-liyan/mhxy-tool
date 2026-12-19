@@ -650,6 +650,22 @@ nav button.active {
   padding: 3px;
   gap: 2px;
 }
+.seg.seg-scrollable {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.seg.seg-scrollable::-webkit-scrollbar {
+  display: none;
+}
+.seg.seg-scrollable button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .seg button {
   position: relative;
   border: none;
@@ -5999,8 +6015,12 @@ nav button.active {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
   margin-bottom: 14px;
+}
+.char-account-bar > .actions {
+  flex-shrink: 0;
 }
 .char-stats {
   margin-bottom: 14px;
@@ -6278,6 +6298,7 @@ nav button.active {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
 }
 .char-avatar-xs {
   width: 24px;
@@ -6616,10 +6637,16 @@ nav button.active {
   height: 40px;
   object-fit: cover;
 }
-.pet-skill-tag {
+.pet-skill-tags {
   position: absolute;
   left: 1px;
   top: 1px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: calc(100% - 2px);
+}
+.pet-skill-tag {
   padding: 0 3px;
   border-radius: 3px;
   background: rgba(20, 90, 140, 0.88);
@@ -6631,10 +6658,6 @@ nav button.active {
   background: rgba(168, 42, 42, 0.9);
 }
 .pet-skill-tag.bless {
-  left: auto;
-  right: 1px;
-  top: auto;
-  bottom: 1px;
   background: rgba(184, 135, 58, 0.92);
 }
 .pet-skill-name {

@@ -340,15 +340,42 @@ export function SegmentedControl<T extends string>({
   onChange,
   layoutId,
   className,
+  scrollable = false,
 }: {
   options: readonly SegOption<T>[];
   value: T;
   onChange: (next: T) => void;
   layoutId: string;
   className?: string;
+  /** 选项较多时启用单行横向滚动（隐藏滚动条，支持鼠标滚轮横向滚动且不触发页面滚动） */
+  scrollable?: boolean;
 }) {
+  const segRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!scrollable) return;
+    const el = segRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (delta === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.scrollLeft += delta;
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [scrollable]);
+
+  useEffect(() => {
+    if (!scrollable) return;
+    const activeBtn = segRef.current?.querySelector<HTMLButtonElement>("button.active");
+    activeBtn?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+  }, [scrollable, value]);
+
   return (
-    <div className={`seg ${className ?? ""}`}>
+    <div ref={segRef} className={`seg ${scrollable ? "seg-scrollable" : ""} ${className ?? ""}`}>
       {options.map((opt) => {
         const active = opt.key === value;
         return (
