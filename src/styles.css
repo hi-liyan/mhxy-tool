@@ -2669,11 +2669,11 @@ nav button.active {
 .metric-chip.metric-net {
   margin-left: auto;
 }
-.session-row .when {
+.history-row-top .when {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
-.session-row .when.cross-day {
+.history-row-top .when.cross-day {
   font-size: 12px;
 }
 .session-row:hover {
@@ -4722,43 +4722,18 @@ nav button.active {
   flex-direction: column;
 }
 .recent-row {
-  display: grid;
-  grid-template-columns: 92px 68px 38px 1fr 74px 74px 82px;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
-  border-bottom: 1px dashed rgba(184, 135, 58, 0.22);
-  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 9px 12px;
+  border-bottom: 1px dashed rgba(184, 135, 58, 0.25);
 }
 .recent-row:last-child {
   border-bottom: none;
 }
-.recent-time {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-.recent-acc {
-  font-size: 11px;
-  color: var(--muted);
-  background: var(--panel-2);
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  text-align: center;
-}
-.recent-note {
-  color: var(--muted);
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-@media (max-width: 900px) {
-  .recent-row {
-    grid-template-columns: 86px 60px 36px 1fr 66px 66px 74px;
-    gap: 6px;
-    padding: 6px 10px;
-    font-size: 12px;
-  }
+.recent-row .history-row-top {
+  grid-template-columns: 112px 72px 1fr;
 }
 
 /* ---------- 独立日历页：月历 + 语义色日程 + 待办 ---------- */

@@ -6,6 +6,7 @@ import { useStore } from "../store";
 import { CoinDropForm, DropList, ItemDropForm } from "../components/drops";
 import { ItemIcon } from "../components/items";
 import { Stat, profitTone, useUi } from "../components/ui";
+import { SessionSummaryRow } from "../components/SessionSummaryRow";
 import { ReportModal } from "../components/ReportModal";
 import { accountEvents } from "../sessionTime";
 import {
@@ -15,6 +16,7 @@ import {
   fmtDateTime,
   fmtDuration,
   fmtPoints,
+  fmtSignedCoin,
   fmtTime,
   fromLocalInput,
   groupSessionsByDay,
@@ -47,21 +49,6 @@ function rangeText(list: Session[]): string {
 function sessionRangeText(s: Session): string {
   const sameDay = fmtDate(s.startAt) === fmtDate(s.endAt!);
   return `${fmtDateTime(s.startAt)} – ${sameDay ? fmtTime(s.endAt!) : fmtDateTime(s.endAt!)}`;
-}
-
-/** 组内单行时间：同一天只显示 HH:mm–HH:mm，跨天标明次日 */
-function rowTimeText(s: Session): string {
-  const startDay = startOfDay(s.startAt);
-  const endDay = startOfDay(s.endAt!);
-  const diffDays = Math.round((endDay - startDay) / 86_400_000);
-  if (diffDays <= 0) return `${fmtTime(s.startAt)}–${fmtTime(s.endAt!)}`;
-  if (diffDays === 1) return `${fmtTime(s.startAt)}–次日 ${fmtTime(s.endAt!)}`;
-  return `${fmtTime(s.startAt)}–${fmtDate(s.endAt!)} ${fmtTime(s.endAt!)}`;
-}
-
-function fmtSignedCoin(n: number): string {
-  if (n > 0 && Math.round(n) > 0) return `+${fmtCoin(n)}`;
-  return fmtCoin(n);
 }
 
 function rangeStart(k: RangeKey): number {
@@ -267,39 +254,10 @@ export default function HistoryPage({ focusSessionId, onFocusHandled }: { focusS
 }
 
 function SessionRow({ session, open, onToggle }: { session: Session; open: boolean; onToggle: () => void }) {
-  const st = sessionStats(session);
-  const crossDay = startOfDay(session.endAt!) !== startOfDay(session.startAt);
   return (
     <div id={`session-${session.id}`} className={`session history-session ${open ? "open" : ""}`}>
       <button type="button" className="session-row history-session-row" onClick={onToggle}>
-        <div className="history-row-top">
-          <span className={`when ${crossDay ? "cross-day" : ""}`}>{rowTimeText(session)}</span>
-          <span className="muted small">{fmtDuration(st.duration)}</span>
-          <span className="note">{session.note}</span>
-          <span className="chev">{open ? "▾" : "▸"}</span>
-        </div>
-        <div className="history-row-metrics">
-          <span className="metric-chip">
-            <span className="muted">总收益</span>
-            <b className="num gold">+{fmtCoin(st.income)}</b>
-          </span>
-          <span className="metric-chip">
-            <span className="muted">梦幻币</span>
-            <b className="num gold">+{fmtCoin(st.coinIncome)}</b>
-          </span>
-          <span className="metric-chip">
-            <span className="muted">物品</span>
-            <b className="num gold">+{fmtCoin(st.itemIncome)}</b>
-          </span>
-          <span className="metric-chip">
-            <span className="muted">点卡</span>
-            <b className="num loss">-{fmtCoin(st.cost)}</b>
-          </span>
-          <span className="metric-chip metric-net">
-            <span className="muted">净收益</span>
-            <b className={`num strong ${profitTone(st.profit)}`}>{fmtSignedCoin(st.profit)}</b>
-          </span>
-        </div>
+        <SessionSummaryRow session={session} trailing={<span className="chev">{open ? "▾" : "▸"}</span>} />
       </button>
       {open && <SessionDetail session={session} />}
     </div>

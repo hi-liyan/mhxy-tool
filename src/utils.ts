@@ -23,6 +23,12 @@ export function fmtCoin(n: number): string {
   return sign + Math.round(a).toString();
 }
 
+/** 带正负号的梦幻币显示 */
+export function fmtSignedCoin(n: number): string {
+  if (n > 0 && Math.round(n) > 0) return `+${fmtCoin(n)}`;
+  return fmtCoin(n);
+}
+
 /** 原始梦幻币 → "万" 输入框的值 */
 export function toWan(n: number): string {
   return trimNum(n / WAN, 4);
@@ -87,6 +93,17 @@ export function fmtDate(ms: number): string {
 export function fmtTime(ms: number): string {
   const d = new Date(ms);
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** 场次单行时间：同一天只显示 HH:mm–HH:mm，跨天标明次日或结束日期 */
+export function sessionRowTimeText(s: { startAt: number; endAt: number | null }): string {
+  const endAt = s.endAt!;
+  const startDay = startOfDay(s.startAt);
+  const endDay = startOfDay(endAt);
+  const diffDays = Math.round((endDay - startDay) / 86_400_000);
+  if (diffDays <= 0) return `${fmtTime(s.startAt)}–${fmtTime(endAt)}`;
+  if (diffDays === 1) return `${fmtTime(s.startAt)}–次日 ${fmtTime(endAt)}`;
+  return `${fmtTime(s.startAt)}–${fmtDate(endAt)} ${fmtTime(endAt)}`;
 }
 
 /** 用于 <input type="datetime-local"> */

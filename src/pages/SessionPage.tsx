@@ -5,6 +5,7 @@ import { accountDisplay } from "../characterData";
 import { useNow, useStore } from "../store";
 import { CoinDropForm, DropList, ItemDropForm } from "../components/drops";
 import { Modal, Stat, profitTone, useUi } from "../components/ui";
+import { SessionSummaryRow } from "../components/SessionSummaryRow";
 import { useGoldRefresh } from "../components/gold";
 import { setAccountOnline, startSession } from "../sessionActions";
 import { accountHours, isAccountOnline, lastLeaveAt, onlineAccounts } from "../sessionTime";
@@ -194,25 +195,11 @@ function StartPanel() {
                   </b>
                 </div>
                 <div className="recent-rows">
-                  {g.sessions.map((s) => {
-                    const st = sessionStats(s);
-                    return (
-                      <div key={s.id} className="recent-row">
-                        <span className="recent-time">
-                          {fmtTime(s.startAt)}–{fmtTime(s.endAt!)}
-                        </span>
-                        <span className="muted small">{fmtDuration(st.duration)}</span>
-                        <span className="recent-acc">{s.accounts.length}号</span>
-                        <span className="recent-note">{s.note}</span>
-                        <span className="num small loss">-{fmtCoin(st.cost)}</span>
-                        <span className="num small gold">+{fmtCoin(st.income)}</span>
-                        <b className={`num ${profitTone(st.profit)}`}>
-                          {st.profit > 0 ? "+" : ""}
-                          {fmtCoin(st.profit)}
-                        </b>
-                      </div>
-                    );
-                  })}
+                  {g.sessions.map((s) => (
+                    <div key={s.id} className="recent-row">
+                      <SessionSummaryRow session={s} />
+                    </div>
+                  ))}
                 </div>
               </div>
             ))}
