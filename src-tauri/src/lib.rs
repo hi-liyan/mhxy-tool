@@ -5,6 +5,7 @@ use tauri::{AppHandle, Manager};
 
 mod ai;
 mod cbg;
+mod cbg_pet;
 mod data_path;
 #[cfg(desktop)]
 mod desktop;

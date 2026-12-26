@@ -151,6 +151,39 @@ impl ToolRegistry {
                     access: ToolAccess::ReadOnly,
                 },
                 ToolDefinition {
+                    name: "cbg_get_pet_detail",
+                    description: "解析藏宝阁召唤兽商品链接并抓取完整属性（造型、等级、价格、在售/公示期、资质、成长、技能、特殊技能、灵性、赐福、内丹、装备等）。需已在设置中登录藏宝阁。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "url": { "type": "string", "description": "藏宝阁召唤兽商品链接（支持桌面端/移动端链接）" }
+                        },
+                        "required": ["url"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ReadOnly,
+                },
+                ToolDefinition {
+                    name: "cbg_analyze_pet_market",
+                    description: "检索藏宝阁同类在售与公示期召唤兽，按相似度匹配与 IQR 去噪算法评估市场价值（支持本服、全服及双维度对比）。需已在设置中登录藏宝阁。",
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {
+                            "url": { "type": "string", "description": "目标藏宝阁召唤兽商品链接" },
+                            "scope": {
+                                "type": "string",
+                                "enum": ["server", "all", "both"],
+                                "description": "比价范围：server(仅本服) / all(仅全服) / both(本服与全服双维度对比，默认)"
+                            },
+                            "server_id": { "type": "integer", "description": "可选，指定本服比价的服务器 ID；不传则优先使用设置中绑定的区服，其次使用链接所属区服" },
+                            "include_fair_show": { "type": "boolean", "description": "是否包含公示期样本，默认 true" }
+                        },
+                        "required": ["url"],
+                        "additionalProperties": false
+                    }),
+                    access: ToolAccess::ReadOnly,
+                },
+                ToolDefinition {
                     name: "add_todo",
                     description: "添加一条日历提醒事项或日历备注项（执行前会弹出确认卡片由用户确认）。",
                     parameters: json!({
@@ -549,10 +582,22 @@ impl ToolRegistry {
         name: &str,
         args: &Value,
     ) -> Result<Value, String> {
-        if name == "get_cbg_gold_price" {
-            let db = load_ledger(ctx.data_dir)?;
-            let app = app.ok_or_else(|| "当前环境不支持查询藏宝阁".to_string())?;
-            return exec_get_cbg_gold_price(app, &db, args).await;
+        match name {
+            "get_cbg_gold_price" => {
+                let db = load_ledger(ctx.data_dir)?;
+                let app = app.ok_or_else(|| "当前环境不支持查询藏宝阁".to_string())?;
+                return exec_get_cbg_gold_price(app, &db, args).await;
+            }
+            "cbg_get_pet_detail" => {
+                let app = app.ok_or_else(|| "当前环境不支持查询藏宝阁".to_string())?;
+                return exec_cbg_get_pet_detail(app, args).await;
+            }
+            "cbg_analyze_pet_market" => {
+                let db = load_ledger(ctx.data_dir)?;
+                let app = app.ok_or_else(|| "当前环境不支持查询藏宝阁".to_string())?;
+                return exec_cbg_analyze_pet_market(app, &db, args).await;
+            }
+            _ => {}
         }
         self.execute(ctx, name, args)
     }
@@ -1389,6 +1434,49 @@ async fn exec_get_cbg_gold_price(
         "totalPages": quote.total_pages,
         "fetchedAt": quote.fetched_at,
     }))
+}
+
+async fn exec_cbg_get_pet_detail(app: &AppHandle, args: &Value) -> Result<Value, String> {
+    let url = args
+        .get("url")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "缺少藏宝阁商品链接 url".to_string())?;
+    let detail = crate::cbg_pet::fetch_pet_detail(app, url).await?;
+    serde_json::to_value(detail).map_err(|e| e.to_string())
+}
+
+async fn exec_cbg_analyze_pet_market(
+    app: &AppHandle,
+    db: &LedgerDB,
+    args: &Value,
+) -> Result<Value, String> {
+    let url = args
+        .get("url")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "缺少藏宝阁商品链接 url".to_string())?;
+    let scope = match args.get("scope").and_then(|v| v.as_str()).unwrap_or("both") {
+        "server" => crate::cbg_pet::MarketScope::Server,
+        "all" => crate::cbg_pet::MarketScope::All,
+        _ => crate::cbg_pet::MarketScope::Both,
+    };
+    let local_server_id = args
+        .get("server_id")
+        .and_then(|v| v.as_u64())
+        .map(|n| n as u32)
+        .or_else(|| db.settings.cbg_server.as_ref().map(|s| s.id as u32));
+    let include_fair_show = args
+        .get("include_fair_show")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+
+    let report =
+        crate::cbg_pet::analyze_pet_market(app, url, scope, local_server_id, include_fair_show)
+            .await?;
+    serde_json::to_value(report).map_err(|e| e.to_string())
 }
 
 fn exec_get_character_profiles(db: &LedgerDB, args: &Value) -> Result<Value, String> {

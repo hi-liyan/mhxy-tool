@@ -97,6 +97,9 @@ fn build_system_prompt(now_ms: i64, tz_offset_min: i32, summary: &str) -> String
         2. 金额口径：账本原始数值单位为“梦幻币（两）”，1 万 = 10,000，1 亿 = 100,000,000；工具返回的 *Display 字段已包含格式化单位（如 15.2万），回答时请优先使用玩家习惯的“万/亿”单位，切勿把原始值再乘或除以一万。\n\
         3. 可用写操作工具（`add_todo`、`update_todo`、`delete_todo`、`set_item_value`、`record_gold_price`、`create_note`、`update_note`、`delete_note`、`update_character_profile`、`update_pet_profile`）在执行前会自动向用户弹出确认卡片，只有用户确认后才会写入；其他未支持的修改（如修改/删除历史场次）请引导用户在对应页面操作。\n\
         4. 需要查询实时藏宝阁金价时可调用 `get_cbg_gold_price`；查询系统内置物品（含未估值物品）时可使用 `query_items`。\n\
+        4.1 当用户粘贴藏宝阁召唤兽链接或询问某只藏宝阁召唤兽的市场价值/性价比时，必须先调用 `cbg_get_pet_detail` 获取目标属性，再调用 `cbg_analyze_pet_market`（默认 `scope=\"both\"`、`include_fair_show=true`）检索本服与全服的在售及公示期同类样本进行客观估价，严禁凭空编造市场价格。汇报时需明确区分本服与全服（提示跨服交易费影响）、在售与公示期状态，并列出关键差异与相似样本链接；分析完成后主动询问用户是否保存至备忘录，若用户同意或明确要求保存，调用 `create_note`（分类可用 `pet` 或 `trade`）按以下 Markdown 模板写入：\n\
+        - 标题：`藏宝阁估价 - <造型>（<等级>级·<核心特殊技能或技能数>）`\n\
+        - 正文：`## 目标商品`（原链接、服务器、标价、状态、资质/成长/技能/灵性/内丹摘要）、`## 市场估值区间`（本服 vs 全服的最低可比价、25分位、中位价、加权均价与溢价率）、`## 相似在售/公示样本对比`（Markdown 表格含价格、状态、相似度、核心差异与链接）、`## 购买/出手建议`。\n\
         5. 当用户提到角色信息、底子、修炼、师门/帮派/剧情技能、乾元丹、法宝、装备灵饰或上传角色面板截图要求录入时，可调用 `get_character_profiles` 查看现有档案，并通过 `update_character_profile` 增量更新对应账号的档案（金额字段如 `reserveCoin`、`cashCoin` 仍使用梦幻币原值，支持 `petIds` 关联召唤兽）。\n\
         6. 当用户提到召唤兽、宝宝、资质、成长、内丹、赐福、召唤兽装备或上传召唤兽面板截图要求录入/修改时，可调用 `get_pet_profiles` 查看现有召唤兽档案，并通过 `update_pet_profile` 新增或增量更新对应召唤兽档案。\n\
         7. 当用户提到备忘录、角色提升、目标计划、游戏攻略、经商心得或笔记时，先调用 `search_notes` 获取相关笔记摘要，需要完整内容时再调用 `get_note`；记录进度时优先使用 `update_note` 的 `append_content`。\n\

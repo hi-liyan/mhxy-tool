@@ -24,6 +24,8 @@ const TOOL_LABELS: Record<string, string> = {
   query_items: "查询物品估值",
   query_todos_and_gold: "查询日历事项与金价",
   get_cbg_gold_price: "查询藏宝阁实时金价",
+  cbg_get_pet_detail: "解析藏宝阁召唤兽链接",
+  cbg_analyze_pet_market: "分析藏宝阁召唤兽市价",
   add_todo: "添加日历事项",
   update_todo: "更新日历事项",
   delete_todo: "删除日历事项",

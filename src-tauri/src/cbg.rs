@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
 use crate::data_dir;
 
-const CBG_ORIGIN: &str = "https://xyq.cbg.163.com/";
+pub(crate) const CBG_ORIGIN: &str = "https://xyq.cbg.163.com/";
 const RECOMMD_ORIGIN: &str = "https://recommd.xyq.cbg.163.com/";
 const SERVER_LIST_URL: &str = "https://cbg-xyq.res.netease.com/js/server_list_data.js";
 const SESSION_FILE: &str = "cbg_session.json";
@@ -19,18 +19,18 @@ const LOGIN_LABEL: &str = "cbg-login";
 
 type Res<T> = Result<T, String>;
 
-fn err<E: std::fmt::Display>(prefix: &'static str) -> impl Fn(E) -> String {
+pub(crate) fn err<E: std::fmt::Display>(prefix: &'static str) -> impl Fn(E) -> String {
     move |e| format!("{prefix}: {e}")
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
 
-fn http(user_agent: &str) -> Res<reqwest::Client> {
+pub(crate) fn http(user_agent: &str) -> Res<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent(user_agent)
         .timeout(Duration::from_secs(15))
@@ -116,7 +116,7 @@ pub struct CbgSession {
     pub saved_at: u64,
 }
 
-fn load_session(app: &AppHandle) -> Res<Option<CbgSession>> {
+pub(crate) fn load_session(app: &AppHandle) -> Res<Option<CbgSession>> {
     let path = data_dir(app)?.join(SESSION_FILE);
     if !path.exists() {
         return Ok(None);
@@ -306,7 +306,7 @@ pub struct GoldQuote {
     pub fetched_at: u64,
 }
 
-fn as_u64(v: &serde_json::Value) -> Option<u64> {
+pub(crate) fn as_u64(v: &serde_json::Value) -> Option<u64> {
     v.as_u64()
         .or_else(|| v.as_f64().map(|f| f as u64))
         .or_else(|| v.as_str()?.parse().ok())
