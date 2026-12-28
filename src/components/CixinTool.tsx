@@ -145,10 +145,10 @@ const QUADRANT_META: Record<
   },
 };
 
-const STRATEGY_OPTIONS: readonly { value: StrategyMode; label: string }[] = [
-  { value: "speed", label: "速刷效率" },
-  { value: "win", label: "稳赢抢角" },
-  { value: "draw", label: "控平局" },
+const STRATEGY_OPTIONS: readonly { key: StrategyMode; label: string }[] = [
+  { key: "speed", label: "速刷效率" },
+  { key: "win", label: "稳赢抢角" },
+  { key: "draw", label: "控平局" },
 ];
 
 function getPositionType(r: number, c: number): PositionType {
