@@ -1299,7 +1299,7 @@ function VisionPanel({ active }: { active: boolean }) {
                   const ok = await confirm({
                     title: "清空对局日志",
                     message: `确定清空已采集的 ${matchLog.length} 条慈心渡鬼对局日志吗？`,
-                    confirmText: "清空",
+                    okText: "清空",
                     danger: true,
                   });
                   if (!ok) return;
