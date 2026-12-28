@@ -362,7 +362,7 @@ export async function renderReport(data: ReportData): Promise<Blob> {
   ctx.textAlign = "left";
   ctx.fillStyle = p.goldPale;
   ctx.font = `700 22px ${p.kai}`;
-  ctx.fillText("梦幻记账", textLeftX, hdrY + 34);
+  ctx.fillText("宣纸记账", textLeftX, hdrY + 34);
 
   const subBrand =
     opts.showServer && data.serverName ? `${data.serverName} · 刷本战报` : "多开刷本 · 战报海报";
@@ -624,7 +624,7 @@ export async function renderReport(data: ReportData): Promise<Blob> {
 
   // ⑧ 固定页脚（品牌署名 + 可选金价快照 + 生成时间）
   drawDivider(ctx, y, p.line, true);
-  const footParts = ["梦幻记账"];
+  const footParts = ["宣纸记账"];
   if (opts.showGoldPrice && data.goldPrice > 0) {
     footParts.push(`金价 1元=${fmtCoin(data.goldPrice)}`);
   }

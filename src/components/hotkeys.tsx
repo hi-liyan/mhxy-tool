@@ -5,7 +5,7 @@ import { DEFAULT_HOTKEYS, desktop } from "../storage";
 import { useUi } from "./ui";
 
 const ITEMS: { key: keyof Hotkeys; title: string; desc: string }[] = [
-  { key: "quickAdd", title: "显示 / 隐藏主窗口", desc: "一键呼出或收起梦幻记账主窗口" },
+  { key: "quickAdd", title: "显示 / 隐藏主窗口", desc: "一键呼出或收起宣纸记账主窗口" },
 ];
 
 const MODIFIER_CODES = /^(Control|Alt|Shift|Meta|OS)(Left|Right)?$/;

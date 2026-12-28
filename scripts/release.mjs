@@ -62,7 +62,7 @@ export function releaseNotes(version, previousTag, commits, repository) {
     const url = `https://github.com/${repository}/commit/${commit.hash}`;
     groups.get(group).push(`- ${escapeMarkdown(commit.subject)} ([${commit.hash.slice(0, 7)}](${url}))`);
   }
-  const lines = [`# 梦幻记账 v${version}`, '', '支持 Windows x86-64。可下载 EXE 或 MSI 安装包。', '',
+  const lines = [`# 宣纸记账 v${version}`, '', '支持 Windows x86-64。可下载 EXE 或 MSI 安装包。', '',
     previousTag ? `以下为 ${previousTag} 以来的全部 ${commits.length} 条提交。` : `首次发布，包含全部 ${commits.length} 条提交。`];
   for (const [title, entries] of groups) {
     if (entries.length) lines.push('', `## ${title}`, '', ...entries);

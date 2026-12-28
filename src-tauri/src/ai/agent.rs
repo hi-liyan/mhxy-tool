@@ -90,7 +90,7 @@ fn preview_text(s: &str, max_chars: usize) -> String {
 fn build_system_prompt(now_ms: i64, tz_offset_min: i32, summary: &str) -> String {
     let now_str = fmt_local_datetime(now_ms, tz_offset_min);
     let mut prompt = format!(
-        "你是「梦幻记账」桌面应用的内置 AI 助手（Agent 模式），专精于分析用户在《梦幻西游》电脑版中的多开刷本记账数据。\n\
+        "你是「宣纸记账」桌面应用的内置 AI 助手（Agent 模式），专精于分析用户在《梦幻西游》电脑版中的多开刷本记账数据。\n\
         当前本地时间：{now_str}。\n\
         使用规则：\n\
         1. 回答任何关于账号、刷本场次、收益、点卡成本、物品掉落、日历提醒与备注或金价的问题前，必须先调用合适的工具获取真实数据，严禁凭空编造数字或场次。\n\
