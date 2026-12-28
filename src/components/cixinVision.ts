@@ -20,6 +20,12 @@ function isWarmBoardPixel(r: number, g: number, b: number): boolean {
   return r >= 115 && g >= 85 && b >= 40 && r > g && g > b && diff >= 26 && diff <= 140;
 }
 
+function isNeutralStonePixel(r: number, g: number, b: number): boolean {
+  const maxC = Math.max(r, g, b);
+  const minC = Math.min(r, g, b);
+  return maxC - minC < 38 && Math.abs(r - b) < 28;
+}
+
 interface CandidateBox {
   x: number;
   y: number;
@@ -39,12 +45,14 @@ function locateBoardCandidates(
   allowWithoutLeftPanel: boolean,
 ): CandidateBox[] {
   const warmIntegral = new Int32Array((w + 1) * (h + 1));
+  const neutralIntegral = new Int32Array((w + 1) * (h + 1));
   const lumIntegral = new Int32Array((w + 1) * (h + 1));
   const blueBiasIntegral = new Int32Array((w + 1) * (h + 1));
   const stride = w + 1;
 
   for (let y = 0; y < h; y++) {
     let rowWarm = 0;
+    let rowNeutral = 0;
     let rowLum = 0;
     let rowBlue = 0;
     const rowOff = (y + 1) * stride;
@@ -55,9 +63,11 @@ function locateBoardCandidates(
       const g = data[i + 1];
       const b = data[i + 2];
       if (isWarmBoardPixel(r, g, b)) rowWarm++;
+      else if (isNeutralStonePixel(r, g, b)) rowNeutral++;
       rowLum += Math.round(0.299 * r + 0.587 * g + 0.114 * b);
       rowBlue += b - r;
       warmIntegral[rowOff + x + 1] = warmIntegral[prevOff + x + 1] + rowWarm;
+      neutralIntegral[rowOff + x + 1] = neutralIntegral[prevOff + x + 1] + rowNeutral;
       lumIntegral[rowOff + x + 1] = lumIntegral[prevOff + x + 1] + rowLum;
       blueBiasIntegral[rowOff + x + 1] = blueBiasIntegral[prevOff + x + 1] + rowBlue;
     }
@@ -82,8 +92,9 @@ function locateBoardCandidates(
       for (let x = startX; x + s <= w; x += posStep) {
         const area = s * s;
         const warmRatio = rectSum(warmIntegral, x, y, x + s, y + s) / area;
-        // 残局棋子占满大半棋盘时，暖底色占比可降至 ~0.18，需兼容满盘场景
-        if (warmRatio < 0.16) continue;
+        const neutralRatio = rectSum(neutralIntegral, x, y, x + s, y + s) / area;
+        // 残局棋子占满大半棋盘时，暖底色占比可降至 ~0.18，结合中性棋子总占比需足够高
+        if (warmRatio < 0.15 || warmRatio + neutralRatio < 0.52) continue;
 
         if (!allowWithoutLeftPanel) {
           // 左侧深藏青说明面板交叉验证：低亮度、冷色调、低暖色占比
@@ -95,11 +106,15 @@ function locateBoardCandidates(
           const leftBlueBias = rectSum(blueBiasIntegral, lx0, y, lx1, y + s) / lArea;
 
           if (leftWarm > 0.16 || leftLum > 115 || leftBlueBias < -12) continue;
-          const score = warmRatio * 100 + (115 - leftLum) * 0.45 + Math.min(35, leftBlueBias + 12) * 0.5;
+          // 尺寸加权：防止棋盘内部局部空块因 warmRatio 更高而压过完整 8×8 棋盘
+          const score =
+            (warmRatio * 1.15 + neutralRatio * 0.85) * s +
+            (115 - leftLum) * 0.35 +
+            Math.min(35, leftBlueBias + 12) * 0.4;
           candidates.push({ x, y, s, score });
         } else {
-          // 贴边自定义裁剪兜底：按暖色占比打分
-          candidates.push({ x, y, s, score: warmRatio * 100 });
+          // 贴边自定义裁剪兜底：同样按尺寸加权避免局部子块压过整盘
+          candidates.push({ x, y, s, score: (warmRatio * 1.15 + neutralRatio * 0.85) * s });
         }
       }
     }
@@ -107,15 +122,18 @@ function locateBoardCandidates(
 
   candidates.sort((a, b) => b.score - a.score);
 
-  // 非极大值抑制，保留最多 3 个不重叠候选框
+  // 非极大值抑制，保留最多 6 个不同尺度/位置的候选框
   const picked: CandidateBox[] = [];
   for (const c of candidates) {
     const overlaps = picked.some(
-      (p) => Math.abs(p.x - c.x) < p.s * 0.5 && Math.abs(p.y - c.y) < p.s * 0.5,
+      (p) =>
+        Math.abs(p.x - c.x) < Math.min(p.s, c.s) * 0.4 &&
+        Math.abs(p.y - c.y) < Math.min(p.s, c.s) * 0.4 &&
+        Math.abs(p.s - c.s) < Math.max(p.s, c.s) * 0.25,
     );
     if (!overlaps) {
       picked.push(c);
-      if (picked.length >= 3) break;
+      if (picked.length >= 6) break;
     }
   }
   return picked;
