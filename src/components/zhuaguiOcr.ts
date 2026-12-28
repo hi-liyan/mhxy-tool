@@ -347,6 +347,142 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
 }
 
 /**
+ * 双任务同框拆分解析：
+ * 当任务追踪栏同时包含「钟馗/小鬼」和「黑无常/鬼王/大鬼」时，按关键词切分成多段分别解析，
+ * 返回去重后的任务列表（每个 kind 最多保留置信度最高的一条）。
+ */
+export function parseGhostOcrTasks(rawText: string, profile: ZhuaguiOcrProfile): ParsedGhostResult[] {
+  const cleaned = rawText.replace(/\r/g, "").trim();
+  if (!cleaned) return [];
+
+  // 按换行或任务标题前瞻切段
+  const splitRegex = /(?=(?:钟馗|捉鬼|抓鬼|小鬼|黑无常|鬼王|大鬼|轮回司))/;
+  const rawSegments = cleaned
+    .split(splitRegex)
+    .map((s) => s.replace(/\s+/g, " ").trim())
+    .filter((s) => s.length >= 4);
+
+  const segments = rawSegments.length > 0 ? rawSegments : [cleaned.replace(/\s+/g, " ").trim()];
+  const bestByKind = new Map<GhostKind, ParsedGhostResult>();
+
+  for (const seg of segments) {
+    const parsed = parseGhostOcrText(seg, profile);
+    if (!parsed.kind || !parsed.mapId || parsed.x === null || parsed.y === null) continue;
+    const prev = bestByKind.get(parsed.kind);
+    if (!prev || parsed.confidence >= prev.confidence) {
+      bestByKind.set(parsed.kind, parsed);
+    }
+  }
+
+  if (bestByKind.size > 0) {
+    return [...bestByKind.values()];
+  }
+  // 兜底：若拆分后无完整匹配，尝试整段解析
+  const whole = parseGhostOcrText(cleaned, profile);
+  return whole.mapId && whole.x !== null && whole.y !== null ? [whole] : [];
+}
+
+export interface AiCalibrationPayload {
+  tasks: ParsedGhostResult[];
+  suggestedMode?: OcrPreprocessConfig["mode"];
+}
+
+/**
+ * 安全解析 AI 返回的 JSON 校准结果，校验地图与坐标边界，兼容包裹在 markdown 代码块中的文本。
+ */
+export function parseAiCalibrationResponse(rawReply: string): AiCalibrationPayload | null {
+  const stripped = rawReply
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "")
+    .trim();
+  const start = stripped.indexOf("{");
+  const end = stripped.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+
+  let json: Record<string, unknown>;
+  try {
+    json = JSON.parse(stripped.slice(start, end + 1)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  const rawTasks = Array.isArray(json.tasks) ? json.tasks : [];
+  const tasks: ParsedGhostResult[] = [];
+  for (const item of rawTasks) {
+    if (!item || typeof item !== "object") continue;
+    const t = item as Record<string, unknown>;
+    const mapName = typeof t.mapName === "string" ? t.mapName.trim() : "";
+    const matchedMap = ZHUAGUI_MAP_LIST.find(
+      (m) => m.name === mapName || m.aliases.includes(mapName),
+    );
+    if (!matchedMap) continue;
+    const x = Math.round(Number(t.x));
+    const y = Math.round(Number(t.y));
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > matchedMap.width || y > matchedMap.height) {
+      continue;
+    }
+    const kind: GhostKind =
+      t.kind === "big" ? "big" : t.kind === "small" ? "small" : matchedMap.ghostKinds[0] ?? "small";
+    const archRaw = typeof t.archetype === "string" ? t.archetype : "unknown";
+    const archetype: GhostArchetypeId = GHOST_ARCHETYPE_LIST.some((g) => g.id === archRaw)
+      ? (archRaw as GhostArchetypeId)
+      : "unknown";
+    const roundNum = Number(t.round);
+    const round = Number.isFinite(roundNum) && roundNum >= 1 && roundNum <= 10 ? Math.round(roundNum) : null;
+    tasks.push({
+      kind,
+      mapId: matchedMap.id,
+      x,
+      y,
+      usedEye: Boolean(t.usedEye),
+      archetype,
+      round,
+      confidence: 0.9,
+      rawText: "",
+      rawMapToken: typeof t.rawMapToken === "string" ? t.rawMapToken.trim() : undefined,
+    });
+  }
+
+  const mode = json.suggestedMode;
+  const suggestedMode: OcrPreprocessConfig["mode"] | undefined =
+    mode === "raw" || mode === "contrast" || mode === "yellow_text" ? mode : undefined;
+
+  return { tasks, suggestedMode };
+}
+
+/**
+ * 将 AI 校准结果沉淀进本地 profile（标记为 ai_candidate，用户确认准确后升级 verified 不再调 AI）。
+ */
+export function applyAiCalibrationToProfile(
+  profile: ZhuaguiOcrProfile,
+  payload: AiCalibrationPayload,
+): ZhuaguiOcrProfile {
+  let next = profile;
+  for (const t of payload.tasks) {
+    if (t.mapId && t.rawMapToken) {
+      next = learnFromCorrection(next, {
+        rawMapToken: t.rawMapToken,
+        correctedMapId: t.mapId,
+        source: "ai",
+      });
+    }
+  }
+  if (payload.suggestedMode && payload.suggestedMode !== next.preprocess.mode) {
+    next = {
+      ...next,
+      preprocess: {
+        ...next.preprocess,
+        mode: payload.suggestedMode,
+        state: "ai_candidate",
+      },
+      updatedAt: Date.now(),
+    };
+  }
+  return next;
+}
+
+/**
  * 将用户的手动修正或 AI 校准结果沉淀到本地 profile（关掉 AI 永久生效）。
  */
 export function learnFromCorrection(

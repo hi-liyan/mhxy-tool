@@ -289,6 +289,7 @@ pub fn run() {
             zhuagui::zhuagui_save_log,
             zhuagui::zhuagui_load_ocr_profile,
             zhuagui::zhuagui_save_ocr_profile,
+            zhuagui::zhuagui_ai_calibrate,
             cixin_watcher::cixin_pick_dir,
             cixin_watcher::cixin_resolve_dirs,
             cixin_watcher::cixin_watch_start,

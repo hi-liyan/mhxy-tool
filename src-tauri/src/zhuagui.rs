@@ -64,6 +64,53 @@ pub fn zhuagui_save_ocr_profile(app: AppHandle, json: String) -> Result<(), Stri
     write_json_atomic(&path, &json, "抓鬼 OCR 经验文件")
 }
 
+/// 复用现有 AI 助手供应商，对低置信度的「任务栏裁剪小图 + OCR 原文」做单次多模态校准。
+/// 仅返回模型输出的 JSON 文本，不保存任何截图，不接触游戏进程。
+#[tauri::command]
+pub async fn zhuagui_ai_calibrate(
+    app: AppHandle,
+    image_data_url: String,
+    ocr_text: String,
+) -> Result<String, String> {
+    let dir = crate::data_dir(&app)?;
+    let cfg = crate::ai::config::load_config(&dir)?;
+    let system_prompt = concat!(
+        "你是梦幻西游抓鬼任务栏 OCR 校准器。",
+        "请对比用户提供的任务栏裁剪图片与本地 OCR 原文，只输出一个合法 JSON 对象，不要 markdown 代码块或多余解释。",
+        "字段如下：",
+        "{\"tasks\":[{\"kind\":\"small|big\",\"mapName\":\"标准中文地图名\",\"x\":数字,\"y\":数字,",
+        "\"archetype\":\"mamian|niutou|jiangshi|yegui|kulou|variant|unknown\",",
+        "\"usedEye\":true|false,\"round\":1到10的整数或null,\"rawMapToken\":\"OCR认错的原地名片段或空字符串\"}],",
+        "\"suggestedMode\":\"raw|contrast|yellow_text\"}"
+    );
+    let user_text = format!(
+        "本地 Windows OCR 原文：\n{}\n\n请以图片为准校准并输出 JSON。",
+        ocr_text.trim()
+    );
+    let images = if image_data_url.trim().starts_with("data:image/") {
+        vec![crate::ai::sessions::AiImage {
+            id: "zg-crop".to_string(),
+            name: "task-crop.png".to_string(),
+            data_url: image_data_url.trim().to_string(),
+        }]
+    } else {
+        Vec::new()
+    };
+    let messages = vec![crate::ai::provider::ProviderMessage::User {
+        text: user_text,
+        images,
+    }];
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("创建网络客户端失败: {e}"))?;
+    let (_tx, mut rx) = tokio::sync::watch::channel(false);
+    let resp =
+        crate::ai::provider::stream_chat(&client, &cfg, system_prompt, &messages, &[], &mut rx, |_| {})
+            .await?;
+    Ok(resp.text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

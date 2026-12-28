@@ -27,10 +27,13 @@ import {
 import { ZhuaguiMapCanvas } from "./ZhuaguiMapCanvas";
 import {
   DEFAULT_OCR_PROFILE,
+  applyAiCalibrationToProfile,
   learnFromCorrection,
   markRuleFlagged,
   markRuleVerified,
   normalizeOcrProfile,
+  parseAiCalibrationResponse,
+  parseGhostOcrTasks,
   parseGhostOcrText,
   preprocessCropForOcr,
   shouldInvokeAiCalibration,
@@ -80,6 +83,7 @@ export function ZhuaguiTool() {
   const [obsScenes, setObsScenes] = useState<ObsSceneItem[]>([]);
   const [obsConnecting, setObsConnecting] = useState(false);
   const [obsConnected, setObsConnected] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
   const [ocrDebug, setOcrDebug] = useState<{ raw: string; preview: string; conf: number; rawMapToken?: string; needAi?: boolean } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [logFilter, setLogFilter] = useState<"all" | "small" | "big">("all");
@@ -102,6 +106,9 @@ export function ZhuaguiTool() {
   const lastSigRef = useRef<string>("");
   const lastConfirmRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
   const ocrBusyRef = useRef(false);
+  const aiBusyRef = useRef(false);
+  const lastAiAtRef = useRef(0);
+  const lastAiRawRef = useRef("");
   const ocrProfileRef = useRef(ocrProfile);
   ocrProfileRef.current = ocrProfile;
   const prefsRef = useRef(prefs);
@@ -295,6 +302,63 @@ export function ZhuaguiTool() {
     [],
   );
 
+  const runAiCalibration = useCallback(
+    async (previewDataUrl: string, rawText: string, manual: boolean) => {
+      if (!zhuagui.available) {
+        if (manual) toast("AI 校准仅桌面端可用", "err");
+        return;
+      }
+      if (aiBusyRef.current) return;
+      const now = Date.now();
+      if (!manual) {
+        if (now - lastAiAtRef.current < 15000) return;
+        if (rawText && rawText === lastAiRawRef.current) return;
+      }
+      aiBusyRef.current = true;
+      lastAiAtRef.current = now;
+      lastAiRawRef.current = rawText;
+      setAiBusy(true);
+      try {
+        const reply = await zhuagui.aiCalibrate(previewDataUrl, rawText);
+        const parsed = parseAiCalibrationResponse(reply);
+        if (!parsed || parsed.tasks.length === 0) {
+          if (manual) toast("AI 未能从当前图片解析出有效抓鬼任务", "err");
+          return;
+        }
+        for (const t of parsed.tasks) {
+          if (!t.mapId || t.x === null || t.y === null || !t.kind) continue;
+          const prev = t.kind === "small" ? smallRef.current : bigRef.current;
+          const nextTask: ActiveGhostTask = {
+            kind: t.kind,
+            mapId: t.mapId,
+            x: t.x,
+            y: t.y,
+            usedEye: t.usedEye,
+            archetype: t.archetype !== "unknown" ? t.archetype : prev?.archetype ?? "unknown",
+            round: t.round ?? prev?.round ?? 1,
+            acceptedAt: prev && prev.mapId === t.mapId ? prev.acceptedAt : Date.now(),
+            hintX: t.usedEye ? prev?.hintX ?? prev?.x : undefined,
+            hintY: t.usedEye ? prev?.hintY ?? prev?.y : undefined,
+            source: "ai",
+            rawText,
+          };
+          if (t.kind === "small") setSmallGhost(nextTask);
+          else setBigGhost(nextTask);
+        }
+        const nextProf = applyAiCalibrationToProfile(ocrProfileRef.current, parsed);
+        await persistProfile(nextProf);
+        setStatusText(`AI 校准完成：已更新 ${parsed.tasks.length} 条任务并沉淀经验`);
+        toast(`AI 校准成功（更新 ${parsed.tasks.length} 条任务，请确认准确以锁定毕业）`);
+      } catch (e) {
+        if (manual) toast(`AI 校准失败：${String(e)}`, "err");
+      } finally {
+        aiBusyRef.current = false;
+        setAiBusy(false);
+      }
+    },
+    [persistProfile, toast],
+  );
+
   const runOcrOnDataUrl = useCallback(
     async (dataUrl: string, fromLive: boolean) => {
       if (ocrBusyRef.current) return;
@@ -310,23 +374,28 @@ export function ZhuaguiTool() {
         }
         lastSigRef.current = signature;
         const text = await cixin.ocrHud(pngBase64);
-        const parsed = parseGhostOcrText(text, ocrProfileRef.current);
-        const needAi = shouldInvokeAiCalibration(parsed, ocrProfileRef.current);
+        const multiTasks = parseGhostOcrTasks(text, ocrProfileRef.current);
+        const primary = multiTasks[0] ?? parseGhostOcrText(text, ocrProfileRef.current);
+        const needAi = multiTasks.length === 0 || shouldInvokeAiCalibration(primary, ocrProfileRef.current);
         setOcrDebug({
           raw: text || "(未识别到文字)",
           preview: previewDataUrl,
-          conf: parsed.confidence,
-          rawMapToken: parsed.rawMapToken,
+          conf: primary.confidence,
+          rawMapToken: primary.rawMapToken,
           needAi,
         });
-        if (parsed.confidence >= 0.7 && parsed.mapId && parsed.x !== null && parsed.y !== null) {
-          applyParsedTask(parsed, fromLive);
-        } else if (!fromLive && text) {
-          setStatusText(
-            prefsRef.current.aiAssistEnabled && needAi
-              ? `OCR 置信度偏低（${Math.round(parsed.confidence * 100)}%），已标记待 AI 校准或手动修正。`
-              : `OCR 置信度偏低（${Math.round(parsed.confidence * 100)}%），可手动修正沉淀经验。`,
-          );
+        let applied = 0;
+        for (const t of multiTasks) {
+          if (t.confidence >= 0.7 && t.mapId && t.x !== null && t.y !== null) {
+            applyParsedTask(t, fromLive);
+            applied += 1;
+          }
+        }
+        if (needAi && prefsRef.current.aiAssistEnabled && text.trim()) {
+          // 异步旁路 AI 校准，不阻塞本地流程
+          void runAiCalibration(previewDataUrl, text, false);
+        } else if (!fromLive && text && applied === 0) {
+          setStatusText(`OCR 置信度偏低（${Math.round(primary.confidence * 100)}%），可点 AI 校准或手动修正。`);
         }
       } catch (e) {
         if (!fromLive) toast(`识别失败：${String(e)}`, "err");
@@ -334,7 +403,7 @@ export function ZhuaguiTool() {
         ocrBusyRef.current = false;
       }
     },
-    [applyParsedTask, toast],
+    [applyParsedTask, runAiCalibration, toast],
   );
 
   // 7. 实时共享（桌面端复用 cixin_capture；浏览器降级 getDisplayMedia）
@@ -760,6 +829,115 @@ export function ZhuaguiTool() {
             </div>
           </div>
           <div className="zg-settings-row">
+            <span className="zg-settings-label">参数微调：</span>
+            <div className="zg-sliders">
+              <label className="zg-slider-item">
+                <span>阈值 {ocrProfile.preprocess.threshold}</span>
+                <input
+                  type="range"
+                  min={60}
+                  max={245}
+                  step={5}
+                  value={ocrProfile.preprocess.threshold}
+                  onChange={(e) => updatePreprocess({ threshold: Number(e.target.value) })}
+                />
+              </label>
+              <label className="zg-slider-item">
+                <span>对比度 {ocrProfile.preprocess.contrast.toFixed(2)}</span>
+                <input
+                  type="range"
+                  min={1}
+                  max={2.5}
+                  step={0.05}
+                  value={ocrProfile.preprocess.contrast}
+                  onChange={(e) => updatePreprocess({ contrast: Number(e.target.value) })}
+                />
+              </label>
+            </div>
+          </div>
+          <div className="zg-settings-row">
+            <span className="zg-settings-label">任务栏裁剪框：</span>
+            <div className="zg-crop-box">
+              <div className="zg-chip-group">
+                <button
+                  type="button"
+                  className="zg-chip"
+                  onClick={() => setPrefs((p) => ({ ...p, cropRect: { x: 0.72, y: 0.16, w: 0.27, h: 0.34 } }))}
+                >
+                  右上默认
+                </button>
+                <button
+                  type="button"
+                  className="zg-chip"
+                  onClick={() => setPrefs((p) => ({ ...p, cropRect: { x: 0.01, y: 0.16, w: 0.27, h: 0.38 } }))}
+                >
+                  左侧任务栏
+                </button>
+                <button
+                  type="button"
+                  className="zg-chip"
+                  onClick={() => setPrefs((p) => ({ ...p, cropRect: { x: 0.55, y: 0.12, w: 0.44, h: 0.5 } }))}
+                >
+                  右半屏宽框
+                </button>
+              </div>
+              <div className="zg-sliders">
+                <label className="zg-slider-item">
+                  <span>左 X {Math.round(prefs.cropRect.x * 100)}%</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={0.9}
+                    step={0.01}
+                    value={prefs.cropRect.x}
+                    onChange={(e) =>
+                      setPrefs((p) => ({ ...p, cropRect: { ...p.cropRect, x: Number(e.target.value) } }))
+                    }
+                  />
+                </label>
+                <label className="zg-slider-item">
+                  <span>上 Y {Math.round(prefs.cropRect.y * 100)}%</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={0.9}
+                    step={0.01}
+                    value={prefs.cropRect.y}
+                    onChange={(e) =>
+                      setPrefs((p) => ({ ...p, cropRect: { ...p.cropRect, y: Number(e.target.value) } }))
+                    }
+                  />
+                </label>
+                <label className="zg-slider-item">
+                  <span>宽 W {Math.round(prefs.cropRect.w * 100)}%</span>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.01}
+                    value={prefs.cropRect.w}
+                    onChange={(e) =>
+                      setPrefs((p) => ({ ...p, cropRect: { ...p.cropRect, w: Number(e.target.value) } }))
+                    }
+                  />
+                </label>
+                <label className="zg-slider-item">
+                  <span>高 H {Math.round(prefs.cropRect.h * 100)}%</span>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.01}
+                    value={prefs.cropRect.h}
+                    onChange={(e) =>
+                      setPrefs((p) => ({ ...p, cropRect: { ...p.cropRect, h: Number(e.target.value) } }))
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+          <div className="zg-settings-row">
             <span className="zg-settings-label">参数状态：</span>
             <span className="muted">
               当前预处理参数来源于 zhuagui_ocr_profile.json（状态：{ocrProfile.preprocess.state ?? "default"}）。确认准确后不再调 AI；标记不准后下次继续 AI 校准。
@@ -931,6 +1109,14 @@ export function ZhuaguiTool() {
                   }}
                 >
                   ✗ 不准确，待重校
+                </button>
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  disabled={aiBusy}
+                  onClick={() => void runAiCalibration(ocrDebug.preview, ocrDebug.raw, true)}
+                >
+                  {aiBusy ? "AI 校准中…" : "立即 AI 校准"}
                 </button>
               </div>
             </div>

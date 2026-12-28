@@ -845,4 +845,8 @@ export const zhuagui = {
     }
     return invoke<void>("zhuagui_save_ocr_profile", { json });
   },
+  aiCalibrate: async (imageDataUrl: string, ocrText: string): Promise<string> => {
+    requireTauri("AI 校准");
+    return invoke<string>("zhuagui_ai_calibrate", { imageDataUrl, ocrText });
+  },
 };
