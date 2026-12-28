@@ -17,6 +17,16 @@ import {
 } from "./cixinEngine";
 import { parseHudOcrText, recognizeBoardFromImageData, recognizeBoardFromSource, type VisionResult } from "./cixinVision";
 import {
+  buildMatchLogEntry,
+  clearMatchLog,
+  downloadMatchLogJsonl,
+  loadMatchLog,
+  loadMatchLogEnabled,
+  saveMatchLog,
+  saveMatchLogEnabled,
+  type CixinMatchLogEntry,
+} from "./cixinMatchLog";
+import {
   CIXIN_EV,
   loadSavedCixinDirs,
   loadSavedCixinPrefs,
@@ -224,7 +234,7 @@ function shortDirLabel(dirs: string[]): string {
  * 独立 Tab：识图推荐（保持常驻挂载，切换其他 Tab 时不丢失当前盘面、监听与位置记忆）
  */
 function VisionPanel({ active }: { active: boolean }) {
-  const { toast } = useUi();
+  const { toast, confirm } = useUi();
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
   const [boardState, setBoardState] = useState<BoardState>(() => createInitialBoard());
   const [hasRecognized, setHasRecognized] = useState(false);
@@ -242,9 +252,16 @@ function VisionPanel({ active }: { active: boolean }) {
   const [pickerSelectedId, setPickerSelectedId] = useState<string>("");
   const [pickerLoading, setPickerLoading] = useState(false);
   const [currentLocation, setCurrentLocation] = useState<CurrentLocation | null>(null);
+  const [logEnabled, setLogEnabled] = useState<boolean>(() => loadMatchLogEnabled());
+  const [matchLog, setMatchLog] = useState<CixinMatchLogEntry[]>(() => loadMatchLog());
   const [statusMsg, setStatusMsg] = useState<string>("开局参考 · 选择画面开始或按 Ctrl+V 粘贴");
   const lastBoardHashRef = useRef<string>("");
   const prevBoardRef = useRef<BoardState | null>(null);
+  const lastTop1Ref = useRef<string | null>(null);
+  const logEnabledRef = useRef(logEnabled);
+  useEffect(() => {
+    logEnabledRef.current = logEnabled;
+  }, [logEnabled]);
   const lastRecognizedAtRef = useRef<number>(0);
   const processSeqRef = useRef<number>(0);
   const activeSourceRef = useRef<CixinCaptureSource | null>(null);
@@ -333,6 +350,8 @@ function VisionPanel({ active }: { active: boolean }) {
       const now = Date.now();
       // 超过 10 分钟无新识图，视为新一轮活动，自动清理旧位置记忆
       const expired = lastRecognizedAtRef.current > 0 && now - lastRecognizedAtRef.current > 10 * 60 * 1000;
+      const prevBoardBefore = expired ? null : prevBoardRef.current;
+      const prevLocBefore = expired ? null : currentLocation;
       let nextLoc = expired ? null : currentLocation;
       if (expired) {
         prevBoardRef.current = null;
@@ -357,11 +376,29 @@ function VisionPanel({ active }: { active: boolean }) {
           source: "ocr_hud",
         };
         setCurrentLocation(nextLoc);
-      } else if (prevBoardRef.current && boardChanged) {
-        const inferred = inferLocationFromBoardDiff(prevBoardRef.current, res.board);
+      } else if (prevBoardBefore && boardChanged) {
+        const inferred = inferLocationFromBoardDiff(prevBoardBefore, res.board);
         if (inferred !== undefined) {
           nextLoc = inferred;
           setCurrentLocation(inferred);
+        }
+      }
+      if (logEnabledRef.current && prevBoardBefore && boardChanged) {
+        const entry = buildMatchLogEntry({
+          ts: now,
+          prevBoard: prevBoardBefore,
+          nextBoard: res.board,
+          prevLoc: prevLocBefore,
+          ocrLoc: hudLoc ? { mapId: hudLoc.mapId, x: hudLoc.x, y: hudLoc.y } : null,
+          strategy,
+          recommendedTop1: lastTop1Ref.current,
+        });
+        if (entry) {
+          setMatchLog((prev) => {
+            const next = [...prev, entry].slice(-600);
+            saveMatchLog(next);
+            return next;
+          });
         }
       }
       lastRecognizedAtRef.current = now;
@@ -370,6 +407,7 @@ function VisionPanel({ active }: { active: boolean }) {
       setHasRecognized(true);
 
       const nextEngine = recommendMoves(res.board, strategy, prefs, nextLoc);
+      lastTop1Ref.current = nextEngine.recommendations[0]?.label ?? null;
       if (nextEngine.recommendations.length > 0) {
         setSelectedIdx(nextEngine.recommendations[0].idx);
       }
@@ -1004,6 +1042,51 @@ function VisionPanel({ active }: { active: boolean }) {
               ))}
             </select>
           </label>
+          <label className="cixin-check" title="开启后自动记录每回合前后盘面与落点到本地（仅存浏览器存储，不写入记账数据）">
+            <input
+              type="checkbox"
+              checked={logEnabled}
+              onChange={(e) => {
+                const v = e.target.checked;
+                setLogEnabled(v);
+                saveMatchLogEnabled(v);
+                toast(v ? "已开启对局日志采集" : "已暂停对局日志采集");
+              }}
+            />
+            <span>记录日志{matchLog.length > 0 ? `(${matchLog.length})` : ""}</span>
+          </label>
+          {matchLog.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  downloadMatchLogJsonl(matchLog);
+                  toast(`已导出 ${matchLog.length} 条对局日志`);
+                }}
+              >
+                导出日志
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: "清空对局日志",
+                    message: `确定清空已采集的 ${matchLog.length} 条慈心渡鬼对局日志吗？`,
+                    confirmText: "清空",
+                    danger: true,
+                  });
+                  if (!ok) return;
+                  clearMatchLog();
+                  setMatchLog([]);
+                  toast("已清空对局日志");
+                }}
+              >
+                清空日志
+              </button>
+            </>
+          )}
           <div className="cixin-prefs-right">
             <button
               type="button"
