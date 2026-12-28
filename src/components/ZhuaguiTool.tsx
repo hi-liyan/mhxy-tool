@@ -131,6 +131,7 @@ export function ZhuaguiTool() {
   const aiBusyRef = useRef(false);
   const lastAiAtRef = useRef(0);
   const lastAiRawRef = useRef("");
+  const lastEmptySampleAtRef = useRef(0);
   const skippedCountRef = useRef(0);
   const skippedFlushAtRef = useRef(Date.now());
   const sampleSeqRef = useRef(0);
@@ -378,10 +379,10 @@ export function ZhuaguiTool() {
     [persistLog, toast],
   );
 
-  // 6. OCR 图像识别入口（含像素差异过滤与同框双任务独立两帧确认）
+  // 6. OCR 图像识别入口（含像素差异过滤与同框双任务独立两帧确认），返回是否实际更新了任务
   const applyParsedTask = useCallback(
-    (parsed: ReturnType<typeof parseGhostOcrText>, fromLive: boolean) => {
-      if (!parsed.mapId || parsed.x === null || parsed.y === null || !parsed.kind) return;
+    (parsed: ReturnType<typeof parseGhostOcrText>, fromLive: boolean): boolean => {
+      if (!parsed.mapId || parsed.x === null || parsed.y === null || !parsed.kind) return false;
       const prev = parsed.kind === "small" ? smallRef.current : bigRef.current;
       const nextArchetype = parsed.archetype !== "unknown" ? parsed.archetype : prev?.archetype ?? "unknown";
       const nextRound = parsed.round ?? prev?.round ?? 1;
@@ -395,7 +396,7 @@ export function ZhuaguiTool() {
         if (prev && prev.mapId === parsed.mapId && prev.x === parsed.x && prev.y === parsed.y && prev.usedEye === nextUsedEye && prev.archetype === nextArchetype && prev.round === nextRound) {
           lastConfirmRef.current[parsed.kind] = { key: dedupeKey, count: 2 };
           pendingConfirmRef.current[parsed.kind] = false;
-          return;
+          return false;
         }
         const entry = lastConfirmRef.current[parsed.kind];
         const nextCount = entry.key === dedupeKey ? entry.count + 1 : 1;
@@ -403,7 +404,7 @@ export function ZhuaguiTool() {
         // 连续 2 帧一致才更新，防止单帧动画/遮挡错字误触发坐标跳变或误判开眼
         if (nextCount < 2) {
           pendingConfirmRef.current[parsed.kind] = true;
-          return;
+          return false;
         }
         pendingConfirmRef.current[parsed.kind] = false;
       } else {
@@ -428,6 +429,7 @@ export function ZhuaguiTool() {
       if (parsed.kind === "small") setSmallGhost(nextTask);
       else setBigGhost(nextTask);
       setStatusText(`OCR 识别：${ZHUAGUI_MAPS[parsed.mapId].name}(${parsed.x}, ${parsed.y})`);
+      return true;
     },
     [],
   );
@@ -453,6 +455,11 @@ export function ZhuaguiTool() {
         const reply = await zhuagui.aiCalibrate(previewDataUrl, rawText);
         const parsed = parseAiCalibrationResponse(reply);
         if (!parsed || parsed.tasks.length === 0) {
+          const sampleFile =
+            prefsRef.current.autoSaveSamples && zhuagui.available
+              ? await saveCropSample("ai_fail", previewDataUrl, { rawText, reply, manual })
+              : null;
+          emitEvent("ai_calibrate", { ok: false, manual, taskCount: 0, sampleFile });
           if (manual) toast("AI 未能从当前图片解析出有效抓鬼任务", "err");
           return;
         }
@@ -478,16 +485,30 @@ export function ZhuaguiTool() {
         }
         const nextProf = applyAiCalibrationToProfile(ocrProfileRef.current, parsed);
         await persistProfile(nextProf);
+        const sampleFile =
+          prefsRef.current.autoSaveSamples && zhuagui.available
+            ? await saveCropSample("ai_ok", previewDataUrl, {
+                rawText,
+                tasks: parsed.tasks,
+                manual,
+              })
+            : null;
+        emitEvent("ai_calibrate", { ok: true, manual, taskCount: parsed.tasks.length, sampleFile });
         setStatusText(`AI 校准完成：已更新 ${parsed.tasks.length} 条任务并沉淀经验`);
         toast(`AI 校准成功（更新 ${parsed.tasks.length} 条任务，请确认准确以锁定毕业）`);
       } catch (e) {
+        const sampleFile =
+          prefsRef.current.autoSaveSamples && zhuagui.available
+            ? await saveCropSample("ai_fail", previewDataUrl, { rawText, error: String(e), manual })
+            : null;
+        emitEvent("ai_calibrate", { ok: false, manual, error: String(e), sampleFile });
         if (manual) toast(`AI 校准失败：${String(e)}`, "err");
       } finally {
         aiBusyRef.current = false;
         setAiBusy(false);
       }
     },
-    [persistProfile, toast],
+    [emitEvent, persistProfile, saveCropSample, toast],
   );
 
   const runOcrOnDataUrl = useCallback(
@@ -528,12 +549,21 @@ export function ZhuaguiTool() {
           needAi,
         });
         let sampleFile: string | null = null;
-        if (needAi && prefsRef.current.autoSaveSamples && zhuagui.available && text.trim()) {
-          sampleFile = await saveCropSample("ocr_low", previewDataUrl, {
-            rawText: text,
-            confidence: primary.confidence,
-            preprocess: ocrProfileRef.current.preprocess,
-          });
+        if (prefsRef.current.autoSaveSamples && zhuagui.available) {
+          if (needAi && text.trim()) {
+            sampleFile = await saveCropSample("ocr_low", previewDataUrl, {
+              rawText: text,
+              confidence: primary.confidence,
+              preprocess: ocrProfileRef.current.preprocess,
+            });
+          } else if (!text.trim() && (!fromLive || Date.now() - lastEmptySampleAtRef.current >= 10000)) {
+            lastEmptySampleAtRef.current = Date.now();
+            sampleFile = await saveCropSample("ocr_empty", previewDataUrl, {
+              rawText: "",
+              confidence: 0,
+              preprocess: ocrProfileRef.current.preprocess,
+            });
+          }
         }
         emitEvent("ocr_attempt", {
           ocrMs,
@@ -545,11 +575,20 @@ export function ZhuaguiTool() {
           droppedReason: multiTasks.length === 0 ? "no_valid_task" : null,
         });
         let applied = 0;
+        let updatedAny = false;
         for (const t of multiTasks) {
           if (t.confidence >= 0.7 && t.mapId && t.x !== null && t.y !== null) {
-            applyParsedTask(t, fromLive);
+            if (applyParsedTask(t, fromLive)) updatedAny = true;
             applied += 1;
           }
+        }
+        if (updatedAny && prefsRef.current.autoSaveSamples && zhuagui.available) {
+          const okSample = await saveCropSample("task_ok", previewDataUrl, {
+            rawText: text,
+            tasks: multiTasks.map((t) => ({ kind: t.kind, mapId: t.mapId, x: t.x, y: t.y, usedEye: t.usedEye })),
+            preprocess: ocrProfileRef.current.preprocess,
+          });
+          emitEvent("task_applied", { taskCount: applied, sampleFile: okSample });
         }
         // 战斗伤害采集管线（按精确率优先 + 4 道防串台硬防线）
         if (prefsRef.current.combatCaptureEnabled && prefsRef.current.unitProfiles.length > 0 && text.trim()) {
