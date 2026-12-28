@@ -472,7 +472,9 @@ function VisionPanel({ active }: { active: boolean }) {
     if (!ctx) return;
     ctx.drawImage(source, 0, 0, w, h);
     const res = recognizeBoardFromImageData(ctx.getImageData(0, 0, w, h));
-    if (!res.found || !res.board) return;
+    // 实时捕获模式下过滤无合法落点的误识别帧（如白屏/浅色网页/弹窗动画），保留上一轮有效推荐
+    if (!res.found || !res.board || res.reason) return;
+    if (res.confidence < 0.55) return;
 
     // 第 3 层：仅盘面哈希变化时才更新状态并调用 1 次 HUD OCR
     if (res.board.join("") === lastBoardHashRef.current) return;

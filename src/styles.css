@@ -4240,22 +4240,26 @@ nav button.active {
 .quick-pad-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
+  gap: 4px;
+  padding: 5px 6px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
-  font-size: 12px;
+  font-size: 11px;
+  flex-wrap: nowrap;
 }
 .quick-pad-title {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-weight: 600;
   margin-right: auto;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .quick-pad-modes {
   display: inline-flex;
   gap: 2px;
+  flex-shrink: 0;
 }
 .quick-pad-modes button,
 .quick-pad-btn {
@@ -4264,8 +4268,11 @@ nav button.active {
   color: var(--text);
   border-radius: 4px;
   font-size: 11px;
-  padding: 2px 6px;
+  padding: 2px 5px;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.3;
 }
 .quick-pad-modes button.active {
   background: var(--red);
