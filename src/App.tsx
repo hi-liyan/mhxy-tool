@@ -9,13 +9,13 @@ import { fmtClock, fmtCoin, parseDateKey, sessionStats, sessionDuration, startOf
 import { profitTone, useUi } from "./components/ui";
 import SessionPage from "./pages/SessionPage";
 import HistoryPage from "./pages/HistoryPage";
-import CalendarPage from "./pages/CalendarPage";
 import AnalysisPage from "./pages/AnalysisPage";
 import ItemsPage from "./pages/ItemsPage";
 import CharactersPage from "./pages/CharactersPage";
 import PetsPage from "./pages/PetsPage";
 import NotesPage from "./pages/NotesPage";
 import ToolsPage from "./pages/ToolsPage";
+import type { ToolKey } from "./toolsRegistry";
 import AiPage from "./pages/AiPage";
 import SettingsPage, { type SettingsTab } from "./pages/SettingsPage";
 import { useDesktop } from "./useDesktop";
@@ -24,9 +24,8 @@ import { FirstLoginMergeModal, formatSyncStatusLabel } from "./components/CloudS
 import { UpdateModal, useAppUpdater } from "./components/UpdateModal";
 
 const PAGES = [
-  { key: "session", label: "开刷" },
+  { key: "session", label: "总览" },
   { key: "history", label: "历史记录" },
-  { key: "calendar", label: "日历" },
   { key: "analysis", label: "统计分析" },
   { key: "items", label: "物品库" },
   { key: "characters", label: "角色档案" },
@@ -56,6 +55,7 @@ export default function App() {
   const active = db.sessions.find((s) => s.endAt === null);
   const [focusSessionId, setFocusSessionId] = useState<string | null>(null);
   const [focusPetId, setFocusPetId] = useState<string | null>(null);
+  const [focusTool, setFocusTool] = useState<ToolKey | null>(null);
   const [focusSettingsTab, setFocusSettingsTab] = useState<SettingsTab | null>(null);
   // 进入程序时提醒今日及 2 天内临近的未完成待办
   const remindedRef = useRef(false);
@@ -158,22 +158,23 @@ export default function App() {
         <main className="main">
           {visited.has("session") && (
             <PageTransition active={page === "session"}>
-              <SessionPage offlineRequested={offlineRequested} onOfflineHandled={() => setOfflineRequested(false)} />
-            </PageTransition>
-          )}
-          {visited.has("history") && (
-            <PageTransition active={page === "history"}>
-              <HistoryPage focusSessionId={focusSessionId} onFocusHandled={() => setFocusSessionId(null)} />
-            </PageTransition>
-          )}
-          {visited.has("calendar") && (
-            <PageTransition active={page === "calendar"}>
-              <CalendarPage
+              <SessionPage
+                offlineRequested={offlineRequested}
+                onOfflineHandled={() => setOfflineRequested(false)}
+                onOpenTool={(toolKey) => {
+                  setFocusTool(toolKey);
+                  navigate("tools");
+                }}
                 onOpenSession={(id) => {
                   setFocusSessionId(id);
                   navigate("history");
                 }}
               />
+            </PageTransition>
+          )}
+          {visited.has("history") && (
+            <PageTransition active={page === "history"}>
+              <HistoryPage focusSessionId={focusSessionId} onFocusHandled={() => setFocusSessionId(null)} />
             </PageTransition>
           )}
           {visited.has("analysis") && (
@@ -218,7 +219,7 @@ export default function App() {
           )}
           {visited.has("tools") && (
             <PageTransition active={page === "tools"}>
-              <ToolsPage />
+              <ToolsPage focusTool={focusTool} onFocusToolHandled={() => setFocusTool(null)} />
             </PageTransition>
           )}
           {visited.has("ai") && (

@@ -6,6 +6,8 @@ import { useNow, useStore } from "../store";
 import { CoinDropForm, DropList, ItemDropForm } from "../components/drops";
 import { Modal, Stat, profitTone, useUi } from "../components/ui";
 import { SessionSummaryRow } from "../components/SessionSummaryRow";
+import { OverviewCalendarPanel, PinnedToolsModal, usePinnedTools } from "../components/OverviewCalendarPanel";
+import { TOOLS, type ToolKey } from "../toolsRegistry";
 import { useGoldRefresh } from "../components/gold";
 import { setAccountOnline, startSession } from "../sessionActions";
 import { accountHours, isAccountOnline, lastLeaveAt, onlineAccounts } from "../sessionTime";
@@ -29,17 +31,42 @@ import {
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export default function SessionPage({ offlineRequested, onOfflineHandled }: { offlineRequested: boolean; onOfflineHandled: () => void }) {
+export default function SessionPage({
+  offlineRequested,
+  onOfflineHandled,
+  onOpenTool,
+  onOpenSession,
+}: {
+  offlineRequested: boolean;
+  onOfflineHandled: () => void;
+  onOpenTool: (tool: ToolKey) => void;
+  onOpenSession: (sessionId: string) => void;
+}) {
   const { db } = useStore();
   const active = db.sessions.find((s) => s.endAt === null);
   // 没有进行中的场次时无需结算
   useEffect(() => {
     if (offlineRequested && !active) onOfflineHandled();
   }, [offlineRequested, active, onOfflineHandled]);
-  return active ? <ActiveSession session={active} offlineRequested={offlineRequested} onOfflineHandled={onOfflineHandled} /> : <StartPanel />;
+  return active ? (
+    <ActiveSession
+      session={active}
+      offlineRequested={offlineRequested}
+      onOfflineHandled={onOfflineHandled}
+      onOpenTool={onOpenTool}
+    />
+  ) : (
+    <StartPanel onOpenTool={onOpenTool} onOpenSession={onOpenSession} />
+  );
 }
 
-function StartPanel() {
+function StartPanel({
+  onOpenTool,
+  onOpenSession,
+}: {
+  onOpenTool: (tool: ToolKey) => void;
+  onOpenSession: (sessionId: string) => void;
+}) {
   const { db, update } = useStore();
   const { toast } = useUi();
   const [selected, setSelected] = useState<Set<string>>(() => new Set(db.accounts.filter((a) => a.defaultSelected).map((a) => a.id)));
@@ -83,10 +110,10 @@ function StartPanel() {
   }, [db.sessions]);
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <h1>开刷</h1>
-        <div className="muted small">
+    <div className="page home-page">
+      <div className="page-head home-page-head">
+        <h1>总览</h1>
+        <div className="muted small num">
           今日 {today.count} 场 · {fmtDuration(today.stats.duration)} · 净收益{" "}
           <b className={profitTone(today.stats.profit)}>{fmtCoin(today.stats.profit)}</b>
         </div>
@@ -166,13 +193,15 @@ function StartPanel() {
         />
       )}
 
-      <div className="stats" style={{ marginBottom: 12 }}>
+      <div className="stats home-kpi-grid">
         <Stat label="今日场次" value={today.count} />
         <Stat label="今日在线" value={fmtDuration(today.stats.duration)} />
         <Stat label="点卡消耗" value={fmtCoin(today.stats.cost)} sub={`${fmtPoints(today.stats.points)} 点`} />
         <Stat label="总收入" value={fmtCoin(today.stats.income)} tone="gold" />
         <Stat label="净收益" value={fmtCoin(today.stats.profit)} tone={profitTone(today.stats.profit)} />
       </div>
+
+      <OverviewCalendarPanel onOpenTool={onOpenTool} onOpenSession={onOpenSession} />
 
       {recentGroups.length > 0 && (
         <section className="card">
@@ -210,14 +239,29 @@ function StartPanel() {
   );
 }
 
-function ActiveSession({ session, offlineRequested, onOfflineHandled }: { session: Session; offlineRequested: boolean; onOfflineHandled: () => void }) {
+function ActiveSession({
+  session,
+  offlineRequested,
+  onOfflineHandled,
+  onOpenTool,
+}: {
+  session: Session;
+  offlineRequested: boolean;
+  onOfflineHandled: () => void;
+  onOpenTool: (tool: ToolKey) => void;
+}) {
   const { update } = useStore();
   const { confirm, toast } = useUi();
+  const { pinned, setPinned } = usePinnedTools();
+  const [pinModalOpen, setPinModalOpen] = useState(false);
   const now = useNow(1000);
   const [offline, setOffline] = useState(false);
   const [editStartOpen, setEditStartOpen] = useState(false);
   const st = sessionStats(session, now);
   const online = onlineAccounts(session).length;
+  const pinnedMetas = pinned
+    .map((k) => TOOLS.find((t) => t.key === k && t.ready))
+    .filter((t): t is NonNullable<typeof t> => Boolean(t));
 
   // 托盘或小窗发起的下线结算
   useEffect(() => {
@@ -279,6 +323,24 @@ function ActiveSession({ session, offlineRequested, onOfflineHandled }: { sessio
           <Stat label="净收益" value={fmtCoin(st.profit)} tone={profitTone(st.profit)} />
         </div>
       </section>
+
+      <div className="home-active-tools">
+        <span className="muted small home-active-tools-label">快捷工具</span>
+        <div className="home-active-tools-list">
+          {pinnedMetas.map((t) => (
+            <button key={t.key} type="button" className="btn small" onClick={() => onOpenTool(t.key)}>
+              {t.shortTitle}
+            </button>
+          ))}
+        </div>
+        <button type="button" className="link small" onClick={() => setPinModalOpen(true)}>
+          管理
+        </button>
+      </div>
+
+      {pinModalOpen && (
+        <PinnedToolsModal pinned={pinned} onChange={setPinned} onClose={() => setPinModalOpen(false)} />
+      )}
 
       <div className="session-ledger">
         <section className="card ledger-coin">
