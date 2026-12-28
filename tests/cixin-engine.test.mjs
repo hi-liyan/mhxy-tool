@@ -95,3 +95,20 @@ test("inferLocationFromBoardDiff detects newly placed white stone map and boosts
   assert.equal(resWithLoc.status, "ready");
   assert.ok(resWithLoc.recommendations.some((r) => r.tags.some((t) => t.includes("同图"))));
 });
+
+test("inferLocationFromBoardDiff returns undefined on no new white and null when skipping 2+ turns", () => {
+  const b0 = createInitialBoard();
+  assert.equal(inferLocationFromBoardDiff(b0, b0), undefined);
+
+  const b1 = applyMove(b0, 20, 1); // E3
+  const b2 = applyMove(b1, 19, 2); // D3
+  const b3 = applyMove(b2, 18, 1); // C3
+  assert.equal(inferLocationFromBoardDiff(b0, b3), null);
+});
+
+test("parseHudOcrText completes partial occluded map names with or without coordinates", async () => {
+  const { parseHudOcrText } = await import("../src/components/cixinVision.ts");
+  assert.deepEqual(parseHudOcrText("傲 来"), { mapId: "al", x: undefined, y: undefined });
+  assert.deepEqual(parseHudOcrText("果 山"), { mapId: "hgs", x: undefined, y: undefined });
+  assert.deepEqual(parseHudOcrText("戌 时 11:25:19 长 寿 31 ， 24 ]"), { mapId: "cs", x: 31, y: 24 });
+});

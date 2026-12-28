@@ -224,6 +224,7 @@ function VisionPanel({ active }: { active: boolean }) {
   const lastBoardHashRef = useRef<string>("");
   const prevBoardRef = useRef<BoardState | null>(null);
   const lastRecognizedAtRef = useRef<number>(0);
+  const processSeqRef = useRef<number>(0);
 
   const engineResult = useMemo(
     () => recommendMoves(boardState, strategy, prefs, currentLocation),
@@ -271,8 +272,10 @@ function VisionPanel({ active }: { active: boolean }) {
 
   const processImageSource = useCallback(
     async (source: Blob | string, silentIfNotBoard: boolean, force = false) => {
+      const seq = ++processSeqRef.current;
       try {
         const res = await recognizeBoardFromSource(source);
+        if (seq !== processSeqRef.current) return;
         if (!res.found || !res.board) {
           if (!silentIfNotBoard) {
             toast(res.reason ?? "未检测到善恶棋盘", "err");
@@ -284,6 +287,7 @@ function VisionPanel({ active }: { active: boolean }) {
           setStatusMsg("盘面未变化（已复用当前推荐）");
           return;
         }
+        const boardChanged = hash !== lastBoardHashRef.current;
         lastBoardHashRef.current = hash;
         const now = Date.now();
         // 超过 10 分钟无新识图，视为新一轮活动，自动清理旧位置记忆
@@ -297,13 +301,14 @@ function VisionPanel({ active }: { active: boolean }) {
         if (res.hudCropBase64 && cixin.available) {
           try {
             const ocrText = await cixin.ocrHud(res.hudCropBase64);
+            if (seq !== processSeqRef.current) return;
             hudLoc = parseHudOcrText(ocrText);
           } catch {
             // OCR 失败时静默回退到差值反推
           }
         }
         if (hudLoc) {
-          // 优先使用截图左上角识别到的真实地图与坐标，覆盖上一次记忆
+          // 优先使用截图左上角识别到的真实地图（有坐标用坐标，无坐标仅用地图），覆盖上一次记忆
           nextLoc = {
             mapId: hudLoc.mapId,
             x: hudLoc.x,
@@ -311,9 +316,9 @@ function VisionPanel({ active }: { active: boolean }) {
             source: "ocr_hud",
           };
           setCurrentLocation(nextLoc);
-        } else if (prevBoardRef.current && !force) {
+        } else if (prevBoardRef.current && boardChanged) {
           const inferred = inferLocationFromBoardDiff(prevBoardRef.current, res.board);
-          if (inferred) {
+          if (inferred !== undefined) {
             nextLoc = inferred;
             setCurrentLocation(inferred);
           }
@@ -518,6 +523,7 @@ function VisionPanel({ active }: { active: boolean }) {
     const nextOwner: CellOwner = cur === 0 ? 1 : cur === 1 ? 2 : 0;
     next[cell.idx] = nextOwner;
     lastBoardHashRef.current = next.join("");
+    prevBoardRef.current = next;
     setBoardState(next);
     setHasRecognized(true);
     setSelectedIdx(cell.idx);

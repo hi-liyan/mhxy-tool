@@ -108,19 +108,21 @@ export function countBoard(board: readonly CellOwner[]): BoardCounts {
 
 /**
  * 通过对比前后两张截图的棋盘差值，自动反推玩家刚做完任务所处的地图与坐标。
- * 原理：翻转的对手棋子原本是非空(2)，只有玩家新落子那格是从 0 变为 1。
- * 若总子数变少或回到开局(<=6子)，说明玩家重开了新棋盘，默认回到领任务点朱紫国。
+ * 返回值约定：
+ * - CurrentLocation: 明确推断出新位置（唯一新增白子，或重开新棋盘回到朱紫国）；
+ * - undefined: 盘面未推进（无新增白子），调用方应保留当前位置记忆；
+ * - null: 跳过了多个回合（新增白子 >= 2）无法确定最后一步在哪，调用方应清空旧记忆避免误导。
  */
 export function inferLocationFromBoardDiff(
   prev: readonly CellOwner[],
   next: readonly CellOwner[],
-): CurrentLocation | null {
+): CurrentLocation | null | undefined {
   const prevC = countBoard(prev);
   const nextC = countBoard(next);
   const prevTotal = prevC.white + prevC.black;
   const nextTotal = nextC.white + nextC.black;
 
-  if (nextTotal < prevTotal || nextTotal <= 5) {
+  if (nextTotal < prevTotal || (nextTotal <= 5 && prevTotal > 5)) {
     return { mapId: "zz", x: 105, y: 62, source: "new_board" };
   }
 
@@ -131,12 +133,17 @@ export function inferLocationFromBoardDiff(
     }
   }
 
+  if (newWhites.length === 0) {
+    return undefined;
+  }
   if (newWhites.length === 1) {
     const data = BOARD_CELL_DATA[cellLabel(newWhites[0])];
     if (data) {
       return { mapId: data.mapId, x: data.x, y: data.y, source: "auto_diff" };
     }
+    return undefined;
   }
+  // 跳过多个回合时无法确定最终停在哪张图，返回 null 清空过期位置
   return null;
 }
 

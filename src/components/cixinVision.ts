@@ -372,20 +372,20 @@ const HUD_MAP_KEYWORDS: readonly [MapId, readonly string[]][] = [
   ["csjw", ["长寿郊外", "长寿郊", "寿郊", "郊外"]],
   ["cs", ["长寿村", "长寿"]],
   ["xl", ["西梁女国", "西梁", "女国"]],
-  ["bx", ["宝象国", "宝象"]],
-  ["zz", ["朱紫国", "朱紫"]],
-  ["al", ["傲来国", "傲来"]],
-  ["hgs", ["花果山", "花果"]],
-  ["dhw", ["东海湾", "东海"]],
-  ["gj", ["大唐国境", "国境"]],
-  ["jw", ["大唐境外", "境外"]],
-  ["jnyw", ["江南野外", "江南"]],
-  ["jy", ["建邺城", "建邺"]],
+  ["bx", ["宝象国", "宝象", "象国"]],
+  ["zz", ["朱紫国", "朱紫", "紫国"]],
+  ["al", ["傲来国", "傲来", "来国"]],
+  ["hgs", ["花果山", "花果", "果山"]],
+  ["dhw", ["东海湾", "东海", "海湾"]],
+  ["gj", ["大唐国境", "唐国", "国境"]],
+  ["jw", ["大唐境外", "唐境", "境外"]],
+  ["jnyw", ["江南野外", "江南", "南野"]],
+  ["jy", ["建邺城", "建邺", "邺城"]],
 ];
 
 /**
  * 解析 Windows OCR 返回的左上角 HUD 文本（如 `戌 时 11:25:19 长寿村[31,24]`），
- * 提取地图名与 [X, Y] 坐标。
+ * 提取地图名与 [X, Y] 坐标（支持仅识别出部分地图关键字如「傲来」时补全完整地图名）。
  */
 export function parseHudOcrText(rawText: string): HudLocation | null {
   const cleaned = rawText
@@ -400,7 +400,7 @@ export function parseHudOcrText(rawText: string): HudLocation | null {
       const idx = cleaned.indexOf(kw);
       if (idx === -1) continue;
       const tail = cleaned.slice(idx + kw.length);
-      const m = tail.match(/\[?(\d{1,3})[,.\s]+(\d{1,3})\]?/);
+      const m = tail.match(/\[?(\d{1,3}),(\d{1,3})\]?/);
       const mapDef = MAP_DEFS[mapId];
       const rawX = m ? Number(m[1]) : undefined;
       const rawY = m ? Number(m[2]) : undefined;
