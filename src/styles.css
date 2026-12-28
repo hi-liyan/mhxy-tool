@@ -4285,23 +4285,22 @@ nav button.active {
   display: block;
 }
 .quick-pad-marquee-track {
-  display: inline-flex;
+  display: inline-block;
   width: max-content;
   will-change: transform;
-  animation: quick-pad-marquee 16s linear infinite;
+  animation: quick-pad-marquee 12s linear infinite;
 }
 .quick-pad-foot:hover .quick-pad-marquee-track {
   animation-play-state: paused;
 }
-.quick-pad-marquee-item {
-  padding-right: 40px;
-}
 @keyframes quick-pad-marquee {
-  0% {
+  0%,
+  10% {
     transform: translateX(0);
   }
+  75%,
   100% {
-    transform: translateX(-50%);
+    transform: translateX(var(--quick-pad-scroll-end, 0px));
   }
 }
 @media (max-width: 1160px) {
