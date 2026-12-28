@@ -4,6 +4,7 @@ import { cixin, type CixinCaptureSource, type CixinWatcherImage } from "../stora
 import { Modal, SegmentedControl, useUi, type SegOption } from "./ui";
 import { BOARD_CELL_DATA, MAP_DEFS, TASK_META, type BoardCellData, type MapId, type TaskKind } from "./cixinData";
 import { CixinMapCanvas, type MapMarker } from "./CixinMapCanvas";
+import { resolveBestRoute } from "./cixinRoutes";
 import {
   DEFAULT_CIXIN_PREFS,
   createInitialBoard,
@@ -1315,6 +1316,9 @@ function VisionPanel({ active }: { active: boolean }) {
                     <span className="cixin-rec-sub">
                       翻 {rec.flips} 子 · {rec.reason}
                     </span>
+                    {rec.route && (
+                      <span className="cixin-rec-sub">路线：{rec.route.label}</span>
+                    )}
                   </span>
                 </button>
               ))}
@@ -1340,17 +1344,30 @@ function VisionPanel({ active }: { active: boolean }) {
             </div>
           </div>
 
-          {selectedMap && activeMarker && (
-            <>
-              <CixinMapCanvas
-                map={selectedMap}
-                active={activeMarker}
-                siblings={mapMarkers}
-                onSelectMarker={setSelectedIdx}
-              />
-              <p className="muted small cixin-map-desc">{selectedMap.desc}</p>
-            </>
-          )}
+          {selectedMap && activeMarker && (() => {
+            const route = resolveBestRoute(selected.idx, prefs, currentLocation);
+            const entryMarker =
+              route?.entryX !== undefined && route?.entryY !== undefined
+                ? { x: route.entryX, y: route.entryY, label: route.shortLabel }
+                : null;
+            return (
+              <>
+                <CixinMapCanvas
+                  map={selectedMap}
+                  active={activeMarker}
+                  siblings={mapMarkers}
+                  entryMarker={entryMarker}
+                  onSelectMarker={setSelectedIdx}
+                />
+                {route && (
+                  <p className="small" style={{ margin: "4px 0 0" }}>
+                    推荐路线：<strong>{route.label}</strong>
+                  </p>
+                )}
+                <p className="muted small cixin-map-desc">{selectedMap.desc}</p>
+              </>
+            );
+          })()}
 
           {selectedTask && (
             <div className="cixin-detail-block">

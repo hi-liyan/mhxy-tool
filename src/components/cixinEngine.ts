@@ -1,4 +1,5 @@
 import { BOARD_CELL_DATA, MAP_DEFS, TASK_META, type MapId, type TaskKind } from "./cixinData";
+import { resolveBestRoute, type ResolvedRoute } from "./cixinRoutes";
 
 export type CellOwner = 0 | 1 | 2; // 0: 空, 1: 白子(善·我方), 2: 黑子(恶·系统)
 export type BoardState = CellOwner[]; // 长度 64，row 0..7 * 8 + col 0..7
@@ -43,6 +44,7 @@ export interface MoveRecommendation {
   reason: string;
   tip: string;
   score: number;
+  route?: ResolvedRoute;
 }
 
 export interface EngineResult {
@@ -507,6 +509,7 @@ export function recommendMoves(
       reasonParts.push(taskLabel);
     }
 
+    const route = resolveBestRoute(idx, prefs, currentLocation) ?? undefined;
     return {
       idx,
       label,
@@ -519,6 +522,7 @@ export function recommendMoves(
       reason: reasonParts.join(" · "),
       tip,
       score: Math.round(total),
+      route,
     };
   });
 

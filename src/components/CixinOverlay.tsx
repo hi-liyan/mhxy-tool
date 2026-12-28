@@ -225,6 +225,9 @@ export function CixinOverlay() {
               <div className="quick-pad-top-sub">
                 ({top1.x}, {top1.y}) · 翻{top1.flips}子 · {top1.reason}
               </div>
+              {top1.route && (
+                <div className="quick-pad-top-sub">走：{top1.route.shortLabel}</div>
+              )}
             </div>
           ) : (
             <div className="quick-pad-top">
@@ -257,6 +260,11 @@ export function CixinOverlay() {
             map={top1MapInfo.map}
             active={top1MapInfo.active}
             siblings={top1MapInfo.siblings}
+            entryMarker={
+              top1?.route?.entryX !== undefined && top1?.route?.entryY !== undefined
+                ? { x: top1.route.entryX, y: top1.route.entryY, label: top1.route.shortLabel }
+                : null
+            }
           />
         ) : (
           <div className="quick-pad-map-empty">暂无推荐点位地图</div>

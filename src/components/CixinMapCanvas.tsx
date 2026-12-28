@@ -12,10 +12,17 @@ export interface MapMarker {
   taskLabel: string;
 }
 
+export interface EntryMarker {
+  x: number;
+  y: number;
+  label?: string;
+}
+
 interface CixinMapCanvasProps {
   map: MapDef;
   active: MapMarker;
   siblings: MapMarker[];
+  entryMarker?: EntryMarker | null;
   onSelectMarker?: (idx: number) => void;
 }
 
@@ -65,6 +72,8 @@ const MAP_PALETTE = {
   pin: "#b8322a",
   pinDark: "#7d1d15",
   pinHalo: "rgba(184, 50, 42, 0.24)",
+  routeLine: "rgba(46, 125, 75, 0.88)",
+  routeDot: "#2e7d4b",
   labelBg: "rgba(252, 245, 227, 0.92)",
   labelBorder: "rgba(125, 29, 21, 0.45)",
   frame: "#b8873a",
@@ -119,7 +128,7 @@ function pickStep(maxVal: number): number {
   return 120;
 }
 
-export function CixinMapCanvas({ map, active, siblings, onSelectMarker }: CixinMapCanvasProps) {
+export function CixinMapCanvas({ map, active, siblings, entryMarker, onSelectMarker }: CixinMapCanvasProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rectRef = useRef<CanvasRect | null>(null);
@@ -259,6 +268,42 @@ export function CixinMapCanvas({ map, active, siblings, onSelectMarker }: CixinM
         ctx.stroke();
       }
 
+      // 6.5 推荐入口 → 目标坐标 虚线指引
+      if (entryMarker && Math.hypot(entryMarker.x - active.x, entryMarker.y - active.y) >= 12) {
+        const [ex, ey] = toCanvas(entryMarker.x, entryMarker.y, map, rect);
+        const [tx0, ty0] = toCanvas(active.x, active.y, map, rect);
+        ctx.save();
+        ctx.strokeStyle = MAP_PALETTE.routeLine;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(tx0, ty0);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.beginPath();
+        ctx.arc(ex, ey, 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = MAP_PALETTE.routeDot;
+        ctx.fill();
+        ctx.strokeStyle = MAP_PALETTE.siblingStroke;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        const angle = Math.atan2(ty0 - ey, tx0 - ex);
+        const headLen = 7;
+        const axEnd = tx0 - Math.cos(angle) * 8;
+        const ayEnd = ty0 - Math.sin(angle) * 8;
+        ctx.fillStyle = MAP_PALETTE.routeDot;
+        ctx.beginPath();
+        ctx.moveTo(axEnd, ayEnd);
+        ctx.lineTo(axEnd - headLen * Math.cos(angle - Math.PI / 6), ayEnd - headLen * Math.sin(angle - Math.PI / 6));
+        ctx.lineTo(axEnd - headLen * Math.cos(angle + Math.PI / 6), ayEnd - headLen * Math.sin(angle + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
       // 7. 当前选中格位置（朱红定位针 + 坐标标签）
       const [ax, ay] = toCanvas(active.x, active.y, map, rect);
       ctx.beginPath();
@@ -336,7 +381,7 @@ export function CixinMapCanvas({ map, active, siblings, onSelectMarker }: CixinM
     const ro = new ResizeObserver(draw);
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, [map, active, siblings]);
+  }, [map, active, siblings, entryMarker]);
 
   function handleClick(e: MouseEvent<HTMLCanvasElement>) {
     if (!onSelectMarker || !rectRef.current || !canvasRef.current) return;
@@ -368,7 +413,7 @@ export function CixinMapCanvas({ map, active, siblings, onSelectMarker }: CixinM
       <div className="cixin-map-foot muted small">
         <span>● 红点：当前格子</span>
         <span>● 金点：同图其他格子（可点）</span>
-        <span>■ 绿点：传送出口</span>
+        <span>{entryMarker ? "●→ 绿线：推荐跑图方向" : "■ 绿点：传送出口"}</span>
       </div>
     </div>
   );
