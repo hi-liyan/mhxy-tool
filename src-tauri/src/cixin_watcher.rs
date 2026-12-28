@@ -365,8 +365,9 @@ pub async fn cixin_ocr_hud(image_base64: String) -> Result<String, String> {
     {
         let b64 = image_base64.trim().to_string();
         let output = tokio::task::spawn_blocking(move || {
+            use std::io::Write;
+            use std::process::Stdio;
             let script = concat!(
-                "param([string]$b64);",
                 "Add-Type -AssemblyName System.Runtime.WindowsRuntime;",
                 "$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0];",
                 "function Await($t, $rt) { $m = $asTaskGeneric.MakeGenericMethod($rt); $nt = $m.Invoke($null, @($t)); $nt.Wait(-1) | Out-Null; $nt.Result };",
@@ -376,6 +377,8 @@ pub async fn cixin_ocr_hud(image_base64: String) -> Result<String, String> {
                 "[void][Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Foundation, ContentType=WindowsRuntime];",
                 "[void][Windows.Storage.Streams.DataWriter, Windows.Foundation, ContentType=WindowsRuntime];",
                 "[void][Windows.Globalization.Language, Windows.Foundation, ContentType=WindowsRuntime];",
+                "$b64 = [Console]::In.ReadToEnd().Trim();",
+                "if (-not $b64) { exit 0 };",
                 "$lang = [Windows.Globalization.Language]::new('zh-Hans-CN');",
                 "$ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang);",
                 "if (-not $ocr) { $ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() };",
@@ -392,9 +395,16 @@ pub async fn cixin_ocr_hud(image_base64: String) -> Result<String, String> {
                 "$sb.Dispose(); $ras.Dispose();",
                 "[Console]::Out.Write($res.Text)"
             );
-            std::process::Command::new("powershell")
-                .args(["-NoProfile", "-Command", script, "-b64", &b64])
-                .output()
+            let mut child = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", script])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?;
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(b64.as_bytes());
+            }
+            child.wait_with_output()
         })
         .await
         .map_err(|e| format!("OCR 线程执行失败: {e}"))?

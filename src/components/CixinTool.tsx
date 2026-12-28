@@ -358,7 +358,7 @@ function VisionPanel({ active }: { active: boolean }) {
           const file = item.getAsFile();
           if (file) {
             ev.preventDefault();
-            void processImageSource(file, false);
+            void processImageSource(file, false, true);
             return;
           }
         }
