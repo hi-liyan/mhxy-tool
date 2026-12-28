@@ -60,6 +60,10 @@ export function CixinOverlay() {
     };
   }, []);
 
+  const top1 = payload.result.recommendations[0] ?? null;
+  const top2 = payload.result.recommendations[1] ?? null;
+  const top3 = payload.result.recommendations[2] ?? null;
+
   const footText = top1 ? top1.tip : "在游戏内按 PrintScreen 截图，或主窗按 Ctrl+V 识别。";
   const footBoxRef = useRef<HTMLDivElement | null>(null);
   const footMeasureRef = useRef<HTMLSpanElement | null>(null);
@@ -87,10 +91,6 @@ export function CixinOverlay() {
     }
     return m;
   }, [payload.result.recommendations]);
-
-  const top1 = payload.result.recommendations[0] ?? null;
-  const top2 = payload.result.recommendations[1] ?? null;
-  const top3 = payload.result.recommendations[2] ?? null;
 
   const top1MapInfo = useMemo(() => {
     if (!top1) return null;
