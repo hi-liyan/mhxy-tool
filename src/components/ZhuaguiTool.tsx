@@ -122,7 +122,11 @@ export function ZhuaguiTool() {
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const lastSigRef = useRef<string>("");
-  const lastConfirmRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
+  const lastConfirmRef = useRef<Record<GhostKind, { key: string; count: number }>>({
+    small: { key: "", count: 0 },
+    big: { key: "", count: 0 },
+  });
+  const pendingConfirmRef = useRef<Record<GhostKind, boolean>>({ small: false, big: false });
   const ocrBusyRef = useRef(false);
   const aiBusyRef = useRef(false);
   const lastAiAtRef = useRef(0);
@@ -374,34 +378,47 @@ export function ZhuaguiTool() {
     [persistLog, toast],
   );
 
-  // 6. OCR 图像识别入口（含像素差异过滤与跨帧防抖）
+  // 6. OCR 图像识别入口（含像素差异过滤与同框双任务独立两帧确认）
   const applyParsedTask = useCallback(
     (parsed: ReturnType<typeof parseGhostOcrText>, fromLive: boolean) => {
       if (!parsed.mapId || parsed.x === null || parsed.y === null || !parsed.kind) return;
-      const dedupeKey = `${parsed.kind}|${parsed.mapId}|${parsed.x}|${parsed.y}|${parsed.usedEye ? 1 : 0}`;
-      if (fromLive) {
-        if (lastConfirmRef.current.key === dedupeKey) {
-          lastConfirmRef.current.count += 1;
-        } else {
-          lastConfirmRef.current = { key: dedupeKey, count: 1 };
-        }
-        // 实时共享下连续 2 帧一致才更新，防止动画残影乱跳
-        if (lastConfirmRef.current.count < 2) return;
-      }
-
       const prev = parsed.kind === "small" ? smallRef.current : bigRef.current;
+      const nextArchetype = parsed.archetype !== "unknown" ? parsed.archetype : prev?.archetype ?? "unknown";
+      const nextRound = parsed.round ?? prev?.round ?? 1;
       const sameTaskUpgrade =
         Boolean(prev && prev.mapId === parsed.mapId && !prev.usedEye) &&
         Boolean(prev && (parsed.usedEye || prev.x !== parsed.x || prev.y !== parsed.y));
+      const nextUsedEye = parsed.usedEye || (sameTaskUpgrade && !/附近|可能/.test(parsed.rawText));
+      const dedupeKey = `${parsed.kind}|${parsed.mapId}|${parsed.x}|${parsed.y}|${nextUsedEye ? 1 : 0}|${nextArchetype}|${nextRound}`;
+
+      if (fromLive) {
+        if (prev && prev.mapId === parsed.mapId && prev.x === parsed.x && prev.y === parsed.y && prev.usedEye === nextUsedEye && prev.archetype === nextArchetype && prev.round === nextRound) {
+          lastConfirmRef.current[parsed.kind] = { key: dedupeKey, count: 2 };
+          pendingConfirmRef.current[parsed.kind] = false;
+          return;
+        }
+        const entry = lastConfirmRef.current[parsed.kind];
+        const nextCount = entry.key === dedupeKey ? entry.count + 1 : 1;
+        lastConfirmRef.current[parsed.kind] = { key: dedupeKey, count: nextCount };
+        // 连续 2 帧一致才更新，防止单帧动画/遮挡错字误触发坐标跳变或误判开眼
+        if (nextCount < 2) {
+          pendingConfirmRef.current[parsed.kind] = true;
+          return;
+        }
+        pendingConfirmRef.current[parsed.kind] = false;
+      } else {
+        lastConfirmRef.current[parsed.kind] = { key: dedupeKey, count: 2 };
+        pendingConfirmRef.current[parsed.kind] = false;
+      }
 
       const nextTask: ActiveGhostTask = {
         kind: parsed.kind,
         mapId: parsed.mapId,
         x: parsed.x,
         y: parsed.y,
-        usedEye: parsed.usedEye || (sameTaskUpgrade && !/附近|可能/.test(parsed.rawText)),
-        archetype: parsed.archetype !== "unknown" ? parsed.archetype : prev?.archetype ?? "unknown",
-        round: parsed.round ?? prev?.round ?? 1,
+        usedEye: nextUsedEye,
+        archetype: nextArchetype,
+        round: nextRound,
         acceptedAt: prev && prev.mapId === parsed.mapId ? prev.acceptedAt : Date.now(),
         hintX: sameTaskUpgrade ? prev?.x : undefined,
         hintY: sameTaskUpgrade ? prev?.y : undefined,
@@ -423,13 +440,14 @@ export function ZhuaguiTool() {
       }
       if (aiBusyRef.current) return;
       const now = Date.now();
+      const aiDedupKey = rawText.trim() || previewDataUrl.slice(-80);
       if (!manual) {
         if (now - lastAiAtRef.current < 15000) return;
-        if (rawText && rawText === lastAiRawRef.current) return;
+        if (aiDedupKey && aiDedupKey === lastAiRawRef.current) return;
       }
       aiBusyRef.current = true;
       lastAiAtRef.current = now;
-      lastAiRawRef.current = rawText;
+      lastAiRawRef.current = aiDedupKey;
       setAiBusy(true);
       try {
         const reply = await zhuagui.aiCalibrate(previewDataUrl, rawText);
@@ -482,7 +500,8 @@ export function ZhuaguiTool() {
           prefsRef.current.cropRect,
           ocrProfileRef.current.preprocess,
         );
-        if (fromLive && signatureDiffRatio(lastSigRef.current, signature) < 0.04) {
+        const hasPendingConfirm = pendingConfirmRef.current.small || pendingConfirmRef.current.big;
+        if (fromLive && !hasPendingConfirm && signatureDiffRatio(lastSigRef.current, signature) < 0.006) {
           skippedCountRef.current += 1;
           if (Date.now() - skippedFlushAtRef.current >= 10000) {
             emitEvent("frame_skipped_summary", { count: skippedCountRef.current });
@@ -497,7 +516,10 @@ export function ZhuaguiTool() {
         const ocrMs = Date.now() - ocrStart;
         const multiTasks = parseGhostOcrTasks(text, ocrProfileRef.current);
         const primary = multiTasks[0] ?? parseGhostOcrText(text, ocrProfileRef.current);
-        const needAi = multiTasks.length === 0 || shouldInvokeAiCalibration(primary, ocrProfileRef.current);
+        const needAi =
+          multiTasks.length === 0 ||
+          multiTasks.some((t) => shouldInvokeAiCalibration(t, ocrProfileRef.current)) ||
+          shouldInvokeAiCalibration(primary, ocrProfileRef.current);
         setOcrDebug({
           raw: text || "(未识别到文字)",
           preview: previewDataUrl,
@@ -581,8 +603,10 @@ export function ZhuaguiTool() {
             }
           }
         }
-        if (needAi && prefsRef.current.aiAssistEnabled && text.trim()) {
-          // 异步旁路 AI 校准，不阻塞本地流程
+        const hasQuestHint = /(?:捉鬼|抓鬼|钟馗|鬼王|降服|小鬼|大鬼|轮回司|附近|一带|\d{1,3}\s*[,，.·]\s*\d{1,3})/.test(text);
+        const canAutoAi = !fromLive || hasQuestHint;
+        if (needAi && prefsRef.current.aiAssistEnabled && canAutoAi) {
+          // 实时模式下仅当存在疑似任务文本时自动异步 AI 校准，避免战斗/切屏等空文本场景浪费额度
           void runAiCalibration(previewDataUrl, text, false);
         } else if (!fromLive && text && applied === 0) {
           setStatusText(`OCR 置信度偏低（${Math.round(primary.confidence * 100)}%），可点 AI 校准或手动修正。`);

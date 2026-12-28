@@ -646,15 +646,18 @@ export async function preprocessCropForOcr(
   const imageData = ctx.getImageData(0, 0, dw, dh);
   const d = imageData.data;
 
-  // 计算轻量亮度签名（采样步进，用于帧差异过滤，避免重复调 OCR）
+  // 计算轻量亮度签名（32×16 采样并保留红/绿字通道，确保坐标微调也能触发变化检测）
   let sig = "";
-  const stepX = Math.max(1, Math.floor(dw / 16));
-  const stepY = Math.max(1, Math.floor(dh / 8));
+  const stepX = Math.max(1, Math.floor(dw / 32));
+  const stepY = Math.max(1, Math.floor(dh / 16));
   for (let py = 0; py < dh; py += stepY) {
     for (let px = 0; px < dw; px += stepX) {
       const i = (py * dw + px) * 4;
-      const lum = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
-      sig += Math.round(lum / 32).toString(16);
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+      const lum = Math.max((r * 299 + g * 587 + b * 114) / 1000, r * 0.88, g * 0.85);
+      sig += Math.min(15, Math.round(lum / 17)).toString(16);
     }
   }
 
