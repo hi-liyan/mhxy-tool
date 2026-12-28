@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "XuanZhi",
+  "productName": "梦幻记账",
   "version": "0.40.0",
   "identifier": "com.iyucode.mhxy-ledger",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "XuanZhi",
+        "title": "梦幻记账",
         "width": 820,
         "height": 580,
         "minWidth": 680,

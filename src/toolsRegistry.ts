@@ -86,10 +86,10 @@ export const TOOLS: ToolMeta[] = [
   },
   {
     key: "zhuagui",
-    title: "抓鬼提效助手",
-    shortTitle: "抓鬼助手",
+    title: "抓鬼攻略",
+    shortTitle: "抓鬼攻略",
     desc: "独立悬浮窗单页纵向展示大小鬼地图与 ±50 范围/天眼精确定位、先抓推荐、抗性打法与独立日志统计。",
-    tag: "提效",
+    tag: "攻略",
     ready: true,
   },
   {
