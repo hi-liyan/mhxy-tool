@@ -1,0 +1,1152 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { emitTo, listen } from "@tauri-apps/api/event";
+import { cixin, zhuagui, type CixinCaptureSource, type CixinWatcherImage } from "../storage";
+import { CIXIN_EV } from "./cixinSync";
+import {
+  ObsWsClient,
+  loadObsConfig,
+  saveObsConfig,
+  type ObsConfig,
+  type ObsSceneItem,
+} from "./obsClient";
+import { Modal, Stat, useUi } from "./ui";
+import {
+  BIG_GHOST_MAPS,
+  GHOST_ARCHETYPES,
+  GHOST_ARCHETYPE_LIST,
+  SMALL_GHOST_MAPS,
+  ZHUAGUI_MAPS,
+  ZHUAGUI_MAP_LIST,
+  getEyeAdvice,
+  rankGhostTasks,
+  type ActiveGhostTask,
+  type GhostArchetypeId,
+  type GhostKind,
+  type ZhuaguiMapId,
+} from "./zhuaguiData";
+import { ZhuaguiMapCanvas } from "./ZhuaguiMapCanvas";
+import {
+  DEFAULT_OCR_PROFILE,
+  learnFromCorrection,
+  markRuleFlagged,
+  markRuleVerified,
+  normalizeOcrProfile,
+  parseGhostOcrText,
+  preprocessCropForOcr,
+  shouldInvokeAiCalibration,
+  signatureDiffRatio,
+  type OcrPreprocessConfig,
+  type ZhuaguiOcrProfile,
+} from "./zhuaguiOcr";
+import {
+  ZHUAGUI_EV,
+  computeEfficiencyTips,
+  computeZhuaguiStats,
+  formatDuration,
+  loadSavedZhuaguiOverlaySize,
+  loadZhuaguiPrefs,
+  saveZhuaguiPrefs,
+  type ZhuaguiLogEntry,
+  type ZhuaguiLogFile,
+  type ZhuaguiOverlayPayload,
+  type ZhuaguiPrefs,
+} from "./zhuaguiSync";
+
+const MOON_OPTIONS: ZhuaguiMapId[] = ["dm3", "tg", "jw", "nwsj", "bjlz", "hd1", "qls", "hgs"];
+
+function makeEntryId(): string {
+  return `zg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function ZhuaguiTool() {
+  const { toast, confirm } = useUi();
+  const [prefs, setPrefs] = useState<ZhuaguiPrefs>(() => loadZhuaguiPrefs());
+  const [smallGhost, setSmallGhost] = useState<ActiveGhostTask | null>(null);
+  const [bigGhost, setBigGhost] = useState<ActiveGhostTask | null>(null);
+  const [logEntries, setLogEntries] = useState<ZhuaguiLogEntry[]>([]);
+  const [logReady, setLogReady] = useState(false);
+  const [ocrProfile, setOcrProfile] = useState<ZhuaguiOcrProfile>(DEFAULT_OCR_PROFILE);
+
+  // 捕获与悬浮窗状态
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  const [watching, setWatching] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [statusText, setStatusText] = useState("可选择实时共享、目录监听、Ctrl+V 粘贴或手动录入。");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerSources, setPickerSources] = useState<CixinCaptureSource[]>([]);
+  const [loadingSources, setLoadingSources] = useState(false);
+  const [pickerTab, setPickerTab] = useState<"window" | "obs">("window");
+  const [obsConfig, setObsConfig] = useState<ObsConfig>(() => loadObsConfig());
+  const [obsScenes, setObsScenes] = useState<ObsSceneItem[]>([]);
+  const [obsConnecting, setObsConnecting] = useState(false);
+  const [obsConnected, setObsConnected] = useState(false);
+  const [ocrDebug, setOcrDebug] = useState<{ raw: string; preview: string; conf: number; rawMapToken?: string; needAi?: boolean } | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [logFilter, setLogFilter] = useState<"all" | "small" | "big">("all");
+
+  // 手动录入表单
+  const [formKind, setFormKind] = useState<GhostKind>("small");
+  const [formMapId, setFormMapId] = useState<ZhuaguiMapId>("al");
+  const [formX, setFormX] = useState("38");
+  const [formY, setFormY] = useState("122");
+  const [formRound, setFormRound] = useState("1");
+  const [formArch, setFormArch] = useState<GhostArchetypeId>("mamian");
+  const [formUsedEye, setFormUsedEye] = useState(false);
+
+  const shareTimerRef = useRef<number | null>(null);
+  const activeSourceRef = useRef<CixinCaptureSource | null>(null);
+  const activeObsSceneRef = useRef<string | null>(null);
+  const obsClientRef = useRef<ObsWsClient | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const lastSigRef = useRef<string>("");
+  const lastConfirmRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
+  const ocrBusyRef = useRef(false);
+  const ocrProfileRef = useRef(ocrProfile);
+  ocrProfileRef.current = ocrProfile;
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const smallRef = useRef(smallGhost);
+  smallRef.current = smallGhost;
+  const bigRef = useRef(bigGhost);
+  bigRef.current = bigGhost;
+
+  // 1. 启动时加载独立日志 zhuagui_log.json 与 OCR 经验 zhuagui_ocr_profile.json
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const rawLog = await zhuagui.loadLog();
+        if (alive && rawLog) {
+          const parsed = JSON.parse(rawLog) as Partial<ZhuaguiLogFile>;
+          if (Array.isArray(parsed.entries)) {
+            setLogEntries(parsed.entries);
+          }
+        }
+        if (alive) setLogReady(true);
+      } catch (e) {
+        if (alive) toast(`读取抓鬼日志失败（未覆盖原文件）：${String(e)}`, "err");
+      }
+
+      try {
+        const rawProf = await zhuagui.loadOcrProfile();
+        if (alive && rawProf) {
+          setOcrProfile(normalizeOcrProfile(JSON.parse(rawProf)));
+        }
+      } catch (e) {
+        if (alive) toast(`读取 OCR 经验文件失败：${String(e)}`, "err");
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [toast]);
+
+  // 2. 保存偏好设置
+  useEffect(() => {
+    saveZhuaguiPrefs(prefs);
+  }, [prefs]);
+
+  const persistLog = useCallback(
+    async (entries: ZhuaguiLogEntry[]) => {
+      setLogEntries(entries);
+      if (!logReady) return;
+      try {
+        const file: ZhuaguiLogFile = { version: 1, entries };
+        await zhuagui.saveLog(JSON.stringify(file));
+      } catch (e) {
+        toast(`保存抓鬼日志失败：${String(e)}`, "err");
+      }
+    },
+    [logReady, toast],
+  );
+
+  const persistProfile = useCallback(
+    async (next: ZhuaguiOcrProfile) => {
+      setOcrProfile(next);
+      try {
+        await zhuagui.saveOcrProfile(JSON.stringify(next, null, 2));
+      } catch (e) {
+        toast(`保存 OCR 经验失败：${String(e)}`, "err");
+      }
+    },
+    [toast],
+  );
+
+  // 3. 统计与动态效率建议
+  const stats = useMemo(() => computeZhuaguiStats(logEntries), [logEntries]);
+  const tips = useMemo(() => computeEfficiencyTips(logEntries, prefs.moonMaps), [logEntries, prefs.moonMaps]);
+  const ranked = useMemo(
+    () => rankGhostTasks(smallGhost, bigGhost, prefs.moonMaps),
+    [smallGhost, bigGhost, prefs.moonMaps],
+  );
+
+  // 4. 推送状态到独立悬浮窗 zhuagui-pad
+  const pushOverlay = useCallback(
+    (override?: Partial<ZhuaguiOverlayPayload>) => {
+      if (!zhuagui.available) return;
+      const payload: ZhuaguiOverlayPayload = {
+        smallGhost,
+        bigGhost,
+        moonMaps: prefs.moonMaps,
+        watching,
+        sharing,
+        canToggleCapture: Boolean(activeSourceRef.current || prefs.watchDirs.length > 0),
+        hourCount: stats.hourCount,
+        hourEyes: stats.hourEyes,
+        lastEntry: logEntries[0] ?? null,
+        statusText,
+        ...override,
+      };
+      void emitTo("zhuagui-pad", ZHUAGUI_EV.stateUpdated, payload).catch(() => {});
+    },
+    [smallGhost, bigGhost, prefs.moonMaps, prefs.watchDirs.length, watching, sharing, stats.hourCount, stats.hourEyes, logEntries, statusText],
+  );
+
+  useEffect(() => {
+    pushOverlay();
+  }, [pushOverlay]);
+
+  // 5. 核心操作：标记开眼 / 标记已抓 / 写入日志
+  const handleMarkEye = useCallback(
+    (kind: GhostKind) => {
+      const setter = kind === "small" ? setSmallGhost : setBigGhost;
+      setter((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          usedEye: true,
+          hintX: prev.hintX ?? prev.x,
+          hintY: prev.hintY ?? prev.y,
+        };
+      });
+      toast(`已将${kind === "small" ? "小鬼" : "大鬼"}标记为已开眼`);
+    },
+    [toast],
+  );
+
+  const handleMarkDone = useCallback(
+    (kind: GhostKind) => {
+      const current = kind === "small" ? smallRef.current : bigRef.current;
+      if (!current) return;
+      const durationSec = Math.max(1, Math.round((Date.now() - current.acceptedAt) / 1000));
+      const entry: ZhuaguiLogEntry = {
+        id: makeEntryId(),
+        ts: Date.now(),
+        kind: current.kind,
+        round: current.round,
+        mapId: current.mapId,
+        x: current.x,
+        y: current.y,
+        hintX: current.hintX,
+        hintY: current.hintY,
+        usedEye: current.usedEye,
+        archetype: current.archetype,
+        durationSec,
+        source: current.source,
+      };
+      if (kind === "small") setSmallGhost(null);
+      else setBigGhost(null);
+      void persistLog([entry, ...logEntries].slice(0, 2000));
+      setStatusText(`已记录 ${kind === "small" ? "小鬼" : "大鬼"} · ${ZHUAGUI_MAPS[current.mapId].name}`);
+      toast(`已记录：${ZHUAGUI_MAPS[current.mapId].name}（${formatDuration(durationSec)}）`);
+    },
+    [logEntries, persistLog, toast],
+  );
+
+  // 6. OCR 图像识别入口（含像素差异过滤与跨帧防抖）
+  const applyParsedTask = useCallback(
+    (parsed: ReturnType<typeof parseGhostOcrText>, fromLive: boolean) => {
+      if (!parsed.mapId || parsed.x === null || parsed.y === null || !parsed.kind) return;
+      const dedupeKey = `${parsed.kind}|${parsed.mapId}|${parsed.x}|${parsed.y}|${parsed.usedEye ? 1 : 0}`;
+      if (fromLive) {
+        if (lastConfirmRef.current.key === dedupeKey) {
+          lastConfirmRef.current.count += 1;
+        } else {
+          lastConfirmRef.current = { key: dedupeKey, count: 1 };
+        }
+        // 实时共享下连续 2 帧一致才更新，防止动画残影乱跳
+        if (lastConfirmRef.current.count < 2) return;
+      }
+
+      const prev = parsed.kind === "small" ? smallRef.current : bigRef.current;
+      const sameTaskUpgrade =
+        Boolean(prev && prev.mapId === parsed.mapId && !prev.usedEye) &&
+        Boolean(prev && (parsed.usedEye || prev.x !== parsed.x || prev.y !== parsed.y));
+
+      const nextTask: ActiveGhostTask = {
+        kind: parsed.kind,
+        mapId: parsed.mapId,
+        x: parsed.x,
+        y: parsed.y,
+        usedEye: parsed.usedEye || (sameTaskUpgrade && !/附近|可能/.test(parsed.rawText)),
+        archetype: parsed.archetype !== "unknown" ? parsed.archetype : prev?.archetype ?? "unknown",
+        round: parsed.round ?? prev?.round ?? 1,
+        acceptedAt: prev && prev.mapId === parsed.mapId ? prev.acceptedAt : Date.now(),
+        hintX: sameTaskUpgrade ? prev?.x : undefined,
+        hintY: sameTaskUpgrade ? prev?.y : undefined,
+        source: "ocr",
+        rawText: parsed.rawText,
+      };
+      if (parsed.kind === "small") setSmallGhost(nextTask);
+      else setBigGhost(nextTask);
+      setStatusText(`OCR 识别：${ZHUAGUI_MAPS[parsed.mapId].name}(${parsed.x}, ${parsed.y})`);
+    },
+    [],
+  );
+
+  const runOcrOnDataUrl = useCallback(
+    async (dataUrl: string, fromLive: boolean) => {
+      if (ocrBusyRef.current) return;
+      ocrBusyRef.current = true;
+      try {
+        const { pngBase64, signature, previewDataUrl } = await preprocessCropForOcr(
+          dataUrl,
+          prefsRef.current.cropRect,
+          ocrProfileRef.current.preprocess,
+        );
+        if (fromLive && signatureDiffRatio(lastSigRef.current, signature) < 0.04) {
+          return;
+        }
+        lastSigRef.current = signature;
+        const text = await cixin.ocrHud(pngBase64);
+        const parsed = parseGhostOcrText(text, ocrProfileRef.current);
+        const needAi = shouldInvokeAiCalibration(parsed, ocrProfileRef.current);
+        setOcrDebug({
+          raw: text || "(未识别到文字)",
+          preview: previewDataUrl,
+          conf: parsed.confidence,
+          rawMapToken: parsed.rawMapToken,
+          needAi,
+        });
+        if (parsed.confidence >= 0.7 && parsed.mapId && parsed.x !== null && parsed.y !== null) {
+          applyParsedTask(parsed, fromLive);
+        } else if (!fromLive && text) {
+          setStatusText(
+            prefsRef.current.aiAssistEnabled && needAi
+              ? `OCR 置信度偏低（${Math.round(parsed.confidence * 100)}%），已标记待 AI 校准或手动修正。`
+              : `OCR 置信度偏低（${Math.round(parsed.confidence * 100)}%），可手动修正沉淀经验。`,
+          );
+        }
+      } catch (e) {
+        if (!fromLive) toast(`识别失败：${String(e)}`, "err");
+      } finally {
+        ocrBusyRef.current = false;
+      }
+    },
+    [applyParsedTask, toast],
+  );
+
+  // 7. 实时共享（桌面端复用 cixin_capture；浏览器降级 getDisplayMedia）
+  const stopShare = useCallback((silent = false) => {
+    if (shareTimerRef.current !== null) {
+      window.clearInterval(shareTimerRef.current);
+      shareTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      for (const track of mediaStreamRef.current.getTracks()) track.stop();
+      mediaStreamRef.current = null;
+    }
+    activeSourceRef.current = null;
+    activeObsSceneRef.current = null;
+    setSharing(false);
+    if (!silent) setStatusText("已停止实时共享。");
+  }, []);
+
+  const captureOneFrame = useCallback(async () => {
+    try {
+      const obsScene = activeObsSceneRef.current;
+      const obsClient = obsClientRef.current;
+      if (obsScene && obsClient) {
+        if (!obsClient.isOpen) {
+          stopShare(true);
+          setObsConnected(false);
+          setStatusText("OBS WebSocket 已断开。");
+          toast("OBS WebSocket 已断开", "err");
+          return;
+        }
+        const dataUrl = await obsClient.getSourceScreenshot(obsScene);
+        await runOcrOnDataUrl(dataUrl, true);
+        return;
+      }
+      const native = activeSourceRef.current;
+      if (native && cixin.available) {
+        const frame = await cixin.captureFrame(native.id);
+        await runOcrOnDataUrl(`data:${frame.mime};base64,${frame.dataBase64}`, true);
+        return;
+      }
+      const video = videoRef.current;
+      if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+        const cvs = document.createElement("canvas");
+        cvs.width = video.videoWidth;
+        cvs.height = video.videoHeight;
+        const ctx = cvs.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(video, 0, 0);
+        await runOcrOnDataUrl(cvs.toDataURL("image/png"), true);
+      }
+    } catch {
+      // 忽略单帧失败
+    }
+  }, [runOcrOnDataUrl]);
+
+  const startNativeCapture = useCallback(
+    (source: CixinCaptureSource) => {
+      stopShare(true);
+      activeSourceRef.current = source;
+      lastSigRef.current = "";
+      setSharing(true);
+      setPickerOpen(false);
+      setStatusText(`实时共享中：${source.title}`);
+      void captureOneFrame();
+      shareTimerRef.current = window.setInterval(() => {
+        void captureOneFrame();
+      }, 1500);
+    },
+    [captureOneFrame, stopShare],
+  );
+
+  const handleOpenSharePicker = useCallback(async () => {
+    if (sharing) {
+      stopShare();
+      return;
+    }
+    if (!cixin.available) {
+      if (!navigator.mediaDevices?.getDisplayMedia) {
+        toast("当前环境不支持屏幕共享，请使用手动录入或 Ctrl+V 粘贴。", "err");
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        const video = videoRef.current ?? document.createElement("video");
+        videoRef.current = video;
+        video.srcObject = stream;
+        await video.play();
+        mediaStreamRef.current = stream;
+        stream.getVideoTracks()[0]?.addEventListener("ended", () => stopShare());
+        lastSigRef.current = "";
+        setSharing(true);
+        setStatusText("浏览器实时共享中（1.5s 采样）");
+        shareTimerRef.current = window.setInterval(() => {
+          void captureOneFrame();
+        }, 1500);
+      } catch {
+        toast("已取消屏幕共享", "err");
+      }
+      return;
+    }
+    setPickerOpen(true);
+    setPickerTab("window");
+    setLoadingSources(true);
+    try {
+      const list = await cixin.listCaptureSources();
+      setPickerSources(list);
+    } catch (e) {
+      toast(`获取窗口列表失败：${String(e)}`, "err");
+    } finally {
+      setLoadingSources(false);
+    }
+  }, [captureOneFrame, sharing, stopShare, toast]);
+
+  async function handleConnectObs() {
+    setObsConnecting(true);
+    try {
+      obsClientRef.current?.close();
+      const client = await ObsWsClient.connect(obsConfig.url, obsConfig.password);
+      obsClientRef.current = client;
+      saveObsConfig(obsConfig);
+      setObsConnected(true);
+      const scenes = await client.listScenesWithThumbs();
+      setObsScenes(scenes);
+      toast(`已连接 OBS（发现 ${scenes.length} 个场景）`);
+    } catch (e) {
+      setObsConnected(false);
+      toast(e instanceof Error ? e.message : `连接 OBS 失败：${String(e)}`, "err");
+    } finally {
+      setObsConnecting(false);
+    }
+  }
+
+  function startObsCapture(sceneName: string) {
+    stopShare(true);
+    activeObsSceneRef.current = sceneName;
+    lastSigRef.current = "";
+    setSharing(true);
+    setPickerOpen(false);
+    setStatusText(`OBS 实时共享中：${sceneName}`);
+    void captureOneFrame();
+    shareTimerRef.current = window.setInterval(() => {
+      void captureOneFrame();
+    }, 1500);
+  }
+
+  // 8. 截图目录监听（复用 cixin_watcher）
+  const toggleWatchDirs = useCallback(async () => {
+    if (!cixin.available) {
+      toast("截图目录监听仅桌面端可用，请使用实时共享或手动录入。", "err");
+      return;
+    }
+    if (watching) {
+      await cixin.watchStop().catch(() => {});
+      setWatching(false);
+      setStatusText("已停止截图目录监听。");
+      return;
+    }
+    let dirs = prefs.watchDirs;
+    if (dirs.length === 0) {
+      const picked = await cixin.pickDir();
+      if (!picked) return;
+      const resolved = await cixin.resolveDirs(picked);
+      dirs = resolved;
+      setPrefs((p) => ({ ...p, watchDirs: resolved }));
+    }
+    try {
+      await cixin.watchStart(dirs);
+      setWatching(true);
+      setStatusText(`监听截图目录中：${dirs.join("、")}`);
+    } catch (e) {
+      toast(`启动目录监听失败：${String(e)}`, "err");
+    }
+  }, [prefs.watchDirs, toast, watching]);
+
+  useEffect(() => {
+    if (!cixin.available) return;
+    const unImg = listen<CixinWatcherImage>(CIXIN_EV.watcherImage, (ev) => {
+      if (!watching) return;
+      void runOcrOnDataUrl(`data:${ev.payload.mime};base64,${ev.payload.dataBase64}`, false);
+    });
+    return () => {
+      void unImg.then((fn) => fn());
+    };
+  }, [runOcrOnDataUrl, watching]);
+
+  // 9. 剪贴板 Ctrl+V 粘贴截图识别
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith("image/")) {
+          const blob = item.getAsFile();
+          if (!blob) continue;
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === "string") {
+              void runOcrOnDataUrl(reader.result, false);
+            }
+          };
+          reader.readAsDataURL(blob);
+          break;
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [runOcrOnDataUrl]);
+
+  // 10. 悬浮窗双向事件监听
+  useEffect(() => {
+    if (!zhuagui.available) return;
+    const unReady = listen(ZHUAGUI_EV.overlayReady, () => pushOverlay());
+    const unEye = listen<GhostKind>(ZHUAGUI_EV.markEye, (ev) => handleMarkEye(ev.payload));
+    const unDone = listen<GhostKind>(ZHUAGUI_EV.markDone, (ev) => handleMarkDone(ev.payload));
+    const unToggle = listen(ZHUAGUI_EV.toggleCapture, () => {
+      if (sharing) stopShare();
+      else if (watching) void toggleWatchDirs();
+    });
+    const unClosed = listen(ZHUAGUI_EV.overlayClosed, () => setOverlayOpen(false));
+    return () => {
+      void unReady.then((fn) => fn());
+      void unEye.then((fn) => fn());
+      void unDone.then((fn) => fn());
+      void unToggle.then((fn) => fn());
+      void unClosed.then((fn) => fn());
+    };
+  }, [handleMarkDone, handleMarkEye, pushOverlay, sharing, stopShare, toggleWatchDirs, watching]);
+
+  useEffect(() => {
+    return () => {
+      stopShare(true);
+      obsClientRef.current?.close();
+      obsClientRef.current = null;
+    };
+  }, [stopShare]);
+
+  // 11. 悬浮窗开关
+  async function handleToggleOverlay() {
+    if (!zhuagui.available) {
+      toast("独立悬浮窗仅桌面端可用，浏览器预览可在主窗查看同款布局。", "err");
+      return;
+    }
+    if (overlayOpen) {
+      await zhuagui.closeOverlay();
+      setOverlayOpen(false);
+    } else {
+      const size = loadSavedZhuaguiOverlaySize();
+      await zhuagui.openOverlay(size);
+      setOverlayOpen(true);
+    }
+  }
+
+  // 12. 手动录入/修正（并把地名修正沉淀进本地 zhuagui_ocr_profile.json）
+  function handleApplyManual() {
+    const map = ZHUAGUI_MAPS[formMapId];
+    const x = Math.max(0, Math.min(map.width, Math.round(Number(formX) || 0)));
+    const y = Math.max(0, Math.min(map.height, Math.round(Number(formY) || 0)));
+    const round = Math.max(1, Math.min(10, Math.round(Number(formRound) || 1)));
+
+    const prev = formKind === "small" ? smallGhost : bigGhost;
+    const task: ActiveGhostTask = {
+      kind: formKind,
+      mapId: formMapId,
+      x,
+      y,
+      usedEye: formUsedEye,
+      archetype: formArch,
+      round,
+      acceptedAt: prev && prev.mapId === formMapId ? prev.acceptedAt : Date.now(),
+      hintX: formUsedEye ? prev?.hintX ?? prev?.x : undefined,
+      hintY: formUsedEye ? prev?.hintY ?? prev?.y : undefined,
+      source: "manual",
+    };
+    if (formKind === "small") setSmallGhost(task);
+    else setBigGhost(task);
+
+    // 若刚做过低置信度 OCR，顺便沉淀错字别名
+    if (ocrDebug && ocrDebug.raw && ocrDebug.conf < 0.85) {
+      const parsed = parseGhostOcrText(ocrDebug.raw, ocrProfile);
+      if (parsed.rawMapToken && parsed.rawMapToken !== map.name) {
+        const nextProf = learnFromCorrection(ocrProfile, {
+          rawMapToken: parsed.rawMapToken,
+          correctedMapId: formMapId,
+          rawText: ocrDebug.raw,
+        });
+        if (nextProf.learnedCount > ocrProfile.learnedCount) {
+          void persistProfile(nextProf);
+          toast(`已更新任务并沉淀别名「${parsed.rawMapToken} → ${map.name}」`);
+          return;
+        }
+      }
+    }
+    toast(`已更新${formKind === "small" ? "小鬼" : "大鬼"}：${map.name}(${x}, ${y})`);
+  }
+
+  function handleExportCsv() {
+    if (logEntries.length === 0) {
+      toast("暂无抓鬼日志可导出", "err");
+      return;
+    }
+    const header = "时间,类型,环数,地图,坐标X,坐标Y,已开眼,鬼种,耗时(秒),来源";
+    const rows = logEntries.map((e) =>
+      [
+        new Date(e.ts).toLocaleString("zh-CN"),
+        e.kind === "small" ? "小鬼" : "大鬼",
+        e.round,
+        ZHUAGUI_MAPS[e.mapId]?.name ?? e.mapId,
+        e.x,
+        e.y,
+        e.usedEye ? "是" : "否",
+        GHOST_ARCHETYPES[e.archetype]?.name ?? e.archetype,
+        e.durationSec ?? "",
+        e.source,
+      ].join(","),
+    );
+    const blob = new Blob([`\uFEFF${header}\n${rows.join("\n")}`], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `抓鬼日志-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleClearLog() {
+    const ok = await confirm({
+      title: "清空抓鬼日志",
+      body: `确认清空全部 ${logEntries.length} 条抓鬼记录吗？清空后无法恢复。`,
+    });
+    if (!ok) return;
+    await persistLog([]);
+    toast("已清空抓鬼日志");
+  }
+
+  function toggleMoonMap(id: ZhuaguiMapId) {
+    setPrefs((p) => {
+      const exists = p.moonMaps.includes(id);
+      return { ...p, moonMaps: exists ? p.moonMaps.filter((m) => m !== id) : [...p.moonMaps, id] };
+    });
+  }
+
+  function updatePreprocess(patch: Partial<OcrPreprocessConfig>) {
+    void persistProfile({
+      ...ocrProfile,
+      preprocess: { ...ocrProfile.preprocess, ...patch },
+      updatedAt: Date.now(),
+    });
+  }
+
+  const filteredLogs = useMemo(() => {
+    if (logFilter === "all") return logEntries;
+    return logEntries.filter((e) => e.kind === logFilter);
+  }, [logEntries, logFilter]);
+
+  const formMapOptions = formKind === "small" ? SMALL_GHOST_MAPS : BIG_GHOST_MAPS;
+
+  return (
+    <div className="zg-root" data-tauri-drag-region="false">
+      {/* 顶部工具栏 */}
+      <div className="zg-toolbar">
+        <button type="button" className={`btn ${overlayOpen ? "primary" : ""}`} onClick={() => void handleToggleOverlay()}>
+          {overlayOpen ? "关闭悬浮窗" : "开启悬浮窗"}
+        </button>
+        <button type="button" className={`btn ${sharing ? "primary" : ""}`} onClick={() => void handleOpenSharePicker()}>
+          {sharing ? "停止实时共享" : "实时共享"}
+        </button>
+        <button type="button" className={`btn ${watching ? "primary" : ""}`} onClick={() => void toggleWatchDirs()}>
+          {watching ? "停止目录监听" : "目录监听"}
+        </button>
+        <button type="button" className="btn" onClick={() => setShowSettings((v) => !v)}>
+          {showSettings ? "收起设置" : "月光 / OCR设置"}
+        </button>
+        <span className="zg-status-line">{statusText}</span>
+      </div>
+
+      {/* 可折叠设置：月光定点 + OCR 预处理与经验沉淀 */}
+      {showSettings && (
+        <div className="card zg-settings">
+          <div className="zg-settings-row">
+            <span className="zg-settings-label">月光宝匣定点：</span>
+            <div className="zg-chip-group">
+              {MOON_OPTIONS.map((id) => {
+                const on = prefs.moonMaps.includes(id);
+                return (
+                  <button key={id} type="button" className={`zg-chip ${on ? "on" : ""}`} onClick={() => toggleMoonMap(id)}>
+                    {ZHUAGUI_MAPS[id].name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="zg-settings-row">
+            <span className="zg-settings-label">离线 OCR 参数：</span>
+            <div className="zg-inline-controls">
+              <select
+                value={ocrProfile.preprocess.mode}
+                onChange={(e) => updatePreprocess({ mode: e.target.value as OcrPreprocessConfig["mode"] })}
+              >
+                <option value="contrast">对比度增强</option>
+                <option value="yellow_text">任务栏亮黄字提取</option>
+                <option value="raw">原图直识</option>
+              </select>
+              <select
+                value={ocrProfile.preprocess.scale}
+                onChange={(e) => updatePreprocess({ scale: Number(e.target.value) as 1 | 2 | 3 })}
+              >
+                <option value={1}>1× 缩放</option>
+                <option value={2}>2× 放大</option>
+                <option value={3}>3× 放大</option>
+              </select>
+              <label className="zg-check">
+                <input
+                  type="checkbox"
+                  checked={prefs.aiAssistEnabled}
+                  onChange={(e) => setPrefs((p) => ({ ...p, aiAssistEnabled: e.target.checked }))}
+                />
+                <span>低置信度时启用 AI 辅助校准（经验沉淀到本地）</span>
+              </label>
+              <span className="muted">
+                已沉淀 {ocrProfile.learnedCount} · 确认准确 {ocrProfile.verifiedCount} · 待重校 {ocrProfile.flaggedCount}
+              </span>
+            </div>
+          </div>
+          <div className="zg-settings-row">
+            <span className="zg-settings-label">参数状态：</span>
+            <span className="muted">
+              当前预处理参数来源于 zhuagui_ocr_profile.json（状态：{ocrProfile.preprocess.state ?? "default"}）。确认准确后不再调 AI；标记不准后下次继续 AI 校准。
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* 主体两栏 */}
+      <div className="zg-grid">
+        {/* 左栏：当前任务（与悬浮窗一致，单页纵向）+ 手动录入 */}
+        <div className="zg-col">
+          <div className="card zg-panel">
+            <div className="zg-panel-head">
+              <h3>当前任务</h3>
+              {ranked.length === 2 && (
+                <span className="zg-rec-inline">
+                  推荐先抓：{ranked[0].task.kind === "small" ? "小鬼" : "大鬼"}（{ranked[0].reason}）
+                </span>
+              )}
+            </div>
+
+            {ranked.length === 0 ? (
+              <div className="zg-empty">暂无进行中的任务，可在下方快速录入，或开启实时共享 / Ctrl+V 粘贴截图。</div>
+            ) : (
+              <div className="zg-task-stack">
+                {ranked.map(({ task, rank, reason }) => {
+                  const map = ZHUAGUI_MAPS[task.mapId];
+                  const arch = GHOST_ARCHETYPES[task.archetype];
+                  return (
+                    <div key={task.kind} className={`zg-task-card ${rank === 1 ? "is-top" : ""}`}>
+                      <div className="zg-task-head">
+                        <span>
+                          <b>
+                            {rank === 1 ? "① 推荐先抓" : "② 其次前往"} · {task.kind === "small" ? "小鬼" : "大鬼"} · 第{task.round}环
+                          </b>{" "}
+                          {map.name} ({task.x}, {task.y})
+                        </span>
+                        <span className={`zg-badge ${task.usedEye ? "exact" : "range"}`}>
+                          {task.usedEye ? "已开眼" : "未开眼 ±50"}
+                        </span>
+                      </div>
+                      <ZhuaguiMapCanvas map={map} x={task.x} y={task.y} mode={task.usedEye ? "exact" : "range"} />
+                      <div className="zg-task-meta">
+                        <span className={`zg-arch-tag tone-${arch.tone}`}>{arch.short}</span>
+                        <span>{arch.strategy}</span>
+                      </div>
+                      <div className="zg-task-foot">
+                        <span className="muted">
+                          {getEyeAdvice(task)} · {reason}
+                        </span>
+                        <div className="zg-task-btns">
+                          {!task.usedEye && (
+                            <button type="button" className="btn sm" onClick={() => handleMarkEye(task.kind)}>
+                              标为已开眼
+                            </button>
+                          )}
+                          <button type="button" className="btn sm primary" onClick={() => handleMarkDone(task.kind)}>
+                            ✓ 已抓
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="card zg-panel">
+            <h3>快速录入 / 修正</h3>
+            <div className="zg-form">
+              <label>
+                类型
+                <select
+                  value={formKind}
+                  onChange={(e) => {
+                    const nextKind = e.target.value as GhostKind;
+                    setFormKind(nextKind);
+                    const opts = nextKind === "small" ? SMALL_GHOST_MAPS : BIG_GHOST_MAPS;
+                    if (!opts.some((m) => m.id === formMapId)) setFormMapId(opts[0].id);
+                  }}
+                >
+                  <option value="small">小鬼（钟馗）</option>
+                  <option value="big">大鬼（黑无常）</option>
+                </select>
+              </label>
+              <label>
+                地图
+                <select value={formMapId} onChange={(e) => setFormMapId(e.target.value as ZhuaguiMapId)}>
+                  {formMapOptions.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                  {ZHUAGUI_MAP_LIST.filter((m) => !formMapOptions.some((o) => o.id === m.id)).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                X
+                <input type="number" min={0} max={640} value={formX} onChange={(e) => setFormX(e.target.value)} />
+              </label>
+              <label>
+                Y
+                <input type="number" min={0} max={360} value={formY} onChange={(e) => setFormY(e.target.value)} />
+              </label>
+              <label>
+                环数
+                <input type="number" min={1} max={10} value={formRound} onChange={(e) => setFormRound(e.target.value)} />
+              </label>
+              <label>
+                鬼种
+                <select value={formArch} onChange={(e) => setFormArch(e.target.value as GhostArchetypeId)}>
+                  {GHOST_ARCHETYPE_LIST.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}（{g.trait}）
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="zg-form-actions">
+              <label className="zg-check">
+                <input type="checkbox" checked={formUsedEye} onChange={(e) => setFormUsedEye(e.target.checked)} />
+                <span>已开眼（精确坐标）</span>
+              </label>
+              <button type="button" className="btn primary" onClick={handleApplyManual}>
+                更新到悬浮窗
+              </button>
+            </div>
+          </div>
+
+          {ocrDebug && (
+            <div className="card zg-panel">
+              <div className="zg-panel-head">
+                <h3>最近 OCR 调试预览</h3>
+                <span className="muted">
+                  置信度 {Math.round(ocrDebug.conf * 100)}%
+                  {ocrDebug.needAi ? " · 待 AI 校准" : " · 本地已达标"}
+                </span>
+              </div>
+              <img src={ocrDebug.preview} alt="任务栏裁剪预览" className="zg-debug-img" />
+              <pre className="zg-debug-text">{ocrDebug.raw}</pre>
+              <div className="zg-task-btns">
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => {
+                    const next = markRuleVerified(ocrProfile, ocrDebug.rawMapToken);
+                    void persistProfile(next);
+                    setOcrDebug((prev) => (prev ? { ...prev, needAi: false } : prev));
+                    toast("已标记准确，后续命中不再调用 AI 校准");
+                  }}
+                >
+                  ✓ 识别准确
+                </button>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => {
+                    const next = markRuleFlagged(ocrProfile, ocrDebug.rawMapToken);
+                    void persistProfile(next);
+                    setOcrDebug((prev) => (prev ? { ...prev, needAi: true } : prev));
+                    toast("已标记不准确，下次将继续通过 AI 辅助校准");
+                  }}
+                >
+                  ✗ 不准确，待重校
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 右栏：统计概览 + 分布 + 动态建议 */}
+        <div className="zg-col">
+          <div className="zg-stats-row">
+            <Stat label="累计抓鬼" value={`${stats.total}`} sub={`小 ${stats.smallCount} / 大 ${stats.bigCount}`} />
+            <Stat label="近1小时" value={`${stats.hourCount}`} sub={`用眼 ${stats.hourEyes} 次`} />
+            <Stat label="省眼率" value={`${stats.eyeSavedRate}%`} sub={`均 ${formatDuration(stats.avgDurationSec)}`} />
+          </div>
+
+          <div className="card zg-panel">
+            <h3>动态效率建议</h3>
+            <ul className="zg-tip-list">
+              {tips.map((t, idx) => (
+                <li key={idx}>{t}</li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="card zg-panel">
+            <h3>鬼种分布</h3>
+            {stats.archetypeCounts.length === 0 ? (
+              <div className="muted">暂无数据</div>
+            ) : (
+              <div className="zg-bar-list">
+                {stats.archetypeCounts.map((item) => (
+                  <div key={item.id} className="zg-bar-row">
+                    <span className="zg-bar-name">{item.name}</span>
+                    <div className="zg-bar-track">
+                      <div className="zg-bar-fill" style={{ width: `${Math.max(4, item.pct)}%` }} />
+                    </div>
+                    <span className="zg-bar-val">
+                      {item.count} ({item.pct}%)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="card zg-panel">
+            <h3>高频地图分布</h3>
+            {stats.mapCounts.length === 0 ? (
+              <div className="muted">暂无数据</div>
+            ) : (
+              <div className="zg-bar-list">
+                {stats.mapCounts.slice(0, 8).map((m) => {
+                  const pct = stats.total > 0 ? Math.round((m.count / stats.total) * 100) : 0;
+                  return (
+                    <div key={m.mapId} className="zg-bar-row">
+                      <span className="zg-bar-name">{m.name}</span>
+                      <div className="zg-bar-track">
+                        <div className="zg-bar-fill map" style={{ width: `${Math.max(4, pct)}%` }} />
+                      </div>
+                      <span className="zg-bar-val">
+                        {m.count}次 · 眼{m.eyeRate}%
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 日志明细 */}
+      <div className="card zg-panel zg-log-panel">
+        <div className="zg-panel-head">
+          <h3>抓鬼日志明细（独立存储于 zhuagui_log.json）</h3>
+          <div className="zg-log-actions">
+            <select value={logFilter} onChange={(e) => setLogFilter(e.target.value as "all" | "small" | "big")}>
+              <option value="all">全部类型</option>
+              <option value="small">仅小鬼</option>
+              <option value="big">仅大鬼</option>
+            </select>
+            <button type="button" className="btn sm" onClick={handleExportCsv}>
+              导出 CSV
+            </button>
+            <button type="button" className="btn sm" onClick={() => void handleClearLog()}>
+              清空
+            </button>
+          </div>
+        </div>
+        {filteredLogs.length === 0 ? (
+          <div className="muted">暂无日志记录。点击任务卡右上「✓ 已抓」即可自动记入。</div>
+        ) : (
+          <div className="zg-table-wrap">
+            <table className="zg-table">
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>类型</th>
+                  <th>环</th>
+                  <th>地图</th>
+                  <th>坐标</th>
+                  <th>天眼</th>
+                  <th>鬼种</th>
+                  <th>耗时</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredLogs.slice(0, 50).map((e) => (
+                  <tr key={e.id}>
+                    <td>{new Date(e.ts).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</td>
+                    <td>{e.kind === "small" ? "小鬼" : "大鬼"}</td>
+                    <td>{e.round}</td>
+                    <td>{ZHUAGUI_MAPS[e.mapId]?.name ?? e.mapId}</td>
+                    <td>
+                      {e.x}, {e.y}
+                    </td>
+                    <td>{e.usedEye ? "是" : "否"}</td>
+                    <td>{GHOST_ARCHETYPES[e.archetype]?.name ?? "未识别"}</td>
+                    <td>{formatDuration(e.durationSec)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* 桌面端原生共享 / OBS 直连选择器 */}
+      <Modal
+        open={pickerOpen}
+        title="选择共享源（窗口 / OBS 直连）"
+        onClose={() => setPickerOpen(false)}
+      >
+        <div className="zg-chip-group zg-picker-tabs">
+          <button
+            type="button"
+            className={`zg-chip ${pickerTab === "window" ? "on" : ""}`}
+            onClick={() => setPickerTab("window")}
+          >
+            游戏窗口
+          </button>
+          <button
+            type="button"
+            className={`zg-chip ${pickerTab === "obs" ? "on" : ""}`}
+            onClick={() => setPickerTab("obs")}
+          >
+            OBS 直连
+          </button>
+        </div>
+
+        {pickerTab === "window" ? (
+          loadingSources ? (
+            <div className="muted">正在枚举窗口…</div>
+          ) : pickerSources.length === 0 ? (
+            <div className="muted">未找到可用窗口。</div>
+          ) : (
+            <div className="zg-picker-grid">
+              {pickerSources.map((src) => (
+                <button
+                  key={src.id}
+                  type="button"
+                  className="zg-picker-item"
+                  onClick={() => startNativeCapture(src)}
+                >
+                  <img src={`data:image/jpeg;base64,${src.thumbBase64}`} alt={src.title} />
+                  <span>{src.title}</span>
+                </button>
+              ))}
+            </div>
+          )
+        ) : (
+          <div className="zg-obs-box">
+            <div className="zg-obs-row">
+              <input
+                type="text"
+                placeholder="ws://127.0.0.1:4455"
+                value={obsConfig.url}
+                onChange={(e) => setObsConfig((c) => ({ ...c, url: e.target.value }))}
+              />
+              <input
+                type="password"
+                placeholder="WebSocket 密码（未设可留空）"
+                value={obsConfig.password}
+                onChange={(e) => setObsConfig((c) => ({ ...c, password: e.target.value }))}
+              />
+              <button
+                type="button"
+                className="btn primary"
+                disabled={obsConnecting}
+                onClick={() => void handleConnectObs()}
+              >
+                {obsConnecting ? "连接中…" : obsConnected ? "刷新场景" : "连接 OBS"}
+              </button>
+            </div>
+            {obsScenes.length === 0 ? (
+              <div className="muted">请在 OBS 开启「工具 → WebSocket 服务器设置」，然后点击连接。</div>
+            ) : (
+              <div className="zg-picker-grid">
+                {obsScenes.map((sc) => (
+                  <button
+                    key={sc.name}
+                    type="button"
+                    className="zg-picker-item"
+                    onClick={() => startObsCapture(sc.name)}
+                  >
+                    {sc.thumbDataUrl ? <img src={sc.thumbDataUrl} alt={sc.name} /> : <div className="zg-obs-empty-thumb">无预览</div>}
+                    <span>
+                      {sc.isCurrent ? "● " : ""}
+                      {sc.name}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

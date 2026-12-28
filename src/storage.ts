@@ -802,3 +802,47 @@ export const cixin = {
     return invoke<void>("main_show");
   },
 };
+
+const ZHUAGUI_LOG_LS_KEY = "xuanzhi-zhuagui-log";
+const ZHUAGUI_OCR_PROFILE_LS_KEY = "xuanzhi-zhuagui-ocr-profile";
+
+export const zhuagui = {
+  available: inTauri,
+  openOverlay: async (size?: { width: number; height: number }): Promise<void> => {
+    requireTauri("抓鬼悬浮窗");
+    return invoke<void>("zhuagui_overlay_show", {
+      width: size?.width,
+      height: size?.height,
+    });
+  },
+  closeOverlay: async (): Promise<void> => {
+    if (!inTauri) return;
+    return invoke<void>("zhuagui_overlay_hide");
+  },
+  showMainFromOverlay: async (): Promise<void> => {
+    if (!inTauri) return;
+    return invoke<void>("main_show");
+  },
+  loadLog: async (): Promise<string | null> => {
+    if (!inTauri) return localStorage.getItem(ZHUAGUI_LOG_LS_KEY);
+    return invoke<string | null>("zhuagui_load_log");
+  },
+  saveLog: async (json: string): Promise<void> => {
+    if (!inTauri) {
+      localStorage.setItem(ZHUAGUI_LOG_LS_KEY, json);
+      return;
+    }
+    return invoke<void>("zhuagui_save_log", { json });
+  },
+  loadOcrProfile: async (): Promise<string | null> => {
+    if (!inTauri) return localStorage.getItem(ZHUAGUI_OCR_PROFILE_LS_KEY);
+    return invoke<string | null>("zhuagui_load_ocr_profile");
+  },
+  saveOcrProfile: async (json: string): Promise<void> => {
+    if (!inTauri) {
+      localStorage.setItem(ZHUAGUI_OCR_PROFILE_LS_KEY, json);
+      return;
+    }
+    return invoke<void>("zhuagui_save_ocr_profile", { json });
+  },
+};

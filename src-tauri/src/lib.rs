@@ -15,6 +15,7 @@ mod desktop;
 mod notes;
 mod updater;
 mod vault;
+mod zhuagui;
 
 const DATA_FILE: &str = "data.json";
 const REPORT_DIR: &str = "梦幻记账";
@@ -282,6 +283,12 @@ pub fn run() {
             desktop::main_toggle,
             desktop::cixin_overlay_show,
             desktop::cixin_overlay_hide,
+            desktop::zhuagui_overlay_show,
+            desktop::zhuagui_overlay_hide,
+            zhuagui::zhuagui_load_log,
+            zhuagui::zhuagui_save_log,
+            zhuagui::zhuagui_load_ocr_profile,
+            zhuagui::zhuagui_save_ocr_profile,
             cixin_watcher::cixin_pick_dir,
             cixin_watcher::cixin_resolve_dirs,
             cixin_watcher::cixin_watch_start,

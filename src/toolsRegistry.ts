@@ -7,6 +7,7 @@ export type ToolKey =
   | "guide"
   | "sectRush"
   | "cixin"
+  | "zhuagui"
   | "price";
 
 export interface ToolMeta {
@@ -81,6 +82,14 @@ export const TOOLS: ToolMeta[] = [
     shortTitle: "慈心渡鬼",
     desc: "周六活动 8×8 善恶棋盘位置图（颜色区分与图例）、四象限怪物规律、任务应对与效率秘籍。",
     tag: "攻略",
+    ready: true,
+  },
+  {
+    key: "zhuagui",
+    title: "抓鬼提效助手",
+    shortTitle: "抓鬼助手",
+    desc: "独立悬浮窗单页纵向展示大小鬼地图与 ±50 范围/天眼精确定位、先抓推荐、抗性打法与独立日志统计。",
+    tag: "提效",
     ready: true,
   },
   {

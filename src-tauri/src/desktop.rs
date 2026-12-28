@@ -12,6 +12,7 @@ use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 pub const MAIN: &str = "main";
 pub const QUICK_PAD: &str = "quick-pad";
+pub const ZHUAGUI_PAD: &str = "zhuagui-pad";
 const TRAY_ID: &str = "main-tray";
 
 type Res<T> = Result<T, String>;
@@ -169,6 +170,57 @@ pub async fn cixin_overlay_show(
 #[tauri::command]
 pub async fn cixin_overlay_hide(app: AppHandle) -> Res<()> {
     if let Some(win) = app.get_webview_window(QUICK_PAD) {
+        win.close().map_err(err)?;
+    }
+    Ok(())
+}
+
+const ZHUAGUI_PAD_DEFAULT_W: f64 = 324.0;
+const ZHUAGUI_PAD_DEFAULT_H: f64 = 520.0;
+const ZHUAGUI_PAD_MIN_W: f64 = 296.0;
+const ZHUAGUI_PAD_MIN_H: f64 = 260.0;
+
+/// 打开独立的抓鬼悬浮小窗（参考 quick-pad：置顶、无边框、不抢游戏焦点）
+#[tauri::command]
+pub async fn zhuagui_overlay_show(
+    app: AppHandle,
+    width: Option<f64>,
+    height: Option<f64>,
+) -> Res<()> {
+    if let Some(win) = app.get_webview_window(ZHUAGUI_PAD) {
+        win.show().map_err(err)?;
+        return Ok(());
+    }
+    let w = width
+        .filter(|v| v.is_finite())
+        .unwrap_or(ZHUAGUI_PAD_DEFAULT_W)
+        .clamp(ZHUAGUI_PAD_MIN_W, 1200.0);
+    let h = height
+        .filter(|v| v.is_finite())
+        .unwrap_or(ZHUAGUI_PAD_DEFAULT_H)
+        .clamp(ZHUAGUI_PAD_MIN_H, 1200.0);
+    WebviewWindowBuilder::new(
+        &app,
+        ZHUAGUI_PAD,
+        WebviewUrl::App("index.html?window=zhuagui-pad".into()),
+    )
+    .title("抓鬼便签")
+    .inner_size(w, h)
+    .min_inner_size(ZHUAGUI_PAD_MIN_W, ZHUAGUI_PAD_MIN_H)
+    .resizable(true)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(false)
+    .initialization_script("window.__ZHUAGUI_PAD__ = true;")
+    .build()
+    .map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn zhuagui_overlay_hide(app: AppHandle) -> Res<()> {
+    if let Some(win) = app.get_webview_window(ZHUAGUI_PAD) {
         win.close().map_err(err)?;
     }
     Ok(())

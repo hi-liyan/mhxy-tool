@@ -7747,3 +7747,524 @@ nav button.active {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+/* ================= 抓鬼提效助手 & 独立悬浮窗 zhuagui-pad ================= */
+.zg-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.zg-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.zg-status-line {
+  font-size: 12px;
+  color: var(--muted);
+  margin-left: auto;
+}
+.zg-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+.zg-settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.zg-settings-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  min-width: 96px;
+}
+.zg-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.zg-chip {
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+}
+.zg-chip.on {
+  border-color: var(--gold);
+  background: var(--gold-pale);
+  color: var(--red-dark);
+  font-weight: 600;
+}
+.zg-inline-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.zg-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+.zg-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 12px;
+}
+@media (max-width: 980px) {
+  .zg-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.zg-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.zg-panel {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.zg-panel h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--red-dark);
+}
+.zg-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.zg-rec-inline {
+  font-size: 12px;
+  color: var(--red-dark);
+  background: var(--gold-pale);
+  border: 1px solid var(--gold-light);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+}
+.zg-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+  background: var(--panel-2);
+  border-radius: var(--radius-sm);
+}
+.zg-task-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.zg-task-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.zg-task-card.is-top {
+  border-left: 3px solid var(--red);
+  background: var(--panel);
+}
+.zg-task-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.zg-task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text);
+}
+.zg-task-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.zg-task-btns {
+  display: flex;
+  gap: 6px;
+}
+.zg-badge {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.zg-badge.range {
+  background: var(--gold-pale);
+  color: var(--gold);
+  border: 1px solid var(--gold-light);
+}
+.zg-badge.exact {
+  background: rgba(46, 125, 75, 0.12);
+  color: var(--gain);
+  border: 1px solid rgba(46, 125, 75, 0.3);
+}
+.zg-arch-tag {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.zg-arch-tag.tone-info {
+  background: var(--panel-2);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+}
+.zg-arch-tag.tone-warn {
+  background: var(--gold-pale);
+  border: 1px solid var(--gold);
+  color: var(--red-dark);
+}
+.zg-arch-tag.tone-accent {
+  background: var(--red);
+  color: var(--panel);
+}
+.zg-arch-tag.tone-muted {
+  background: var(--panel-2);
+  color: var(--muted);
+}
+.zhuagui-map-wrap {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.zhuagui-map-wrap canvas {
+  display: block;
+  width: 100%;
+}
+.zg-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.zg-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.zg-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+.zg-stats-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.zg-tip-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.zg-bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.zg-bar-row {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr) 76px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.zg-bar-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.zg-bar-track {
+  height: 8px;
+  background: var(--panel-2);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.zg-bar-fill {
+  height: 100%;
+  background: var(--red);
+  border-radius: var(--radius-pill);
+}
+.zg-bar-fill.map {
+  background: var(--gold);
+}
+.zg-bar-val {
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.zg-log-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.zg-table-wrap {
+  max-height: 260px;
+  overflow: auto;
+}
+.zg-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.zg-table th,
+.zg-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+.zg-table th {
+  color: var(--muted);
+  font-weight: 600;
+}
+.zg-debug-img {
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+}
+.zg-debug-text {
+  margin: 0;
+  padding: 8px;
+  font-size: 11px;
+  white-space: pre-wrap;
+  background: var(--panel-2);
+  border-radius: 6px;
+  color: var(--text);
+}
+.zg-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+}
+.zg-picker-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  cursor: pointer;
+  text-align: left;
+}
+.zg-picker-item img {
+  width: 100%;
+  height: 100px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.zg-picker-item span {
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 独立抓鬼悬浮窗 zhuagui-pad（单页从上到下，无 Tab） */
+.zg-pad-root {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--gold);
+  box-sizing: border-box;
+  overflow: hidden;
+  font-size: 12px;
+}
+.zg-pad-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.zg-pad-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--red-dark);
+}
+.zg-pad-metric {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.zg-pad-recommend {
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--red-dark);
+  background: var(--gold-pale);
+  border-bottom: 1px solid var(--gold-light);
+  flex-shrink: 0;
+}
+.zg-pad-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.zg-pad-empty {
+  padding: 28px 12px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.zg-pad-empty-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.zg-pad-empty-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+.zg-pad-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.zg-pad-card.is-top {
+  border-left: 3px solid var(--red);
+}
+.zg-pad-card.is-variant {
+  border-color: var(--red);
+  box-shadow: 0 0 0 1px var(--gold-light);
+}
+.zg-pad-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.zg-pad-rank {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--red-dark);
+}
+.zg-pad-card-loc {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+.zg-pad-tip {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text);
+}
+.zg-pad-tip.muted {
+  color: var(--muted);
+}
+.zg-pad-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+}
+.zg-mini-btn {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+}
+.zg-mini-btn.primary {
+  background: var(--red);
+  border-color: var(--red-dark);
+  color: var(--panel);
+  font-weight: 600;
+}
+.zg-pad-foot {
+  padding: 5px 8px;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+.zg-picker-tabs {
+  margin-bottom: 10px;
+}
+.zg-obs-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.zg-obs-row {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr auto;
+  gap: 8px;
+}
+.zg-obs-empty-thumb {
+  width: 100%;
+  height: 100px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--panel);
+  border-radius: 4px;
+}

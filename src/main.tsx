@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { MotionConfig } from "motion/react";
 import App from "./App";
 import { CixinOverlay } from "./components/CixinOverlay";
+import { ZhuaguiOverlay } from "./components/ZhuaguiOverlay";
 import { StoreProvider } from "./store";
 import { UiProvider } from "./components/ui";
 import "./styles.css";
@@ -28,12 +29,17 @@ window.addEventListener(
 const isQuickPad =
   Boolean((window as { __QUICK_PAD__?: boolean }).__QUICK_PAD__) ||
   new URLSearchParams(window.location.search).get("window") === "quick-pad";
+const isZhuaguiPad =
+  Boolean((window as { __ZHUAGUI_PAD__?: boolean }).__ZHUAGUI_PAD__) ||
+  new URLSearchParams(window.location.search).get("window") === "zhuagui-pad";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <MotionConfig reducedMotion="user">
       {isQuickPad ? (
         <CixinOverlay />
+      ) : isZhuaguiPad ? (
+        <ZhuaguiOverlay />
       ) : (
         <StoreProvider>
           <UiProvider>

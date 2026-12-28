@@ -4,6 +4,7 @@ import { FixedDamageWeaponCompareTool } from "../components/FixedDamageWeaponCom
 import { FixedDamageGuide } from "../components/FixedDamageGuide";
 import { SectRushGuide } from "../components/SectRushGuide";
 import { CixinTool } from "../components/CixinTool";
+import { ZhuaguiTool } from "../components/ZhuaguiTool";
 import { CharacterXiulianTool } from "../components/CharacterXiulianTool";
 import { PetXiulianTool } from "../components/PetXiulianTool";
 import { GangSkillTool } from "../components/GangSkillTool";
@@ -82,6 +83,7 @@ export default function ToolsPage({
             {current.key === "characterXiulian" && <CharacterXiulianTool />}
             {current.key === "petXiulian" && <PetXiulianTool />}
             {current.key === "gangSkill" && <GangSkillTool />}
+            {current.key === "zhuagui" && <ZhuaguiTool />}
             {current.key === "guide" && <FixedDamageGuide onOpenCalculator={() => setTool("damage")} />}
           </div>
         </div>
