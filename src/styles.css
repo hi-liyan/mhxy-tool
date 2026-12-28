@@ -8363,3 +8363,26 @@ nav button.active {
   border: 1px solid var(--gold-light);
   color: var(--red-dark);
 }
+.zg-pad-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--red-dark);
+  padding-top: 4px;
+  border-top: 1px dashed var(--line);
+}
+.zg-pad-dense-table {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.zg-pad-dense-row {
+  display: grid;
+  grid-template-columns: minmax(52px, 1.15fr) auto auto auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { zhuagui } from "../storage";
-import { SegmentedControl, type SegOption } from "./ui";
 import {
   EMPTY_PET_STATS_FILE,
   computePetBucketSummary,
@@ -38,14 +37,6 @@ const EMPTY_PAYLOAD: ZhuaguiOverlayPayload = {
   petStats: EMPTY_PET_STATS_FILE,
 };
 
-type StatDimTab = "char" | "pet" | "quality";
-
-const STAT_DIM_OPTIONS: SegOption<StatDimTab>[] = [
-  { key: "char", label: "角色" },
-  { key: "pet", label: "召唤兽" },
-  { key: "quality", label: "可信度" },
-];
-
 const REJECT_REASON_LABEL: Record<RejectReason, string> = {
   low_conf: "低置信度",
   ambiguous_margin: "间隔不足",
@@ -66,6 +57,8 @@ function summarizeUnit(unit: PetStatsRecord) {
   let expWeight = 0;
   let cvWeighted = 0;
   let cvWeight = 0;
+  let critWeighted = 0;
+  let critWeight = 0;
   const reasons: Partial<Record<RejectReason, number>> = {};
 
   for (const b of Object.values(unit.buckets)) {
@@ -81,6 +74,8 @@ function summarizeUnit(unit: PetStatsRecord) {
       expWeight += s.samples;
       cvWeighted += s.cv * s.samples;
       cvWeight += s.samples;
+      critWeighted += s.critRatePct * s.samples;
+      critWeight += s.samples;
     }
     for (const [k, v] of Object.entries(b.rejectReasons)) {
       const rk = k as RejectReason;
@@ -96,6 +91,7 @@ function summarizeUnit(unit: PetStatsRecord) {
     p50: p50Weight > 0 ? Math.round(p50Weighted / p50Weight) : 0,
     exp: expWeight > 0 ? Math.round(expWeighted / expWeight) : 0,
     cv: cvWeight > 0 ? Number((cvWeighted / cvWeight).toFixed(2)) : 0,
+    critRatePct: critWeight > 0 ? Math.round(critWeighted / critWeight) : 0,
     maxNormal,
     maxCrit,
     reasons,
@@ -104,12 +100,10 @@ function summarizeUnit(unit: PetStatsRecord) {
 
 /**
  * 独立置顶抓鬼悬浮窗（label: "zhuagui-pad"）。
- * 抓鬼任务区严格单页从上到下纵向堆叠，不使用 Tab 切换；
- * 下方「伤害统计」区域支持多 Tab 切换查看角色、召唤兽与可信度维度。
+ * 抓鬼任务区与下方伤害统计区均采用单页纵向高密度排布，不使用 Tab 切换，同屏直览全部信息。
  */
 export function ZhuaguiOverlay() {
   const [payload, setPayload] = useState<ZhuaguiOverlayPayload>(EMPTY_PAYLOAD);
-  const [statTab, setStatTab] = useState<StatDimTab>("pet");
 
   useEffect(() => {
     if (!zhuagui.available) return;
@@ -297,75 +291,76 @@ export function ZhuaguiOverlay() {
           })
         )}
 
-        {/* 抓鬼卡片下方：角色 / 召唤兽伤害统计（多 Tab 不同维度） */}
+        {/* 抓鬼卡片下方：单页高密度同屏展示 角色 + 召唤兽 + 可信度（无 Tab 切换） */}
         <section className="zg-pad-stats">
           <div className="zg-pad-stats-head">
             <span className="zg-pad-stats-title">伤害统计</span>
-            <SegmentedControl
-              layoutId="zg-pad-stat-tab"
-              options={STAT_DIM_OPTIONS}
-              value={statTab}
-              onChange={setStatTab}
-              className="zg-pad-seg"
-            />
+            <span className="zg-pad-stat-cov">
+              成{qualityTotals.accepted} / 拒{qualityTotals.rejected} ({qualityTotals.coveragePct}%)
+            </span>
           </div>
 
-          {statTab === "char" &&
-            (charSummaries.length === 0 ? (
-              <div className="zg-pad-stats-empty">暂无角色伤害样本（仅统计通过防串台门控的高置信度数据）</div>
-            ) : (
-              <div className="zg-pad-stat-list">
-                {charSummaries.map((u) => (
-                  <div key={u.unit.petId} className="zg-pad-stat-row">
-                    <span className="zg-pad-stat-name">{u.unit.displayName}</span>
-                    <span className="zg-pad-stat-val">
-                      均{u.p50} · 顶{u.maxCrit || u.maxNormal}
-                    </span>
-                    <span className="zg-pad-stat-cov">
-                      {u.accepted}/{u.accepted + u.rejected} ({u.coveragePct}%)
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ))}
-
-          {statTab === "pet" &&
-            (petSummaries.length === 0 ? (
-              <div className="zg-pad-stats-empty">暂无召唤兽伤害样本（数据积累后显示上限、期望与波动）</div>
-            ) : (
-              <div className="zg-pad-stat-list">
-                {petSummaries.map((u) => (
-                  <div key={u.unit.petId} className="zg-pad-stat-row">
-                    <span className="zg-pad-stat-name">{u.unit.displayName}</span>
-                    <span className="zg-pad-stat-val">
-                      E{u.exp} · 顶{u.maxCrit || u.maxNormal} · CV{u.cv}
-                    </span>
-                    <span className="zg-pad-stat-cov">{u.coveragePct}%</span>
-                  </div>
-                ))}
-              </div>
-            ))}
-
-          {statTab === "quality" && (
-            <div className="zg-pad-quality">
-              <div className="zg-pad-stat-row">
-                <span className="zg-pad-stat-name">总归属质量</span>
-                <span className="zg-pad-stat-val">
-                  成{qualityTotals.accepted} / 拒{qualityTotals.rejected}
+          {qualityTotals.reasons.length > 0 && (
+            <div className="zg-pad-reason-chips">
+              {qualityTotals.reasons.slice(0, 4).map(([rk, count]) => (
+                <span key={rk} className="zg-pad-reason-chip">
+                  {REJECT_REASON_LABEL[rk] ?? rk} {count}
                 </span>
-                <span className="zg-pad-stat-cov">{qualityTotals.coveragePct}%</span>
-              </div>
-              {qualityTotals.reasons.length === 0 ? (
-                <div className="zg-pad-stats-empty">暂无拒识记录（低置信度/重名/类型冲突会单独落盘不串台）</div>
-              ) : (
-                <div className="zg-pad-reason-chips">
-                  {qualityTotals.reasons.map(([rk, count]) => (
-                    <span key={rk} className="zg-pad-reason-chip">
-                      {REJECT_REASON_LABEL[rk] ?? rk} {count}
-                    </span>
-                  ))}
+              ))}
+            </div>
+          )}
+
+          {/* 召唤兽区块 */}
+          <div className="zg-pad-subhead">
+            <span>召唤兽 ({petSummaries.length})</span>
+            <span className="muted">P50/E · 上限(暴) · CV·覆盖</span>
+          </div>
+          {petSummaries.length === 0 ? (
+            <div className="zg-pad-stats-empty">暂无召唤兽样本（仅录入通过防串台门控的高置信度数据）</div>
+          ) : (
+            <div className="zg-pad-dense-table">
+              {petSummaries.map((u) => (
+                <div key={u.unit.petId} className="zg-pad-dense-row">
+                  <span className="zg-pad-stat-name" title={u.unit.displayName}>
+                    {u.unit.displayName}
+                  </span>
+                  <span className="zg-pad-stat-val">
+                    {u.p50}/{u.exp}
+                  </span>
+                  <span className="zg-pad-stat-val">
+                    {u.maxCrit || u.maxNormal}({u.critRatePct}%)
+                  </span>
+                  <span className="zg-pad-stat-cov">
+                    {u.cv}·{u.coveragePct}%
+                  </span>
                 </div>
-              )}
+              ))}
+            </div>
+          )}
+
+          {/* 角色区块 */}
+          <div className="zg-pad-subhead">
+            <span>角色 ({charSummaries.length})</span>
+            <span className="muted">P50均 · 上限(暴) · 成/总</span>
+          </div>
+          {charSummaries.length === 0 ? (
+            <div className="zg-pad-stats-empty">暂无角色样本</div>
+          ) : (
+            <div className="zg-pad-dense-table">
+              {charSummaries.map((u) => (
+                <div key={u.unit.petId} className="zg-pad-dense-row">
+                  <span className="zg-pad-stat-name" title={u.unit.displayName}>
+                    {u.unit.displayName}
+                  </span>
+                  <span className="zg-pad-stat-val">{u.p50}</span>
+                  <span className="zg-pad-stat-val">
+                    {u.maxCrit || u.maxNormal}({u.critRatePct}%)
+                  </span>
+                  <span className="zg-pad-stat-cov">
+                    {u.accepted}/{u.accepted + u.rejected}({u.coveragePct}%)
+                  </span>
+                </div>
+              ))}
             </div>
           )}
         </section>
