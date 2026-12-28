@@ -223,6 +223,7 @@ function VisionPanel({ active }: { active: boolean }) {
   const [statusMsg, setStatusMsg] = useState<string>("开局参考 · 按 Ctrl+V 粘贴或开启目录监听");
   const lastBoardHashRef = useRef<string>("");
   const prevBoardRef = useRef<BoardState | null>(null);
+  const lastRecognizedAtRef = useRef<number>(0);
 
   const engineResult = useMemo(
     () => recommendMoves(boardState, strategy, prefs, currentLocation),
@@ -279,7 +280,14 @@ function VisionPanel({ active }: { active: boolean }) {
           return;
         }
         lastBoardHashRef.current = hash;
-        let nextLoc = currentLocation;
+        const now = Date.now();
+        // 超过 10 分钟无新识图，视为新一轮活动，自动清理旧位置记忆
+        const expired = lastRecognizedAtRef.current > 0 && now - lastRecognizedAtRef.current > 10 * 60 * 1000;
+        let nextLoc = expired ? null : currentLocation;
+        if (expired) {
+          prevBoardRef.current = null;
+          setCurrentLocation(null);
+        }
         if (prevBoardRef.current && !force) {
           const inferred = inferLocationFromBoardDiff(prevBoardRef.current, res.board);
           if (inferred) {
@@ -287,6 +295,7 @@ function VisionPanel({ active }: { active: boolean }) {
             setCurrentLocation(inferred);
           }
         }
+        lastRecognizedAtRef.current = now;
         prevBoardRef.current = res.board;
         setBoardState(res.board);
         setHasRecognized(true);
@@ -338,11 +347,15 @@ function VisionPanel({ active }: { active: boolean }) {
     const un2 = listen<StrategyMode>(CIXIN_EV.setStrategy, (ev) => {
       setStrategy(ev.payload);
     });
+    const un3 = listen(CIXIN_EV.overlayReady, () => {
+      pushOverlay(boardState, strategy, prefs, watching, currentLocation, statusMsg);
+    });
     return () => {
       void un1.then((fn) => fn());
       void un2.then((fn) => fn());
+      void un3.then((fn) => fn());
     };
-  }, [processImageSource]);
+  }, [boardState, currentLocation, prefs, processImageSource, pushOverlay, statusMsg, strategy, watching]);
 
   async function resolveInputDirs(): Promise<string[]> {
     const rawList = parseDirList(dirInput);

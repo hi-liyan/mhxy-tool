@@ -5,6 +5,8 @@ export const CIXIN_EV = {
   boardUpdated: "cixin-board-updated",
   /** 悬浮小窗 → 主窗口：请求切换推荐策略 */
   setStrategy: "cixin-set-strategy",
+  /** 悬浮小窗 → 主窗口：小窗挂载就绪，请求同步当前盘面 */
+  overlayReady: "cixin-overlay-ready",
   /** 悬浮小窗 → 主窗口：请求关闭/停止 */
   overlayClosed: "cixin-overlay-closed",
   /** Rust → 主窗口：目录监听捕获到新增截图 */

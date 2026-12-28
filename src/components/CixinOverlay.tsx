@@ -37,6 +37,7 @@ export function CixinOverlay() {
     const unlisten = listen<CixinOverlayPayload>(CIXIN_EV.boardUpdated, (ev) => {
       setPayload(ev.payload);
     });
+    void emitTo("main", CIXIN_EV.overlayReady, null).catch(() => {});
     return () => {
       void unlisten.then((fn) => fn());
     };
