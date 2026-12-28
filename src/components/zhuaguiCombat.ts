@@ -1,0 +1,385 @@
+/**
+ * 抓鬼 V2 战斗统计与精确率优先防串台门控纯算法模块（无 DOM / Tauri 依赖，可直接用 Node 单测）。
+ *
+ * 设计准则：
+ * - Precision-First + Selective Classification（拒识门控）：
+ *   宁可「角色 A：成功 10 次 / 失败 5 次」，绝不允许「角色 A：成功 15 次（混入角色 B 的 5 次）」。
+ * - 任何低置信度、间隔不足、重名、冲突或离群值均原样返回 RejectReason，供 zhuagui_events.jsonl 落盘。
+ */
+
+export type DamageType = "physical" | "magic" | "fixed" | "unknown";
+
+export type RejectReason =
+  | "low_conf"
+  | "ambiguous_margin"
+  | "duplicate_name"
+  | "occluded"
+  | "conflict_type"
+  | "outlier_dropped";
+
+export interface UnitProfile {
+  unitId: string;
+  displayName: string;
+  role: "char" | "pet";
+  damageType: DamageType;
+  aliases?: readonly string[];
+}
+
+export interface UnitCandidate {
+  unitId: string;
+  score: number;
+}
+
+export interface StrictAssignResult {
+  accepted: boolean;
+  unitId: string | null;
+  reason: RejectReason | null;
+  topScore: number;
+  margin: number;
+}
+
+export const DEFAULT_ASSIGN_MIN_SCORE = 0.88;
+export const DEFAULT_ASSIGN_MIN_MARGIN = 0.15;
+
+/**
+ * 4 道防串台硬防线（名称锚定 + 本场一对一 + 双门控 + 类型交叉校验）。
+ */
+export function assignUnitStrict(opts: {
+  candidates: readonly UnitCandidate[];
+  alreadyAssignedIds: ReadonlySet<string>;
+  expectedDamageType?: DamageType;
+  observedDamageType?: DamageType;
+  occluded?: boolean;
+  duplicateNameDetected?: boolean;
+  minScore?: number;
+  minMargin?: number;
+}): StrictAssignResult {
+  const minScore = opts.minScore ?? DEFAULT_ASSIGN_MIN_SCORE;
+  const minMargin = opts.minMargin ?? DEFAULT_ASSIGN_MIN_MARGIN;
+
+  if (opts.occluded) {
+    return { accepted: false, unitId: null, reason: "occluded", topScore: 0, margin: 0 };
+  }
+  if (opts.duplicateNameDetected) {
+    return { accepted: false, unitId: null, reason: "duplicate_name", topScore: 0, margin: 0 };
+  }
+
+  const sorted = [...opts.candidates]
+    .filter((c) => !opts.alreadyAssignedIds.has(c.unitId))
+    .sort((a, b) => b.score - a.score);
+
+  if (sorted.length === 0) {
+    return { accepted: false, unitId: null, reason: "low_conf", topScore: 0, margin: 0 };
+  }
+
+  const top = sorted[0];
+  const second = sorted[1] ?? null;
+  const margin = second ? top.score - second.score : 1;
+
+  if (top.score < minScore) {
+    return {
+      accepted: false,
+      unitId: null,
+      reason: "low_conf",
+      topScore: top.score,
+      margin,
+    };
+  }
+  if (second && margin < minMargin) {
+    return {
+      accepted: false,
+      unitId: null,
+      reason: "ambiguous_margin",
+      topScore: top.score,
+      margin,
+    };
+  }
+
+  // 物理特征交叉校验：法宠档案出现物理飘字等明确冲突时拒识
+  if (
+    opts.expectedDamageType &&
+    opts.observedDamageType &&
+    opts.expectedDamageType !== "unknown" &&
+    opts.observedDamageType !== "unknown" &&
+    opts.expectedDamageType !== opts.observedDamageType
+  ) {
+    return {
+      accepted: false,
+      unitId: null,
+      reason: "conflict_type",
+      topScore: top.score,
+      margin,
+    };
+  }
+
+  return {
+    accepted: true,
+    unitId: top.unitId,
+    reason: null,
+    topScore: top.score,
+    margin,
+  };
+}
+
+export interface MainHpSample {
+  round: number;
+  hpPctBefore: number;
+  hpPctAfter: number;
+  dmgSum: number;
+}
+
+function median(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const s = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 === 0 ? (s[mid - 1] + s[mid]) / 2 : s[mid];
+}
+
+function percentile(values: readonly number[], p: number): number {
+  if (values.length === 0) return 0;
+  const s = [...values].sort((a, b) => a - b);
+  const idx = Math.min(s.length - 1, Math.max(0, Math.round((p / 100) * (s.length - 1))));
+  return s[idx];
+}
+
+/**
+ * 基于血条百分比变化 ΔP 与回合伤害之和 D 估算主怪总血量（中位数收敛，自动剔除异常 ΔP）。
+ */
+export function estimateMainHpFromSamples(samples: readonly MainHpSample[]): number | null {
+  const estimates: number[] = [];
+  for (const s of samples) {
+    const dp = s.hpPctBefore - s.hpPctAfter;
+    if (!Number.isFinite(dp) || !Number.isFinite(s.dmgSum)) continue;
+    if (dp < 0.05 || dp > 1.0 || s.dmgSum <= 0) continue;
+    const est = s.dmgSum / dp;
+    if (est >= 500 && est <= 1_000_000) {
+      estimates.push(est);
+    }
+  }
+  if (estimates.length === 0) return null;
+  return Math.round(median(estimates));
+}
+
+export interface PetBucketRaw {
+  normalHits: number[];
+  critHits: number[];
+  missCount: number;
+  accepted: number;
+  rejected: number;
+  rejectReasons: Partial<Record<RejectReason, number>>;
+}
+
+export interface PetStatsRecord {
+  petId: string;
+  displayName: string;
+  role: "char" | "pet";
+  damageType: DamageType;
+  buckets: Record<string, PetBucketRaw>;
+  updatedAt: number;
+}
+
+export interface ZhuaguiPetStatsFile {
+  version: 1;
+  units: Record<string, PetStatsRecord>;
+}
+
+export const EMPTY_PET_STATS_FILE: ZhuaguiPetStatsFile = {
+  version: 1,
+  units: {},
+};
+
+export interface PetBucketSummary {
+  samples: number;
+  accepted: number;
+  rejected: number;
+  coveragePct: number;
+  normalMin: number;
+  normalP10: number;
+  normalP50: number;
+  normalP90: number;
+  normalMax: number;
+  critCount: number;
+  critP50: number;
+  critMax: number;
+  critRatePct: number;
+  missCount: number;
+  missRatePct: number;
+  cv: number;
+  expectedPerRound: number;
+  confidenceLabel: "偏少" | "可用" | "稳定";
+}
+
+function emptyBucket(): PetBucketRaw {
+  return {
+    normalHits: [],
+    critHits: [],
+    missCount: 0,
+    accepted: 0,
+    rejected: 0,
+    rejectReasons: {},
+  };
+}
+
+/**
+ * 向长期档案录入一次已通过/被拒识的召唤兽出手样本。
+ * 自动剔除超过 P50 × 4.5 的明显 OCR 离群噪点（仅计 rejected 并标 outlier_dropped，不污染上限）。
+ */
+export function recordPetHit(
+  file: ZhuaguiPetStatsFile,
+  opts: {
+    petId: string;
+    displayName: string;
+    role?: "char" | "pet";
+    damageType: DamageType;
+    archetypeKey: string;
+    damage?: number;
+    isCrit?: boolean;
+    isMiss?: boolean;
+    rejectReason?: RejectReason;
+  },
+): { file: ZhuaguiPetStatsFile; droppedAsOutlier: boolean } {
+  const prevUnit = file.units[opts.petId];
+  const unit: PetStatsRecord = prevUnit
+    ? { ...prevUnit, buckets: { ...prevUnit.buckets }, updatedAt: Date.now() }
+    : {
+        petId: opts.petId,
+        displayName: opts.displayName,
+        role: opts.role ?? "pet",
+        damageType: opts.damageType,
+        buckets: {},
+        updatedAt: Date.now(),
+      };
+  const prevBucket = unit.buckets[opts.archetypeKey] ?? emptyBucket();
+  const bucket: PetBucketRaw = {
+    normalHits: [...prevBucket.normalHits],
+    critHits: [...prevBucket.critHits],
+    missCount: prevBucket.missCount,
+    accepted: prevBucket.accepted,
+    rejected: prevBucket.rejected,
+    rejectReasons: { ...prevBucket.rejectReasons },
+  };
+
+  let droppedAsOutlier = false;
+  if (opts.rejectReason) {
+    bucket.rejected += 1;
+    bucket.rejectReasons[opts.rejectReason] = (bucket.rejectReasons[opts.rejectReason] ?? 0) + 1;
+  } else if (opts.isMiss) {
+    bucket.missCount += 1;
+    bucket.accepted += 1;
+  } else if (typeof opts.damage === "number" && Number.isFinite(opts.damage) && opts.damage > 0) {
+    const refPool = opts.isCrit ? bucket.critHits : bucket.normalHits;
+    if (refPool.length >= 5) {
+      const med = median(refPool);
+      if (med > 0 && opts.damage > med * 4.5) {
+        droppedAsOutlier = true;
+        bucket.rejected += 1;
+        bucket.rejectReasons.outlier_dropped = (bucket.rejectReasons.outlier_dropped ?? 0) + 1;
+      }
+    }
+    if (!droppedAsOutlier) {
+      const rounded = Math.round(opts.damage);
+      if (opts.isCrit) bucket.critHits.push(rounded);
+      else bucket.normalHits.push(rounded);
+      bucket.accepted += 1;
+      // 控制单桶样本窗口，保持文件轻量
+      if (bucket.normalHits.length > 500) bucket.normalHits.shift();
+      if (bucket.critHits.length > 300) bucket.critHits.shift();
+    }
+  } else {
+    bucket.rejected += 1;
+    bucket.rejectReasons.low_conf = (bucket.rejectReasons.low_conf ?? 0) + 1;
+  }
+
+  unit.buckets[opts.archetypeKey] = bucket;
+  return {
+    file: {
+      version: 1,
+      units: { ...file.units, [opts.petId]: unit },
+    },
+    droppedAsOutlier,
+  };
+}
+
+export function computePetBucketSummary(bucket: PetBucketRaw): PetBucketSummary {
+  const nLen = bucket.normalHits.length;
+  const cLen = bucket.critHits.length;
+  const hitTotal = nLen + cLen + bucket.missCount;
+  const attemptTotal = bucket.accepted + bucket.rejected;
+  const coveragePct = attemptTotal > 0 ? Math.round((bucket.accepted / attemptTotal) * 100) : 100;
+
+  const normalP50 = Math.round(median(bucket.normalHits));
+  const critP50 = Math.round(median(bucket.critHits));
+  const critRate = hitTotal > 0 ? cLen / hitTotal : 0;
+  const missRate = hitTotal > 0 ? bucket.missCount / hitTotal : 0;
+
+  let cv = 0;
+  if (nLen >= 2) {
+    const mean = bucket.normalHits.reduce((a, b) => a + b, 0) / nLen;
+    if (mean > 0) {
+      const variance = bucket.normalHits.reduce((a, b) => a + (b - mean) ** 2, 0) / nLen;
+      cv = Number((Math.sqrt(variance) / mean).toFixed(2));
+    }
+  }
+
+  const expectedPerRound = Math.round(
+    (1 - missRate) * ((1 - critRate) * normalP50 + critRate * (critP50 || normalP50)),
+  );
+  const confidenceLabel: "偏少" | "可用" | "稳定" =
+    hitTotal >= 50 ? "稳定" : hitTotal >= 15 ? "可用" : "偏少";
+
+  return {
+    samples: hitTotal,
+    accepted: bucket.accepted,
+    rejected: bucket.rejected,
+    coveragePct,
+    normalMin: nLen > 0 ? Math.min(...bucket.normalHits) : 0,
+    normalP10: Math.round(percentile(bucket.normalHits, 10)),
+    normalP50,
+    normalP90: Math.round(percentile(bucket.normalHits, 90)),
+    normalMax: nLen > 0 ? Math.max(...bucket.normalHits) : 0,
+    critCount: cLen,
+    critP50,
+    critMax: cLen > 0 ? Math.max(...bucket.critHits) : 0,
+    critRatePct: Math.round(critRate * 100),
+    missCount: bucket.missCount,
+    missRatePct: Math.round(missRate * 100),
+    cv,
+    expectedPerRound,
+    confidenceLabel,
+  };
+}
+
+/**
+ * 导出脱敏 AI 离线分析包：将真实单位名替换为代号，保留全部统计分布、拒识率与 OCR 经验状态。
+ */
+export function buildAnonymizedAiBundle(opts: {
+  logCount: number;
+  recentLogs: readonly Record<string, unknown>[];
+  ocrProfile: Record<string, unknown>;
+  petStats: ZhuaguiPetStatsFile;
+}): Record<string, unknown> {
+  const unitList = Object.values(opts.petStats.units).map((u, idx) => {
+    const bucketSummaries: Record<string, PetBucketSummary & { rejectReasons: Partial<Record<RejectReason, number>> }> = {};
+    for (const [k, b] of Object.entries(u.buckets)) {
+      bucketSummaries[k] = {
+        ...computePetBucketSummary(b),
+        rejectReasons: b.rejectReasons,
+      };
+    }
+    return {
+      codeName: `${u.role === "pet" ? "召唤兽" : "角色"}-${idx + 1}`,
+      damageType: u.damageType,
+      buckets: bucketSummaries,
+    };
+  });
+
+  return {
+    exportedAt: new Date().toISOString(),
+    schemaVersion: 2,
+    note: "脱敏分析包：已隐去真实角色名与召唤兽昵称，供 AI 离线分析特性、抗性与 OCR 优化方向。",
+    logCount: opts.logCount,
+    recentLogs: opts.recentLogs.slice(0, 120),
+    ocrProfile: opts.ocrProfile,
+    units: unitList,
+  };
+}

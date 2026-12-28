@@ -805,6 +805,13 @@ export const cixin = {
 
 const ZHUAGUI_LOG_LS_KEY = "xuanzhi-zhuagui-log";
 const ZHUAGUI_OCR_PROFILE_LS_KEY = "xuanzhi-zhuagui-ocr-profile";
+const ZHUAGUI_PET_STATS_LS_KEY = "xuanzhi-zhuagui-pet-stats";
+
+export interface ZhuaguiSamplesStats {
+  count: number;
+  totalBytes: number;
+  dir: string;
+}
 
 export const zhuagui = {
   available: inTauri,
@@ -844,6 +851,41 @@ export const zhuagui = {
       return;
     }
     return invoke<void>("zhuagui_save_ocr_profile", { json });
+  },
+  loadPetStats: async (): Promise<string | null> => {
+    if (!inTauri) return localStorage.getItem(ZHUAGUI_PET_STATS_LS_KEY);
+    return invoke<string | null>("zhuagui_load_pet_stats");
+  },
+  savePetStats: async (json: string): Promise<void> => {
+    if (!inTauri) {
+      localStorage.setItem(ZHUAGUI_PET_STATS_LS_KEY, json);
+      return;
+    }
+    return invoke<void>("zhuagui_save_pet_stats", { json });
+  },
+  appendEvent: async (eventObj: Record<string, unknown>): Promise<void> => {
+    if (!inTauri) return;
+    return invoke<void>("zhuagui_append_event", { line: JSON.stringify(eventObj) });
+  },
+  saveSample: async (sampleId: string, imageDataUrl: string, meta: Record<string, unknown>): Promise<string | null> => {
+    if (!inTauri) return null;
+    return invoke<string>("zhuagui_save_sample", {
+      sampleId,
+      imageDataUrl,
+      metaJson: JSON.stringify(meta, null, 2),
+    });
+  },
+  samplesStats: async (): Promise<ZhuaguiSamplesStats> => {
+    if (!inTauri) return { count: 0, totalBytes: 0, dir: "" };
+    return invoke<ZhuaguiSamplesStats>("zhuagui_samples_stats");
+  },
+  clearSamples: async (): Promise<void> => {
+    if (!inTauri) return;
+    return invoke<void>("zhuagui_clear_samples");
+  },
+  openSamplesDir: async (): Promise<void> => {
+    requireTauri("打开样本目录");
+    return invoke<void>("zhuagui_open_samples_dir");
   },
   aiCalibrate: async (imageDataUrl: string, ocrText: string): Promise<string> => {
     requireTauri("AI 校准");

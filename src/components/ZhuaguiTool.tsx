@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { cixin, zhuagui, type CixinCaptureSource, type CixinWatcherImage } from "../storage";
+import { cixin, zhuagui, type CixinCaptureSource, type CixinWatcherImage, type ZhuaguiSamplesStats } from "../storage";
+import {
+  EMPTY_PET_STATS_FILE,
+  buildAnonymizedAiBundle,
+  computePetBucketSummary,
+  type ZhuaguiPetStatsFile,
+} from "./zhuaguiCombat";
 import { CIXIN_EV } from "./cixinSync";
 import {
   ObsWsClient,
@@ -69,6 +75,9 @@ export function ZhuaguiTool() {
   const [logEntries, setLogEntries] = useState<ZhuaguiLogEntry[]>([]);
   const [logReady, setLogReady] = useState(false);
   const [ocrProfile, setOcrProfile] = useState<ZhuaguiOcrProfile>(DEFAULT_OCR_PROFILE);
+  const [petStats, setPetStats] = useState<ZhuaguiPetStatsFile>(EMPTY_PET_STATS_FILE);
+  const [samplesStats, setSamplesStats] = useState<ZhuaguiSamplesStats>({ count: 0, totalBytes: 0, dir: "" });
+  const [autoSaveSamples, setAutoSaveSamples] = useState(true);
 
   // 捕获与悬浮窗状态
   const [overlayOpen, setOverlayOpen] = useState(false);
@@ -109,6 +118,9 @@ export function ZhuaguiTool() {
   const aiBusyRef = useRef(false);
   const lastAiAtRef = useRef(0);
   const lastAiRawRef = useRef("");
+  const skippedCountRef = useRef(0);
+  const skippedFlushAtRef = useRef(Date.now());
+  const sessionIdRef = useRef(`zg-${Date.now()}`);
   const ocrProfileRef = useRef(ocrProfile);
   ocrProfileRef.current = ocrProfile;
   const prefsRef = useRef(prefs);
@@ -142,6 +154,25 @@ export function ZhuaguiTool() {
         }
       } catch (e) {
         if (alive) toast(`读取 OCR 经验文件失败：${String(e)}`, "err");
+      }
+
+      try {
+        const rawPet = await zhuagui.loadPetStats();
+        if (alive && rawPet) {
+          const parsedPet = JSON.parse(rawPet) as Partial<ZhuaguiPetStatsFile>;
+          if (parsedPet && parsedPet.units && typeof parsedPet.units === "object") {
+            setPetStats({ version: 1, units: parsedPet.units });
+          }
+        }
+      } catch (e) {
+        if (alive) toast(`读取召唤兽伤害档案失败：${String(e)}`, "err");
+      }
+
+      try {
+        const ss = await zhuagui.samplesStats();
+        if (alive) setSamplesStats(ss);
+      } catch {
+        // 忽略样本统计失败
       }
     })();
     return () => {
@@ -178,6 +209,38 @@ export function ZhuaguiTool() {
       }
     },
     [toast],
+  );
+
+  /** 追加一条全量事件到 zhuagui_events.jsonl（不阻塞主流程） */
+  const emitEvent = useCallback((event: string, payload: Record<string, unknown>, scene: "map" | "combat" | "unknown" = "map") => {
+    void zhuagui
+      .appendEvent({
+        ts: Date.now(),
+        sessionId: sessionIdRef.current,
+        event,
+        scene,
+        profileSnap: ocrProfileRef.current.preprocess,
+        payload,
+      })
+      .catch(() => {});
+  }, []);
+
+  /** 按需保存裁剪小图样本到 zhuagui_samples/（默认上限 500 张 / 100 MB） */
+  const saveCropSample = useCallback(
+    async (tag: string, dataUrl: string, meta: Record<string, unknown>) => {
+      try {
+        const id = `${Date.now()}_${tag}`;
+        const saved = await zhuagui.saveSample(id, dataUrl, meta);
+        if (saved) {
+          const ss = await zhuagui.samplesStats();
+          setSamplesStats(ss);
+        }
+        return saved;
+      } catch {
+        return null;
+      }
+    },
+    [],
   );
 
   // 3. 统计与动态效率建议
@@ -370,10 +433,18 @@ export function ZhuaguiTool() {
           ocrProfileRef.current.preprocess,
         );
         if (fromLive && signatureDiffRatio(lastSigRef.current, signature) < 0.04) {
+          skippedCountRef.current += 1;
+          if (Date.now() - skippedFlushAtRef.current >= 10000) {
+            emitEvent("frame_skipped_summary", { count: skippedCountRef.current });
+            skippedCountRef.current = 0;
+            skippedFlushAtRef.current = Date.now();
+          }
           return;
         }
         lastSigRef.current = signature;
+        const ocrStart = Date.now();
         const text = await cixin.ocrHud(pngBase64);
+        const ocrMs = Date.now() - ocrStart;
         const multiTasks = parseGhostOcrTasks(text, ocrProfileRef.current);
         const primary = multiTasks[0] ?? parseGhostOcrText(text, ocrProfileRef.current);
         const needAi = multiTasks.length === 0 || shouldInvokeAiCalibration(primary, ocrProfileRef.current);
@@ -383,6 +454,23 @@ export function ZhuaguiTool() {
           conf: primary.confidence,
           rawMapToken: primary.rawMapToken,
           needAi,
+        });
+        let sampleFile: string | null = null;
+        if (needAi && autoSaveSamples && zhuagui.available && text.trim()) {
+          sampleFile = await saveCropSample("ocr_low", previewDataUrl, {
+            rawText: text,
+            confidence: primary.confidence,
+            preprocess: ocrProfileRef.current.preprocess,
+          });
+        }
+        emitEvent("ocr_attempt", {
+          ocrMs,
+          rawText: text,
+          taskCount: multiTasks.length,
+          confidence: primary.confidence,
+          needAi,
+          sampleFile,
+          droppedReason: multiTasks.length === 0 ? "no_valid_task" : null,
         });
         let applied = 0;
         for (const t of multiTasks) {
@@ -403,7 +491,7 @@ export function ZhuaguiTool() {
         ocrBusyRef.current = false;
       }
     },
-    [applyParsedTask, runAiCalibration, toast],
+    [applyParsedTask, autoSaveSamples, emitEvent, runAiCalibration, saveCropSample, toast],
   );
 
   // 7. 实时共享（桌面端复用 cixin_capture；浏览器降级 getDisplayMedia）
@@ -729,9 +817,48 @@ export function ZhuaguiTool() {
     URL.revokeObjectURL(url);
   }
 
+  function handleExportAiBundle() {
+    const bundle = buildAnonymizedAiBundle({
+      logCount: logEntries.length,
+      recentLogs: logEntries.map((e) => ({
+        ts: e.ts,
+        kind: e.kind,
+        round: e.round,
+        mapId: e.mapId,
+        usedEye: e.usedEye,
+        archetype: e.archetype,
+        durationSec: e.durationSec,
+        source: e.source,
+      })),
+      ocrProfile: ocrProfile as unknown as Record<string, unknown>,
+      petStats,
+    });
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `抓鬼AI分析包-脱敏-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast("已导出脱敏 AI 分析包");
+  }
+
+  async function handleClearSamples() {
+    const ok = await confirm({
+      title: "清空样本库",
+      okText: "确认清空",
+      body: `确认清空 zhuagui_samples/ 中全部 ${samplesStats.count} 张裁剪样本吗？`,
+    });
+    if (!ok) return;
+    await zhuagui.clearSamples();
+    setSamplesStats({ count: 0, totalBytes: 0, dir: samplesStats.dir });
+    toast("已清空本地样本库");
+  }
+
   async function handleClearLog() {
     const ok = await confirm({
       title: "清空抓鬼日志",
+      okText: "确认清空",
       body: `确认清空全部 ${logEntries.length} 条抓鬼记录吗？清空后无法恢复。`,
     });
     if (!ok) return;
@@ -938,9 +1065,38 @@ export function ZhuaguiTool() {
             </div>
           </div>
           <div className="zg-settings-row">
+            <span className="zg-settings-label">样本库与全量日志：</span>
+            <div className="zg-inline-controls">
+              <label className="zg-check">
+                <input
+                  type="checkbox"
+                  checked={autoSaveSamples}
+                  onChange={(e) => setAutoSaveSamples(e.target.checked)}
+                />
+                <span>低置信度 / 标记不准时保存裁剪小图</span>
+              </label>
+              <span className="muted">
+                样本 {samplesStats.count} 张（{(samplesStats.totalBytes / 1024 / 1024).toFixed(1)} MB / 上限 100 MB）
+              </span>
+              {zhuagui.available && (
+                <>
+                  <button type="button" className="btn sm" onClick={() => void zhuagui.openSamplesDir()}>
+                    打开样本目录
+                  </button>
+                  <button type="button" className="btn sm" onClick={() => void handleClearSamples()}>
+                    清空样本
+                  </button>
+                </>
+              )}
+              <button type="button" className="btn sm" onClick={handleExportAiBundle}>
+                导出 AI 分析包
+              </button>
+            </div>
+          </div>
+          <div className="zg-settings-row">
             <span className="zg-settings-label">参数状态：</span>
             <span className="muted">
-              当前预处理参数来源于 zhuagui_ocr_profile.json（状态：{ocrProfile.preprocess.state ?? "default"}）。确认准确后不再调 AI；标记不准后下次继续 AI 校准。
+              当前预处理参数来源于 zhuagui_ocr_profile.json（状态：{ocrProfile.preprocess.state ?? "default"}）。确认准确后不再调 AI；标记不准后下次继续 AI 校准。全量事件流追加写入 zhuagui_events.jsonl。
             </span>
           </div>
         </div>
@@ -1092,6 +1248,7 @@ export function ZhuaguiTool() {
                   onClick={() => {
                     const next = markRuleVerified(ocrProfile, ocrDebug.rawMapToken);
                     void persistProfile(next);
+                    emitEvent("user_verify_ok", { rawText: ocrDebug.raw, rawMapToken: ocrDebug.rawMapToken, conf: ocrDebug.conf });
                     setOcrDebug((prev) => (prev ? { ...prev, needAi: false } : prev));
                     toast("已标记准确，后续命中不再调用 AI 校准");
                   }}
@@ -1104,8 +1261,16 @@ export function ZhuaguiTool() {
                   onClick={() => {
                     const next = markRuleFlagged(ocrProfile, ocrDebug.rawMapToken);
                     void persistProfile(next);
+                    emitEvent("user_flag_bad", { rawText: ocrDebug.raw, rawMapToken: ocrDebug.rawMapToken, conf: ocrDebug.conf });
+                    if (autoSaveSamples && zhuagui.available) {
+                      void saveCropSample("user_flag_bad", ocrDebug.preview, {
+                        rawText: ocrDebug.raw,
+                        rawMapToken: ocrDebug.rawMapToken,
+                        conf: ocrDebug.conf,
+                      });
+                    }
                     setOcrDebug((prev) => (prev ? { ...prev, needAi: true } : prev));
-                    toast("已标记不准确，下次将继续通过 AI 辅助校准");
+                    toast("已标记不准确并留存样本，下次将继续通过 AI 辅助校准");
                   }}
                 >
                   ✗ 不准确，待重校
@@ -1178,6 +1343,39 @@ export function ZhuaguiTool() {
                       <span className="zg-bar-val">
                         {m.count}次 · 眼{m.eyeRate}%
                       </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="card zg-panel">
+            <div className="zg-panel-head">
+              <h3>召唤兽 / 角色可信度档案</h3>
+              <button type="button" className="btn sm" onClick={handleExportAiBundle}>
+                导出 AI 分析包
+              </button>
+            </div>
+            {Object.keys(petStats.units).length === 0 ? (
+              <div className="muted">
+                已就绪（精密率优先拒识门控 + 分桶存储 zhuagui_pet_stats.json）。战斗识别采集接入后，将按「成功 / 拒识 / 覆盖率 / P10~P90 / Max」展示每只宝宝。
+              </div>
+            ) : (
+              <div className="zg-bar-list">
+                {Object.values(petStats.units).map((u) => {
+                  const totalAcc = Object.values(u.buckets).reduce((s, b) => s + b.accepted, 0);
+                  const totalRej = Object.values(u.buckets).reduce((s, b) => s + b.rejected, 0);
+                  const cov = totalAcc + totalRej > 0 ? Math.round((totalAcc / (totalAcc + totalRej)) * 100) : 100;
+                  const firstBucket = Object.values(u.buckets)[0];
+                  const sum = firstBucket ? computePetBucketSummary(firstBucket) : null;
+                  return (
+                    <div key={u.petId} className="zg-bar-row">
+                      <span className="zg-bar-name">{u.displayName}</span>
+                      <span className="muted">
+                        成功{totalAcc} / 拒识{totalRej} ({cov}%)
+                      </span>
+                      <span className="zg-bar-val">{sum ? `P50 ${sum.normalP50}` : "--"}</span>
                     </div>
                   );
                 })}

@@ -4,12 +4,134 @@
 //! - 本地离线 OCR 自学习经验：`zhuagui_ocr_profile.json`
 //! - 写盘严格保持「临时文件 + rename」原子写入，读取失败直接报错，绝不静默覆盖。
 
-use std::fs;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use serde::Serialize;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::Path;
 use tauri::AppHandle;
 
 const LOG_FILE: &str = "zhuagui_log.json";
 const OCR_PROFILE_FILE: &str = "zhuagui_ocr_profile.json";
+const PET_STATS_FILE: &str = "zhuagui_pet_stats.json";
+const EVENTS_FILE: &str = "zhuagui_events.jsonl";
+const EVENTS_MAX_BYTES: u64 = 20 * 1024 * 1024;
+const EVENTS_MAX_ARCHIVES: usize = 5;
+const SAMPLES_DIR: &str = "zhuagui_samples";
+const SAMPLES_MAX_FILES: usize = 500;
+const SAMPLES_MAX_BYTES: u64 = 100 * 1024 * 1024;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SamplesStats {
+    pub count: usize,
+    pub total_bytes: u64,
+    pub dir: String,
+}
+
+fn rotate_events_if_needed(path: &Path) -> Result<(), String> {
+    let Ok(meta) = fs::metadata(path) else {
+        return Ok(());
+    };
+    if meta.len() < EVENTS_MAX_BYTES {
+        return Ok(());
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    // 滚动：.5 删除，.4 -> .5 ... .1 -> .2，当前 -> .1
+    for idx in (1..=EVENTS_MAX_ARCHIVES).rev() {
+        let src = parent.join(format!("{EVENTS_FILE}.{idx}"));
+        if idx == EVENTS_MAX_ARCHIVES {
+            let _ = fs::remove_file(&src);
+        } else if src.exists() {
+            let dst = parent.join(format!("{EVENTS_FILE}.{}", idx + 1));
+            let _ = fs::rename(&src, &dst);
+        }
+    }
+    let first = parent.join(format!("{EVENTS_FILE}.1"));
+    fs::rename(path, &first).map_err(|e| format!("滚动归档抓鬼事件日志失败: {e}"))?;
+    Ok(())
+}
+
+fn append_jsonl_line(path: &Path, line: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建数据目录失败: {e}"))?;
+    }
+    rotate_events_if_needed(path)?;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|e| format!("打开抓鬼事件日志失败: {e}"))?;
+    let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+    writeln!(file, "{trimmed}").map_err(|e| format!("追加抓鬼事件日志失败: {e}"))?;
+    Ok(())
+}
+
+fn prune_samples_dir(dir: &Path) -> Result<(), String> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    let mut pngs: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+    for entry in fs::read_dir(dir).map_err(|e| format!("读取样本目录失败: {e}"))?.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let len = meta.len();
+        total_bytes += len;
+        if p.extension().and_then(|s| s.to_str()) == Some("png") {
+            let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            pngs.push((p, len, mtime));
+        }
+    }
+    if pngs.len() <= SAMPLES_MAX_FILES && total_bytes <= SAMPLES_MAX_BYTES {
+        return Ok(());
+    }
+    // 最旧优先淘汰（FIFO）
+    pngs.sort_by_key(|item| item.2);
+    let mut remaining_count = pngs.len();
+    for (png_path, png_len, _) in pngs {
+        if remaining_count <= SAMPLES_MAX_FILES && total_bytes <= SAMPLES_MAX_BYTES {
+            break;
+        }
+        let _ = fs::remove_file(&png_path);
+        total_bytes = total_bytes.saturating_sub(png_len);
+        let meta_path = png_path.with_extension("json");
+        if let Ok(mm) = fs::metadata(&meta_path) {
+            total_bytes = total_bytes.saturating_sub(mm.len());
+            let _ = fs::remove_file(&meta_path);
+        }
+        remaining_count = remaining_count.saturating_sub(1);
+    }
+    Ok(())
+}
+
+fn collect_samples_stats(dir: &Path) -> SamplesStats {
+    let mut count = 0usize;
+    let mut total_bytes = 0u64;
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                if let Ok(meta) = entry.metadata() {
+                    total_bytes += meta.len();
+                }
+                if p.extension().and_then(|s| s.to_str()) == Some("png") {
+                    count += 1;
+                }
+            }
+        }
+    }
+    SamplesStats {
+        count,
+        total_bytes,
+        dir: dir.display().to_string(),
+    }
+}
 
 fn read_json_optional(path: &Path, label: &str) -> Result<Option<String>, String> {
     if !path.exists() {
@@ -62,6 +184,109 @@ pub fn zhuagui_load_ocr_profile(app: AppHandle) -> Result<Option<String>, String
 pub fn zhuagui_save_ocr_profile(app: AppHandle, json: String) -> Result<(), String> {
     let path = crate::data_dir(&app)?.join(OCR_PROFILE_FILE);
     write_json_atomic(&path, &json, "抓鬼 OCR 经验文件")
+}
+
+/// 读取召唤兽长期伤害分桶档案（不存在返回 None）。
+#[tauri::command]
+pub fn zhuagui_load_pet_stats(app: AppHandle) -> Result<Option<String>, String> {
+    let path = crate::data_dir(&app)?.join(PET_STATS_FILE);
+    read_json_optional(&path, "召唤兽抓鬼伤害档案")
+}
+
+/// 原子写入召唤兽长期伤害分桶档案。
+#[tauri::command]
+pub fn zhuagui_save_pet_stats(app: AppHandle, json: String) -> Result<(), String> {
+    let path = crate::data_dir(&app)?.join(PET_STATS_FILE);
+    write_json_atomic(&path, &json, "召唤兽抓鬼伤害档案")
+}
+
+/// 追加写入一条全量诊断事件到 `zhuagui_events.jsonl`（单文件达 20MB 自动滚动）。
+#[tauri::command]
+pub fn zhuagui_append_event(app: AppHandle, line: String) -> Result<(), String> {
+    let path = crate::data_dir(&app)?.join(EVENTS_FILE);
+    append_jsonl_line(&path, &line)
+}
+
+/// 将低置信度/异常裁剪图及其元数据保存到独立目录 `zhuagui_samples/`，自动 FIFO 控制容量。
+#[tauri::command]
+pub fn zhuagui_save_sample(
+    app: AppHandle,
+    sample_id: String,
+    image_data_url: String,
+    meta_json: String,
+) -> Result<String, String> {
+    let safe_id: String = sample_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    if safe_id.is_empty() {
+        return Err("无效的样本 ID".into());
+    }
+    let dir = crate::data_dir(&app)?.join(SAMPLES_DIR);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建样本目录失败: {e}"))?;
+
+    let b64 = image_data_url
+        .split_once(',')
+        .map(|(_, rest)| rest)
+        .unwrap_or(&image_data_url)
+        .trim();
+    let bytes = STANDARD
+        .decode(b64)
+        .map_err(|e| format!("解码样本图片失败: {e}"))?;
+    let png_path = dir.join(format!("{safe_id}.png"));
+    fs::write(&png_path, &bytes).map_err(|e| format!("保存样本图片失败: {e}"))?;
+    let meta_path = dir.join(format!("{safe_id}.json"));
+    fs::write(&meta_path, meta_json.as_bytes()).map_err(|e| format!("保存样本元数据失败: {e}"))?;
+
+    prune_samples_dir(&dir)?;
+    Ok(format!("{SAMPLES_DIR}/{safe_id}.png"))
+}
+
+/// 获取本地样本库数量与体积统计。
+#[tauri::command]
+pub fn zhuagui_samples_stats(app: AppHandle) -> Result<SamplesStats, String> {
+    let dir = crate::data_dir(&app)?.join(SAMPLES_DIR);
+    Ok(collect_samples_stats(&dir))
+}
+
+/// 一键清空本地样本库。
+#[tauri::command]
+pub fn zhuagui_clear_samples(app: AppHandle) -> Result<(), String> {
+    let dir = crate::data_dir(&app)?.join(SAMPLES_DIR);
+    if dir.exists() {
+        fs::remove_dir_all(&dir).map_err(|e| format!("清空样本目录失败: {e}"))?;
+    }
+    Ok(())
+}
+
+/// 在系统文件管理器中打开本地样本库目录。
+#[tauri::command]
+pub fn zhuagui_open_samples_dir(app: AppHandle) -> Result<(), String> {
+    let dir = crate::data_dir(&app)?.join(SAMPLES_DIR);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建样本目录失败: {e}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("打开样本目录失败: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("打开样本目录失败: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("打开样本目录失败: {e}"))?;
+    }
+    Ok(())
 }
 
 /// 复用现有 AI 助手供应商，对低置信度的「任务栏裁剪小图 + OCR 原文」做单次多模态校准。
@@ -134,6 +359,21 @@ mod tests {
             Some(r#"{"entries":[1,2]}"#)
         );
         assert!(!path.with_extension("json.tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn append_events_jsonl_works() {
+        let dir = std::env::temp_dir().join(format!("mhxy-zhuagui-ev-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join(EVENTS_FILE);
+        append_jsonl_line(&path, r#"{"event":"ocr_attempt","ok":false}"#).unwrap();
+        append_jsonl_line(&path, r#"{"event":"user_flag_bad"}"#).unwrap();
+        let content = fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("ocr_attempt"));
+        assert!(lines[1].contains("user_flag_bad"));
         let _ = fs::remove_dir_all(&dir);
     }
 }
