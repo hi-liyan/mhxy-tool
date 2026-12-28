@@ -26,6 +26,47 @@ export interface CixinOverlayPayload {
 
 const PREFS_KEY = "xuanzhi-cixin-prefs";
 const DIRS_KEY = "xuanzhi-cixin-dirs";
+const OVERLAY_SIZE_KEY = "xuanzhi-cixin-overlay-size";
+
+export interface OverlayWindowSize {
+  width: number;
+  height: number;
+}
+
+export const OVERLAY_MIN_SIZE: OverlayWindowSize = { width: 292, height: 360 };
+export const OVERLAY_DEFAULT_SIZE: OverlayWindowSize = { width: 292, height: 416 };
+
+export function loadSavedOverlaySize(): OverlayWindowSize {
+  try {
+    const raw = localStorage.getItem(OVERLAY_SIZE_KEY);
+    if (!raw) return OVERLAY_DEFAULT_SIZE;
+    const parsed = JSON.parse(raw) as Partial<OverlayWindowSize>;
+    const width =
+      typeof parsed.width === "number" && Number.isFinite(parsed.width)
+        ? Math.min(1200, Math.max(OVERLAY_MIN_SIZE.width, Math.round(parsed.width)))
+        : OVERLAY_DEFAULT_SIZE.width;
+    const height =
+      typeof parsed.height === "number" && Number.isFinite(parsed.height)
+        ? Math.min(1200, Math.max(OVERLAY_MIN_SIZE.height, Math.round(parsed.height)))
+        : OVERLAY_DEFAULT_SIZE.height;
+    return { width, height };
+  } catch {
+    return OVERLAY_DEFAULT_SIZE;
+  }
+}
+
+export function saveOverlaySize(width: number, height: number): void {
+  try {
+    if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+    const safe: OverlayWindowSize = {
+      width: Math.min(1200, Math.max(OVERLAY_MIN_SIZE.width, Math.round(width))),
+      height: Math.min(1200, Math.max(OVERLAY_MIN_SIZE.height, Math.round(height))),
+    };
+    localStorage.setItem(OVERLAY_SIZE_KEY, JSON.stringify(safe));
+  } catch {
+    // 忽略浏览器存储限制
+  }
+}
 
 export function loadSavedCixinDirs(): string[] {
   try {

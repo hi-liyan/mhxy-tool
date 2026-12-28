@@ -762,9 +762,12 @@ export const cixin = {
     if (!inTauri) return "";
     return invoke<string>("cixin_ocr_hud", { imageBase64 });
   },
-  openOverlay: async (): Promise<void> => {
+  openOverlay: async (size?: { width: number; height: number }): Promise<void> => {
     requireTauri("悬浮窗");
-    return invoke<void>("cixin_overlay_show");
+    return invoke<void>("cixin_overlay_show", {
+      width: size?.width,
+      height: size?.height,
+    });
   },
   closeOverlay: async (): Promise<void> => {
     if (!inTauri) return;

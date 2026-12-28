@@ -20,6 +20,7 @@ import {
   CIXIN_EV,
   loadSavedCixinDirs,
   loadSavedCixinPrefs,
+  loadSavedOverlaySize,
   saveCixinDirs,
   saveCixinPrefs,
   type CixinOverlayPayload,
@@ -636,7 +637,7 @@ function VisionPanel({ active }: { active: boolean }) {
 
   async function handleOpenOverlay() {
     try {
-      await cixin.openOverlay();
+      await cixin.openOverlay(loadSavedOverlaySize());
       pushOverlay(boardState, strategy, prefs, watching, sharing, currentLocation, statusMsg);
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");

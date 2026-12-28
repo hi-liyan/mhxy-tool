@@ -4179,13 +4179,44 @@ nav button.active {
   border-color: var(--red);
 }
 .quick-pad-body {
-  flex: 1;
-  min-height: 0;
+  flex: 0 0 auto;
   display: grid;
-  grid-template-columns: 118px minmax(0, 1fr);
+  grid-template-columns: 120px minmax(0, 1fr);
   gap: 8px;
-  padding: 8px;
+  padding: 8px 8px 6px;
   align-items: center;
+}
+.quick-pad-map {
+  flex: 1 1 auto;
+  min-height: 112px;
+  padding: 0 8px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.quick-pad-map .cixin-map-wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  gap: 0;
+}
+.quick-pad-map .cixin-map-canvas {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto !important;
+  height: auto !important;
+  display: block;
+}
+.quick-pad-map .cixin-map-foot {
+  display: none;
+}
+.quick-pad-map-empty {
+  font-size: 11px;
+  color: var(--muted);
 }
 .quick-pad-mini-board {
   display: grid;

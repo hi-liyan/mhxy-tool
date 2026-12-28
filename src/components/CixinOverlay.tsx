@@ -1,13 +1,15 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { cixin } from "../storage";
+import { BOARD_CELL_DATA, MAP_DEFS, TASK_META } from "./cixinData";
+import { CixinMapCanvas, type MapMarker } from "./CixinMapCanvas";
 import {
   DEFAULT_CIXIN_PREFS,
   createInitialBoard,
   recommendMoves,
   type StrategyMode,
 } from "./cixinEngine";
-import { CIXIN_EV, type CixinOverlayPayload } from "./cixinSync";
+import { CIXIN_EV, saveOverlaySize, type CixinOverlayPayload } from "./cixinSync";
 
 const STRATEGY_BTNS: readonly [StrategyMode, string][] = [
   ["speed", "速刷"],
@@ -43,6 +45,21 @@ export function CixinOverlay() {
     };
   }, []);
 
+  useEffect(() => {
+    let timer: number | null = null;
+    const onResize = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        saveOverlaySize(window.innerWidth, window.innerHeight);
+      }, 200);
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener("resize", onResize);
+    };
+  }, []);
+
   const footText = top1 ? top1.tip : "在游戏内按 PrintScreen 截图，或主窗按 Ctrl+V 识别。";
   const footBoxRef = useRef<HTMLDivElement | null>(null);
   const footMeasureRef = useRef<HTMLSpanElement | null>(null);
@@ -74,6 +91,34 @@ export function CixinOverlay() {
   const top1 = payload.result.recommendations[0] ?? null;
   const top2 = payload.result.recommendations[1] ?? null;
   const top3 = payload.result.recommendations[2] ?? null;
+
+  const top1MapInfo = useMemo(() => {
+    if (!top1) return null;
+    const data = BOARD_CELL_DATA[top1.label];
+    if (!data) return null;
+    const map = MAP_DEFS[data.mapId];
+    const active: MapMarker = {
+      boardLabel: top1.label,
+      idx: top1.idx,
+      x: data.x,
+      y: data.y,
+      taskLabel: data.task ? TASK_META[data.task].short : "",
+    };
+    const siblings: MapMarker[] = [];
+    for (const [label, cell] of Object.entries(BOARD_CELL_DATA)) {
+      if (cell.mapId !== data.mapId || label === top1.label) continue;
+      const col = label.charCodeAt(0) - 65;
+      const row = Number(label.slice(1)) - 1;
+      siblings.push({
+        boardLabel: label,
+        idx: row * 8 + col,
+        x: cell.x,
+        y: cell.y,
+        taskLabel: cell.task ? TASK_META[cell.task].short : "",
+      });
+    }
+    return { map, active, siblings };
+  }, [top1]);
 
   function handleStrategyChange(mode: StrategyMode) {
     setPayload((prev) => ({
@@ -181,6 +226,18 @@ export function CixinOverlay() {
             {payload.currentLocationName ? ` · 所在：${payload.currentLocationName}` : ""}
           </div>
         </div>
+      </div>
+
+      <div className="quick-pad-map" data-tauri-drag-region="false">
+        {top1MapInfo ? (
+          <CixinMapCanvas
+            map={top1MapInfo.map}
+            active={top1MapInfo.active}
+            siblings={top1MapInfo.siblings}
+          />
+        ) : (
+          <div className="quick-pad-map-empty">暂无推荐点位地图</div>
+        )}
       </div>
 
       <div ref={footBoxRef} className="quick-pad-foot" data-tauri-drag-region="false" title={footText}>

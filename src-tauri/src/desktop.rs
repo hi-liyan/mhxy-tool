@@ -123,21 +123,39 @@ pub fn main_toggle(app: AppHandle) {
     toggle_main_window(&app);
 }
 
+const QUICK_PAD_DEFAULT_W: f64 = 292.0;
+const QUICK_PAD_DEFAULT_H: f64 = 416.0;
+const QUICK_PAD_MIN_W: f64 = 292.0;
+const QUICK_PAD_MIN_H: f64 = 360.0;
+
 /// 打开置顶不抢焦点的独立悬浮小窗（随手便签）
 #[tauri::command]
-pub async fn cixin_overlay_show(app: AppHandle) -> Res<()> {
+pub async fn cixin_overlay_show(
+    app: AppHandle,
+    width: Option<f64>,
+    height: Option<f64>,
+) -> Res<()> {
     if let Some(win) = app.get_webview_window(QUICK_PAD) {
         win.show().map_err(err)?;
         return Ok(());
     }
+    let w = width
+        .filter(|v| v.is_finite())
+        .unwrap_or(QUICK_PAD_DEFAULT_W)
+        .clamp(QUICK_PAD_MIN_W, 1200.0);
+    let h = height
+        .filter(|v| v.is_finite())
+        .unwrap_or(QUICK_PAD_DEFAULT_H)
+        .clamp(QUICK_PAD_MIN_H, 1200.0);
     WebviewWindowBuilder::new(
         &app,
         QUICK_PAD,
         WebviewUrl::App("index.html?window=quick-pad".into()),
     )
     .title("随手便签")
-    .inner_size(292.0, 226.0)
-    .resizable(false)
+    .inner_size(w, h)
+    .min_inner_size(QUICK_PAD_MIN_W, QUICK_PAD_MIN_H)
+    .resizable(true)
     .decorations(false)
     .always_on_top(true)
     .skip_taskbar(true)
