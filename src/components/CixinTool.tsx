@@ -246,6 +246,11 @@ function VisionPanel({ active }: { active: boolean }) {
       nextStatus?: string,
     ) => {
       if (!cixin.available) return;
+      const locText = nextLoc
+        ? nextLoc.x !== undefined && nextLoc.y !== undefined
+          ? `${MAP_DEFS[nextLoc.mapId].name}(${nextLoc.x},${nextLoc.y})`
+          : MAP_DEFS[nextLoc.mapId].name
+        : undefined;
       const payload: CixinOverlayPayload = {
         board: nextBoard,
         strategy: nextStrategy,
@@ -253,7 +258,7 @@ function VisionPanel({ active }: { active: boolean }) {
         watching: nextWatching,
         result: recommendMoves(nextBoard, nextStrategy, nextPrefs, nextLoc),
         statusText: nextStatus,
-        currentLocationName: nextLoc ? MAP_DEFS[nextLoc.mapId].name : undefined,
+        currentLocationName: locText,
       };
       void emitTo("quick-pad", CIXIN_EV.boardUpdated, payload).catch(() => {});
     },
@@ -288,7 +293,16 @@ function VisionPanel({ active }: { active: boolean }) {
           prevBoardRef.current = null;
           setCurrentLocation(null);
         }
-        if (prevBoardRef.current && !force) {
+        if (res.hudLocation) {
+          // 优先使用截图左上角识别到的真实地图与坐标，覆盖上一次记忆
+          nextLoc = {
+            mapId: res.hudLocation.mapId,
+            x: res.hudLocation.x,
+            y: res.hudLocation.y,
+            source: "ocr_hud",
+          };
+          setCurrentLocation(nextLoc);
+        } else if (prevBoardRef.current && !force) {
           const inferred = inferLocationFromBoardDiff(prevBoardRef.current, res.board);
           if (inferred) {
             nextLoc = inferred;
@@ -304,7 +318,9 @@ function VisionPanel({ active }: { active: boolean }) {
         if (nextEngine.recommendations.length > 0) {
           setSelectedIdx(nextEngine.recommendations[0].idx);
         }
-        const locLabel = nextLoc ? ` · 所在:${MAP_DEFS[nextLoc.mapId].name}` : "";
+        const locCoord =
+          nextLoc?.x !== undefined && nextLoc?.y !== undefined ? `(${nextLoc.x},${nextLoc.y})` : "";
+        const locLabel = nextLoc ? ` · 所在:${MAP_DEFS[nextLoc.mapId].name}${locCoord}` : "";
         const msg = res.reason
           ? res.reason
           : `已识别（白 ${nextEngine.counts.white} : 黑 ${nextEngine.counts.black}${locLabel}）`;

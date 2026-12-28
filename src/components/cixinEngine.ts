@@ -9,7 +9,7 @@ export interface CurrentLocation {
   mapId: MapId;
   x?: number;
   y?: number;
-  source: "auto_diff" | "new_board" | "manual";
+  source: "ocr_hud" | "auto_diff" | "new_board" | "manual";
 }
 
 export interface CixinPrefs {
@@ -318,7 +318,7 @@ export function evaluateCellEfficiency(
       currentLocation.x !== undefined && currentLocation.y !== undefined
         ? Math.hypot(data.x - currentLocation.x, data.y - currentLocation.y)
         : 60;
-    travelScore = Math.max(26, Math.round(54 - sameMapDist * 0.14));
+    travelScore = Math.max(26, Math.round(58 - sameMapDist * 0.16));
     tags.push(sameMapDist <= 65 ? "同图极近" : "同图免过图");
   } else if (data.mapId === "zz") {
     travelScore = 44;

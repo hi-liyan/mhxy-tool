@@ -1,3 +1,4 @@
+import { MAP_DEFS, type MapId } from "./cixinData";
 import { getLegalMoves, type BoardState, type CellOwner } from "./cixinEngine";
 
 export interface BoardRect {
@@ -7,11 +8,18 @@ export interface BoardRect {
   h: number;
 }
 
+export interface HudLocation {
+  mapId: MapId;
+  x?: number;
+  y?: number;
+}
+
 export interface VisionResult {
   found: boolean;
   board: BoardState | null;
   rect: BoardRect | null;
   confidence: number;
+  hudLocation?: HudLocation | null;
   reason?: string;
 }
 
@@ -332,6 +340,300 @@ function isValidBoard(board: BoardState): boolean {
   return white >= 1 && black >= 1;
 }
 
+const HUD_MAP_IDS: readonly MapId[] = [
+  "cs",
+  "csjw",
+  "xl",
+  "bx",
+  "zz",
+  "al",
+  "hgs",
+  "dhw",
+  "gj",
+  "jw",
+  "jnyw",
+  "jy",
+];
+
+interface TextTemplate {
+  key: string;
+  w: number;
+  h: number;
+  bits: Uint8Array;
+}
+
+const templateCache = new Map<string, TextTemplate>();
+
+function renderTextTemplate(text: string, fontSize: number): TextTemplate {
+  const cacheKey = `${fontSize}:${text}`;
+  const cached = templateCache.get(cacheKey);
+  if (cached) return cached;
+
+  const canvas = document.createElement("canvas");
+  const w = Math.max(16, Math.ceil(text.length * fontSize * 1.2) + 8);
+  const h = Math.ceil(fontSize * 1.6) + 4;
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `${fontSize}px SimSun, "NSimSun", "Songti SC", serif`;
+  ctx.textBaseline = "top";
+  ctx.fillText(text, 2, 2);
+
+  const img = ctx.getImageData(0, 0, w, h).data;
+  let minX = w;
+  let maxX = -1;
+  let minY = h;
+  let maxY = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (img[(y * w + x) * 4] >= 90) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) {
+    const empty: TextTemplate = { key: text, w: 1, h: 1, bits: new Uint8Array(1) };
+    templateCache.set(cacheKey, empty);
+    return empty;
+  }
+
+  const tw = maxX - minX + 1;
+  const th = maxY - minY + 1;
+  const bits = new Uint8Array(tw * th);
+  for (let y = 0; y < th; y++) {
+    for (let x = 0; x < tw; x++) {
+      bits[y * tw + x] = img[((minY + y) * w + (minX + x)) * 4] >= 90 ? 1 : 0;
+    }
+  }
+  const tpl: TextTemplate = { key: text, w: tw, h: th, bits };
+  templateCache.set(cacheKey, tpl);
+  return tpl;
+}
+
+function matchTemplateIoU(
+  bin: Uint8Array,
+  bw: number,
+  bh: number,
+  ox: number,
+  oy: number,
+  tpl: TextTemplate,
+): number {
+  if (ox < 0 || oy < 0 || ox + tpl.w > bw || oy + tpl.h > bh) return 0;
+  let inter = 0;
+  let uni = 0;
+  for (let y = 0; y < tpl.h; y++) {
+    const bRow = (oy + y) * bw + ox;
+    const tRow = y * tpl.w;
+    for (let x = 0; x < tpl.w; x++) {
+      const a = bin[bRow + x];
+      const b = tpl.bits[tRow + x];
+      if (a | b) {
+        uni++;
+        if (a & b) inter++;
+      }
+    }
+  }
+  return uni > 0 ? inter / uni : 0;
+}
+
+function parseDigitsFromBinary(
+  bin: Uint8Array,
+  bw: number,
+  bh: number,
+  startX: number,
+  rowY0: number,
+  rowY1: number,
+  fontSize: number,
+): { x?: number; y?: number } {
+  const digitTpls = Array.from({ length: 10 }, (_, d) => renderTextTemplate(String(d), fontSize));
+  const rowH = rowY1 - rowY0 + 1;
+  if (rowH <= 4 || startX >= bw) return {};
+
+  // 垂直投影切分字符连通块
+  const colHasPx = new Uint8Array(bw);
+  for (let x = startX; x < bw; x++) {
+    for (let y = rowY0; y <= rowY1; y++) {
+      if (bin[y * bw + x]) {
+        colHasPx[x] = 1;
+        break;
+      }
+    }
+  }
+
+  const chars: { x0: number; x1: number; y0: number; y1: number; text: string }[] = [];
+  let x = startX;
+  while (x < bw) {
+    if (!colHasPx[x]) {
+      x++;
+      continue;
+    }
+    const x0 = x;
+    while (x < bw && colHasPx[x]) x++;
+    const x1 = x - 1;
+    const cw = x1 - x0 + 1;
+    if (cw > fontSize * 1.1) continue;
+
+    let cy0 = rowY1;
+    let cy1 = rowY0;
+    for (let py = rowY0; py <= rowY1; py++) {
+      for (let px = x0; px <= x1; px++) {
+        if (bin[py * bw + px]) {
+          if (py < cy0) cy0 = py;
+          if (py > cy1) cy1 = py;
+        }
+      }
+    }
+    const ch = cy1 - cy0 + 1;
+    if (ch < Math.max(5, fontSize * 0.45)) {
+      chars.push({ x0, x1, y0: cy0, y1: cy1, text: "," });
+      continue;
+    }
+
+    let bestDigit = "";
+    let bestScore = 0.36;
+    for (const tpl of digitTpls) {
+      if (Math.abs(tpl.h - ch) > 3 || Math.abs(tpl.w - cw) > 3) continue;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const sc = matchTemplateIoU(bin, bw, bh, x0 + dx, cy0 + dy, tpl);
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestDigit = tpl.key;
+          }
+        }
+      }
+    }
+    if (bestDigit) {
+      chars.push({ x0, x1, y0: cy0, y1: cy1, text: bestDigit });
+    } else if (cw <= 4 && ch >= fontSize * 0.7) {
+      chars.push({ x0, x1, y0: cy0, y1: cy1, text: "|" });
+    }
+  }
+
+  const joined = chars.map((c) => c.text).join("");
+  const m = joined.match(/(\d{1,3})[,|]+(\d{1,3})/);
+  if (!m) return {};
+  return { x: Number(m[1]), y: Number(m[2]) };
+}
+
+/**
+ * 尝试从截图左上角游戏 HUD（`地图名[X, Y]`）识别当前所在地图与坐标。
+ * 仅在匹配度高于阈值时返回，未截到左上角或分辨率过糊时返回 null，交由棋盘差值反推兜底。
+ */
+function recognizeTopLeftHudLocation(
+  data: Uint8ClampedArray,
+  imgW: number,
+  imgH: number,
+  boardRect: BoardRect,
+): HudLocation | null {
+  // 根据棋盘尺寸推算游戏窗口左上角大概位置（兼容竖屏黑边截图与常规窗口截图）
+  const estWinW = boardRect.w / 0.46;
+  const estWinH = boardRect.h / 0.62;
+  const estLeft = Math.max(0, Math.round(boardRect.x - boardRect.w * 0.92));
+  const estTop = Math.max(0, Math.round(boardRect.y - boardRect.h * 0.28));
+
+  const cropW = Math.min(imgW - estLeft, Math.max(160, Math.round(estWinW * 0.30)));
+  const cropH = Math.min(imgH - estTop, Math.max(70, Math.round(estWinH * 0.16)));
+  if (cropW < 90 || cropH < 40) return null;
+
+  // 提取高对比度浅色文字像素（深色 HUD 底板上的白色宋体字）
+  const bin = new Uint8Array(cropW * cropH);
+  for (let y = 0; y < cropH; y++) {
+    for (let x = 0; x < cropW; x++) {
+      const i = ((estTop + y) * imgW + (estLeft + x)) * 4;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const l = 0.299 * r + 0.587 * g + 0.114 * b;
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      if (l > 160 && maxC - minC < 65) {
+        bin[y * cropW + x] = 1;
+      }
+    }
+  }
+
+  // 水平投影找出第 2 行文字带（第 1 行为时辰/时间，第 2 行为 地图名[X,Y]）
+  const rowCounts = new Int32Array(cropH);
+  for (let y = 0; y < cropH; y++) {
+    let c = 0;
+    for (let x = 0; x < cropW; x++) c += bin[y * cropW + x];
+    rowCounts[y] = c;
+  }
+
+  const bands: { y0: number; y1: number }[] = [];
+  let y = 0;
+  while (y < cropH) {
+    if (rowCounts[y] < 6) {
+      y++;
+      continue;
+    }
+    const y0 = y;
+    while (y < cropH && rowCounts[y] >= 4) y++;
+    const y1 = y - 1;
+    if (y1 - y0 + 1 >= 7 && y1 - y0 + 1 <= 24) {
+      bands.push({ y0, y1 });
+    }
+  }
+  if (bands.length === 0) return null;
+
+  // 优先扫描第 2 行及第 1~3 行
+  const candidateBands = bands.slice(0, 3);
+  const fontSizes = [11, 12, 13, 14];
+
+  let bestHit: { mapId: MapId; score: number; endX: number; band: { y0: number; y1: number }; fontSize: number } | null =
+    null;
+
+  for (const band of candidateBands) {
+    const bandH = band.y1 - band.y0 + 1;
+    for (const fs of fontSizes) {
+      if (Math.abs(fs - bandH) > 4) continue;
+      for (const mapId of HUD_MAP_IDS) {
+        const name = MAP_DEFS[mapId].name;
+        const tpl = renderTextTemplate(name, fs);
+        const searchMaxX = Math.min(cropW - tpl.w, Math.round(cropW * 0.45));
+        const searchMaxY = Math.min(cropH - tpl.h, band.y1);
+        for (let oy = Math.max(0, band.y0 - 2); oy <= searchMaxY; oy++) {
+          for (let ox = 2; ox <= searchMaxX; ox++) {
+            const sc = matchTemplateIoU(bin, cropW, cropH, ox, oy, tpl);
+            if (sc >= 0.48 && (!bestHit || sc > bestHit.score)) {
+              bestHit = { mapId, score: sc, endX: ox + tpl.w, band, fontSize: fs };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (!bestHit) return null;
+
+  const coords = parseDigitsFromBinary(
+    bin,
+    cropW,
+    cropH,
+    bestHit.endX,
+    Math.max(0, bestHit.band.y0 - 1),
+    Math.min(cropH - 1, bestHit.band.y1 + 1),
+    bestHit.fontSize,
+  );
+  const mapDef = MAP_DEFS[bestHit.mapId];
+  const validX = coords.x !== undefined && coords.x >= 0 && coords.x <= mapDef.width ? coords.x : undefined;
+  const validY = coords.y !== undefined && coords.y >= 0 && coords.y <= mapDef.height ? coords.y : undefined;
+
+  return {
+    mapId: bestHit.mapId,
+    x: validX,
+    y: validY,
+  };
+}
+
 /**
  * 从完整 ImageData 中识别善恶棋盘 64 格状态。
  */
@@ -380,11 +682,13 @@ export function recognizeBoardFromImageData(imgData: ImageData): VisionResult {
 
       const legal = getLegalMoves(board, 1);
       const hasEmpty = board.some((c) => c === 0);
+      const hudLocation = recognizeTopLeftHudLocation(data, imgW, imgH, refined);
       return {
         found: true,
         board,
         rect: refined,
         confidence: Math.min(1, cand.score / 120),
+        hudLocation,
         reason: hasEmpty && legal.length === 0 ? "当前白子暂无合法落点（可能轮到黑子或局部被遮挡，可点击棋盘修正）" : undefined,
       };
     }
