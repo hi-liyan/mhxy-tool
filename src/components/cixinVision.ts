@@ -28,12 +28,15 @@ interface CandidateBox {
 }
 
 /**
- * 在下采样图像上定位「暖沙黄 1:1 正方形棋盘 + 左侧深藏青说明面板」。
+ * 在下采样图像上定位「暖沙黄 1:1 正方形棋盘」。
+ * 优先匹配「右侧暖色棋盘 + 左侧深藏青说明面板」（抗全屏干扰最强）；
+ * 若用户自定义裁剪只截了棋盘本身（无左侧面板），则由 allowWithoutLeftPanel 放行并交由 9×9 网格投影与中心4格校验兜底。
  */
 function locateBoardCandidates(
   data: Uint8ClampedArray,
   w: number,
   h: number,
+  allowWithoutLeftPanel: boolean,
 ): CandidateBox[] {
   const warmIntegral = new Int32Array((w + 1) * (h + 1));
   const lumIntegral = new Int32Array((w + 1) * (h + 1));
@@ -75,24 +78,29 @@ function locateBoardCandidates(
     const leftGap = Math.round(s * 0.06);
 
     for (let y = 0; y + s <= h; y += posStep) {
-      for (let x = leftW + leftGap; x + s <= w; x += posStep) {
+      const startX = allowWithoutLeftPanel ? 0 : leftW + leftGap;
+      for (let x = startX; x + s <= w; x += posStep) {
         const area = s * s;
         const warmRatio = rectSum(warmIntegral, x, y, x + s, y + s) / area;
         // 残局棋子占满大半棋盘时，暖底色占比可降至 ~0.18，需兼容满盘场景
         if (warmRatio < 0.16) continue;
 
-        // 左侧深藏青说明面板交叉验证：低亮度、冷色调、低暖色占比
-        const lx0 = Math.max(0, x - leftGap - leftW);
-        const lx1 = Math.max(lx0 + 1, x - leftGap);
-        const lArea = (lx1 - lx0) * s;
-        const leftWarm = rectSum(warmIntegral, lx0, y, lx1, y + s) / lArea;
-        const leftLum = rectSum(lumIntegral, lx0, y, lx1, y + s) / lArea;
-        const leftBlueBias = rectSum(blueBiasIntegral, lx0, y, lx1, y + s) / lArea;
+        if (!allowWithoutLeftPanel) {
+          // 左侧深藏青说明面板交叉验证：低亮度、冷色调、低暖色占比
+          const lx0 = Math.max(0, x - leftGap - leftW);
+          const lx1 = Math.max(lx0 + 1, x - leftGap);
+          const lArea = (lx1 - lx0) * s;
+          const leftWarm = rectSum(warmIntegral, lx0, y, lx1, y + s) / lArea;
+          const leftLum = rectSum(lumIntegral, lx0, y, lx1, y + s) / lArea;
+          const leftBlueBias = rectSum(blueBiasIntegral, lx0, y, lx1, y + s) / lArea;
 
-        if (leftWarm > 0.16 || leftLum > 115 || leftBlueBias < -12) continue;
-
-        const score = warmRatio * 100 + (105 - leftLum) * 0.45 + Math.min(35, leftBlueBias + 10) * 0.5;
-        candidates.push({ x, y, s, score });
+          if (leftWarm > 0.16 || leftLum > 115 || leftBlueBias < -12) continue;
+          const score = warmRatio * 100 + (115 - leftLum) * 0.45 + Math.min(35, leftBlueBias + 12) * 0.5;
+          candidates.push({ x, y, s, score });
+        } else {
+          // 贴边自定义裁剪兜底：按暖色占比打分
+          candidates.push({ x, y, s, score: warmRatio * 100 });
+        }
       }
     }
   }
@@ -338,28 +346,39 @@ export function recognizeBoardFromImageData(imgData: ImageData): VisionResult {
   downCtx.drawImage(srcCanvas, 0, 0, targetW, targetH);
   const downData = downCtx.getImageData(0, 0, targetW, targetH).data;
 
-  const candidates = locateBoardCandidates(downData, targetW, targetH);
-  for (const cand of candidates) {
-    const roughRect: BoardRect = {
-      x: Math.round(cand.x * scale),
-      y: Math.round(cand.y * scale),
-      w: Math.round(cand.s * scale),
-      h: Math.round(cand.s * scale),
-    };
-    const refined = refineGridRect(data, imgW, imgH, roughRect) ?? roughRect;
-    const board = classify64Cells(data, imgW, refined);
-    if (!isValidBoard(board)) continue;
+  // 第一优先：带左侧深藏青面板约束；若未命中（如仅裁剪棋盘本体），启用无左面板兜底
+  const primary = locateBoardCandidates(downData, targetW, targetH, false);
+  const tryMatch = (candidates: CandidateBox[]): VisionResult | null => {
+    for (const cand of candidates) {
+      const roughRect: BoardRect = {
+        x: Math.round(cand.x * scale),
+        y: Math.round(cand.y * scale),
+        w: Math.round(cand.s * scale),
+        h: Math.round(cand.s * scale),
+      };
+      const refined = refineGridRect(data, imgW, imgH, roughRect) ?? roughRect;
+      const board = classify64Cells(data, imgW, refined);
+      if (!isValidBoard(board)) continue;
 
-    const legal = getLegalMoves(board, 1);
-    const hasEmpty = board.some((c) => c === 0);
-    return {
-      found: true,
-      board,
-      rect: refined,
-      confidence: Math.min(1, cand.score / 120),
-      reason: hasEmpty && legal.length === 0 ? "当前白子暂无合法落点（可能轮到黑子或局部被遮挡，可点击棋盘修正）" : undefined,
-    };
-  }
+      const legal = getLegalMoves(board, 1);
+      const hasEmpty = board.some((c) => c === 0);
+      return {
+        found: true,
+        board,
+        rect: refined,
+        confidence: Math.min(1, cand.score / 120),
+        reason: hasEmpty && legal.length === 0 ? "当前白子暂无合法落点（可能轮到黑子或局部被遮挡，可点击棋盘修正）" : undefined,
+      };
+    }
+    return null;
+  };
+
+  const hitPrimary = tryMatch(primary);
+  if (hitPrimary) return hitPrimary;
+
+  const fallback = locateBoardCandidates(downData, targetW, targetH, true);
+  const hitFallback = tryMatch(fallback);
+  if (hitFallback) return hitFallback;
 
   return {
     found: false,
