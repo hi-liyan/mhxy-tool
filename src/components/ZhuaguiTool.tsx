@@ -603,7 +603,7 @@ export function ZhuaguiTool() {
             }
           }
         }
-        const hasQuestHint = /(?:捉鬼|抓鬼|钟馗|鬼王|降服|小鬼|大鬼|轮回司|附近|一带|\d{1,3}\s*[,，.·]\s*\d{1,3})/.test(text);
+        const hasQuestHint = /(?:任务追踪|追踪|剩余|分钟|捉鬼|抓鬼|钟馗|鬼王|降服|小鬼|大鬼|轮回司|附近|一带|\d{1,3}\s*[,，.·]\s*\d{1,3})/.test(text);
         const canAutoAi = !fromLive || hasQuestHint;
         if (needAi && prefsRef.current.aiAssistEnabled && canAutoAi) {
           // 实时模式下仅当存在疑似任务文本时自动异步 AI 校准，避免战斗/切屏等空文本场景浪费额度

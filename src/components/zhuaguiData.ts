@@ -110,7 +110,7 @@ export interface ZhuaguiMapLandmark {
   kind: "exit" | "flag" | "moon";
 }
 
-export type ZhuaguiMapAssetId = CixinMapId | "dm3" | "pt" | "wzg";
+export type ZhuaguiMapAssetId = CixinMapId | "dm3" | "pt" | "wzg" | "tg";
 
 export interface ZhuaguiMapDef {
   id: ZhuaguiMapId;
@@ -400,7 +400,7 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "天宫",
     width: 240,
     height: 180,
-    assetId: null,
+    assetId: "tg",
     ghostKinds: ["big"],
     hasFlag: false,
     moonRecommended: true,
@@ -412,7 +412,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
       { name: "处刑台月光", x: 140, y: 110, kind: "moon" },
     ],
     aliases: ["天官"],
-    sourceNote: "高清底图待从 175lg.com 同步",
   },
   bjlz: {
     id: "bjlz",

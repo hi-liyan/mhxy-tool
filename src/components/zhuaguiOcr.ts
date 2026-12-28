@@ -678,10 +678,12 @@ export async function preprocessCropForOcr(
         d[i + 1] = v;
         d[i + 2] = v;
       } else {
-        // 任务追踪栏含纯红地名/坐标与纯绿标题，取亮通道最大值避免红字在灰度化后变暗丢失
+        // 任务追踪栏含纯红地名/坐标与纯绿标题，取亮通道最大值避免红字丢失，并反转为白底黑字以提升 Windows OCR 识别率
         const recLum = r * 0.299 + g * 0.587 + b * 0.114;
         const lum = Math.max(recLum, r * 0.88, g * 0.85);
-        const v = Math.max(0, Math.min(255, Math.round((lum - 128) * c + 128)));
+        const boosted = Math.max(0, Math.min(255, Math.round((lum - 128) * c + 128)));
+        const inv = 255 - boosted;
+        const v = inv > 255 - th * 0.62 ? 250 : inv;
         d[i] = v;
         d[i + 1] = v;
         d[i + 2] = v;

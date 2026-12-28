@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { MAP_IMAGES } from "./cixinMaps";
 import dm3Img from "./maps/dm3.png";
 import ptImg from "./maps/pt.png";
+import tgImg from "./maps/tg.png";
 import wzgImg from "./maps/wzg.png";
 import { computeSearchBox, type ZhuaguiMapAssetId, type ZhuaguiMapDef } from "./zhuaguiData";
 
@@ -10,6 +11,7 @@ const ZHUAGUI_MAP_IMAGES: Record<ZhuaguiMapAssetId, string> = {
   dm3: dm3Img,
   pt: ptImg,
   wzg: wzgImg,
+  tg: tgImg,
 };
 
 const imgCache = new Map<string, HTMLImageElement>();
