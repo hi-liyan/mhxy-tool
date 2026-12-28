@@ -5,7 +5,6 @@
 //! - 绝不调用 OpenProcess / ReadProcessMemory，绝不注入 DLL，绝不模拟键鼠输入；
 //! - 不新增任何第三方 Cargo 依赖，兼容 CI `--locked` 构建。
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -30,7 +29,8 @@ pub struct CaptureFrame {
 
 #[cfg(target_os = "windows")]
 mod win {
-    use super::{CaptureFrame, CaptureSource, STANDARD};
+    use super::{CaptureFrame, CaptureSource};
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
     use std::mem::size_of;
     use std::ptr::null;
 
