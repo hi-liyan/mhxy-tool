@@ -1,11 +1,11 @@
 [package]
-name = "mhxy-ledger"
+name = "xuanzhi"
 version = "0.31.8"
 description = "梦幻西游刷本记账"
 edition = "2021"
 
 [lib]
-name = "mhxy_ledger_lib"
+name = "xuanzhi_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

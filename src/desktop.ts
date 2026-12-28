@@ -24,10 +24,10 @@ export function trayText(db: DB, now = Date.now()): { status: string; tooltip: s
   const active = db.sessions.find((s) => s.endAt === null);
   if (!active) {
     const today = todayEndedProfit(db);
-    return { status: "未上线", tooltip: `梦幻记账\n未上线 · 今日净收益 ${signed(today)}`, active: false };
+    return { status: "未上线", tooltip: `XuanZhi\n未上线 · 今日净收益 ${signed(today)}`, active: false };
   }
   const st = sessionStats(active, now);
   const online = onlineAccounts(active).length;
   const line = `正在刷 ${fmtDuration(st.duration)} · ${online} 号在线`;
-  return { status: line, tooltip: `梦幻记账\n${line}\n本场净收益 ${signed(st.profit)}`, active: true };
+  return { status: line, tooltip: `XuanZhi\n${line}\n本场净收益 ${signed(st.profit)}`, active: true };
 }

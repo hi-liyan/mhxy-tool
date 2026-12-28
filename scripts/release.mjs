@@ -33,7 +33,7 @@ export function updateVersions(version) {
   for (const path of ['src-tauri/Cargo.toml', 'src-tauri/Cargo.lock']) {
     const source = readFileSync(path, 'utf8');
     const section = path.endsWith('.lock')
-      ? /(\[\[package\]\]\r?\nname = "mhxy-ledger"\r?\nversion = ")[^"]+(")/
+      ? /(\[\[package\]\]\r?\nname = "xuanzhi"\r?\nversion = ")[^"]+(")/
       : /(\[package\][\s\S]*?\nversion = ")[^"]+(")/;
     // Only the application's package version changes, never dependency versions.
     if (!section.test(source)) throw new Error(`找不到应用版本：${path}`);

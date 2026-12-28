@@ -39,9 +39,9 @@ function fixture(t) {
   writeFileSync(join(root, '.gitignore'), '.release/\n');
   writeFileSync(join(root, 'package.json'), '{"version":"0.1.0"}\n');
   writeFileSync(join(root, 'src-tauri/tauri.conf.json'), '{"version":"0.1.0"}\n');
-  writeFileSync(join(root, 'src-tauri/Cargo.toml'), '[package]\nname = "mhxy-ledger"\nversion = "0.1.0"\n');
+  writeFileSync(join(root, 'src-tauri/Cargo.toml'), '[package]\nname = "xuanzhi"\nversion = "0.1.0"\n');
   writeFileSync(join(root, 'src-tauri/Cargo.lock'),
-    'version = 4\n\n[[package]]\nname = "mhxy-ledger"\nversion = "0.1.0"\n\n[[package]]\nname = "other"\nversion = "0.1.0"\n');
+    'version = 4\n\n[[package]]\nname = "xuanzhi"\nversion = "0.1.0"\n\n[[package]]\nname = "other"\nversion = "0.1.0"\n');
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   git('init', '-b', 'main');
   git('config', 'user.name', 'Release Test');
@@ -72,7 +72,7 @@ test('first release, incremental release, version synchronization and retry', (t
     assert.equal(JSON.parse(read(path)).version, '0.2.0');
   }
   assert.match(read('src-tauri/Cargo.toml'), /version = "0.2.0"/);
-  assert.match(read('src-tauri/Cargo.lock'), /name = "mhxy-ledger"\nversion = "0.2.0"/);
+  assert.match(read('src-tauri/Cargo.lock'), /name = "xuanzhi"\nversion = "0.2.0"/);
   assert.match(read('src-tauri/Cargo.lock'), /name = "other"\nversion = "0.1.0"/);
   assert.match(read('.release/notes.md'), /全部 2 条提交/);
   assert.doesNotMatch(read('.release/notes.md'), /初始提交/);

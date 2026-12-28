@@ -91,8 +91,8 @@ jobs:
           $exe = @(Get-ChildItem "$bundleRoot/nsis/*.exe")
           $msi = @(Get-ChildItem "$bundleRoot/msi/*.msi")
           if ($exe.Count -ne 1 -or $msi.Count -ne 1) { throw 'Expected one EXE and one MSI installer' }
-          $exeAsset = "mhxy-ledger_${ver}_windows_x86_64-setup.exe"
-          $msiAsset = "mhxy-ledger_${ver}_windows_x86_64.msi"
+          $exeAsset = "xuanzhi_${ver}_windows_x86_64-setup.exe"
+          $msiAsset = "xuanzhi_${ver}_windows_x86_64.msi"
           Copy-Item $exe[0].FullName ".release/assets/$exeAsset"
           Copy-Item $msi[0].FullName ".release/assets/$msiAsset"
           $exeSigPath = "$($exe[0].FullName).sig"

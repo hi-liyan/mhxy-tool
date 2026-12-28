@@ -2415,7 +2415,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mhxy-ledger"
+name = "xuanzhi"
 version = "0.31.8"
 dependencies = [
  "aes-gcm",
