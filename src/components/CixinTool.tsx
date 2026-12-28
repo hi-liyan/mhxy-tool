@@ -7,10 +7,12 @@ import { CixinMapCanvas, type MapMarker } from "./CixinMapCanvas";
 import {
   DEFAULT_CIXIN_PREFS,
   createInitialBoard,
+  inferLocationFromBoardDiff,
   recommendMoves,
   type BoardState,
   type CellOwner,
   type CixinPrefs,
+  type CurrentLocation,
   type StrategyMode,
 } from "./cixinEngine";
 import { recognizeBoardFromSource } from "./cixinVision";
@@ -212,12 +214,14 @@ function BoardReference() {
   const [prefs, setPrefs] = useState<CixinPrefs>(() => loadSavedCixinPrefs(DEFAULT_CIXIN_PREFS));
   const [dirInput, setDirInput] = useState<string>(() => loadSavedCixinDirs().join("; "));
   const [watching, setWatching] = useState(false);
+  const [currentLocation, setCurrentLocation] = useState<CurrentLocation | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>("开局参考 · 按 Ctrl+V 粘贴或开启目录监听");
   const lastBoardHashRef = useRef<string>("");
+  const prevBoardRef = useRef<BoardState | null>(null);
 
   const engineResult = useMemo(
-    () => recommendMoves(boardState, strategy, prefs),
-    [boardState, strategy, prefs],
+    () => recommendMoves(boardState, strategy, prefs, currentLocation),
+    [boardState, strategy, prefs, currentLocation],
   );
 
   const recByIdx = useMemo(() => {
@@ -228,15 +232,23 @@ function BoardReference() {
 
   // 同步盘面到置顶悬浮小窗
   const pushOverlay = useCallback(
-    (nextBoard: BoardState, nextStrategy: StrategyMode, nextPrefs: CixinPrefs, nextWatching: boolean, nextStatus?: string) => {
+    (
+      nextBoard: BoardState,
+      nextStrategy: StrategyMode,
+      nextPrefs: CixinPrefs,
+      nextWatching: boolean,
+      nextLoc: CurrentLocation | null,
+      nextStatus?: string,
+    ) => {
       if (!cixin.available) return;
       const payload: CixinOverlayPayload = {
         board: nextBoard,
         strategy: nextStrategy,
         prefs: nextPrefs,
         watching: nextWatching,
-        result: recommendMoves(nextBoard, nextStrategy, nextPrefs),
+        result: recommendMoves(nextBoard, nextStrategy, nextPrefs, nextLoc),
         statusText: nextStatus,
+        currentLocationName: nextLoc ? MAP_DEFS[nextLoc.mapId].name : undefined,
       };
       void emitTo("quick-pad", CIXIN_EV.boardUpdated, payload).catch(() => {});
     },
@@ -244,8 +256,8 @@ function BoardReference() {
   );
 
   useEffect(() => {
-    pushOverlay(boardState, strategy, prefs, watching, statusMsg);
-  }, [boardState, strategy, prefs, watching, statusMsg, pushOverlay]);
+    pushOverlay(boardState, strategy, prefs, watching, currentLocation, statusMsg);
+  }, [boardState, strategy, prefs, watching, currentLocation, statusMsg, pushOverlay]);
 
   // 识别图片通用入口（支持静默忽略非棋盘图）
   const processImageSource = useCallback(
@@ -264,16 +276,26 @@ function BoardReference() {
           return;
         }
         lastBoardHashRef.current = hash;
+        let nextLoc = currentLocation;
+        if (prevBoardRef.current) {
+          const inferred = inferLocationFromBoardDiff(prevBoardRef.current, res.board);
+          if (inferred) {
+            nextLoc = inferred;
+            setCurrentLocation(inferred);
+          }
+        }
+        prevBoardRef.current = res.board;
         setBoardState(res.board);
         setHasRecognized(true);
 
-        const nextEngine = recommendMoves(res.board, strategy, prefs);
+        const nextEngine = recommendMoves(res.board, strategy, prefs, nextLoc);
         if (nextEngine.recommendations.length > 0) {
           setSelectedIdx(nextEngine.recommendations[0].idx);
         }
+        const locLabel = nextLoc ? ` · 所在:${MAP_DEFS[nextLoc.mapId].name}` : "";
         const msg = res.reason
           ? res.reason
-          : `已识别（白 ${nextEngine.counts.white} : 黑 ${nextEngine.counts.black}）`;
+          : `已识别（白 ${nextEngine.counts.white} : 黑 ${nextEngine.counts.black}${locLabel}）`;
         setStatusMsg(msg);
       } catch (e) {
         if (!silentIfNotBoard) {
@@ -281,7 +303,7 @@ function BoardReference() {
         }
       }
     },
-    [prefs, strategy, toast],
+    [currentLocation, prefs, strategy, toast],
   );
 
   // 全局粘贴监听（Ctrl+V）
@@ -382,7 +404,7 @@ function BoardReference() {
   async function handleOpenOverlay() {
     try {
       await cixin.openOverlay();
-      pushOverlay(boardState, strategy, prefs, watching, statusMsg);
+      pushOverlay(boardState, strategy, prefs, watching, currentLocation, statusMsg);
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     }
@@ -420,6 +442,8 @@ function BoardReference() {
   function handleResetBoard() {
     const initial = createInitialBoard();
     lastBoardHashRef.current = "";
+    prevBoardRef.current = null;
+    setCurrentLocation(null);
     setBoardState(initial);
     setHasRecognized(false);
     setStatusMsg("已重置为开局 4 子");
@@ -617,6 +641,26 @@ function BoardReference() {
               onChange={(e) => updatePrefs({ hasWestFlags: e.target.checked })}
             />
             <span>有西梁/宝象旗</span>
+          </label>
+          <label className="cixin-check">
+            <span>所在地图</span>
+            <select
+              className="input"
+              style={{ width: "auto", padding: "3px 6px", fontSize: 12 }}
+              value={currentLocation?.mapId ?? ""}
+              onChange={(e) => {
+                const v = e.target.value as MapId | "";
+                setCurrentLocation(v ? { mapId: v, source: "manual" } : null);
+              }}
+              title="连续截图时会自动根据新落白子反推你刚去的地图，也可手动指定"
+            >
+              <option value="">自动/未知</option>
+              {MAP_ORDER.map((id) => (
+                <option key={id} value={id}>
+                  {MAP_DEFS[id].name}
+                </option>
+              ))}
+            </select>
           </label>
           <span className="cixin-score-pill">
             <span>{statusMsg}</span>

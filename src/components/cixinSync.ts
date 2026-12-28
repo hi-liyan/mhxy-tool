@@ -18,6 +18,7 @@ export interface CixinOverlayPayload {
   watching: boolean;
   result: EngineResult;
   statusText?: string;
+  currentLocationName?: string;
 }
 
 const PREFS_KEY = "xuanzhi-cixin-prefs";

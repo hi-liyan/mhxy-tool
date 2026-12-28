@@ -1,9 +1,16 @@
-import { BOARD_CELL_DATA, MAP_DEFS, TASK_META, type TaskKind } from "./cixinData";
+import { BOARD_CELL_DATA, MAP_DEFS, TASK_META, type MapId, type TaskKind } from "./cixinData";
 
 export type CellOwner = 0 | 1 | 2; // 0: 空, 1: 白子(善·我方), 2: 黑子(恶·系统)
 export type BoardState = CellOwner[]; // 长度 64，row 0..7 * 8 + col 0..7
 export type StrategyMode = "speed" | "win" | "draw";
 export type SpeedBias = "balanced" | "travel" | "quadrant";
+
+export interface CurrentLocation {
+  mapId: MapId;
+  x?: number;
+  y?: number;
+  source: "auto_diff" | "new_board" | "manual";
+}
 
 export interface CixinPrefs {
   avoidSlowTasks: boolean;
@@ -97,6 +104,40 @@ export function countBoard(board: readonly CellOwner[]): BoardCounts {
     else empty++;
   }
   return { white, black, empty };
+}
+
+/**
+ * 通过对比前后两张截图的棋盘差值，自动反推玩家刚做完任务所处的地图与坐标。
+ * 原理：翻转的对手棋子原本是非空(2)，只有玩家新落子那格是从 0 变为 1。
+ * 若总子数变少或回到开局(<=6子)，说明玩家重开了新棋盘，默认回到领任务点朱紫国。
+ */
+export function inferLocationFromBoardDiff(
+  prev: readonly CellOwner[],
+  next: readonly CellOwner[],
+): CurrentLocation | null {
+  const prevC = countBoard(prev);
+  const nextC = countBoard(next);
+  const prevTotal = prevC.white + prevC.black;
+  const nextTotal = nextC.white + nextC.black;
+
+  if (nextTotal < prevTotal || nextTotal <= 5) {
+    return { mapId: "zz", x: 105, y: 62, source: "new_board" };
+  }
+
+  const newWhites: number[] = [];
+  for (let i = 0; i < 64; i++) {
+    if (prev[i] === 0 && next[i] === 1) {
+      newWhites.push(i);
+    }
+  }
+
+  if (newWhites.length === 1) {
+    const data = BOARD_CELL_DATA[cellLabel(newWhites[0])];
+    if (data) {
+      return { mapId: data.mapId, x: data.x, y: data.y, source: "auto_diff" };
+    }
+  }
+  return null;
 }
 
 export function getFlips(board: readonly CellOwner[], idx: number, player: 1 | 2): number[] {
@@ -252,7 +293,11 @@ interface EfficiencyDetail {
   tags: string[];
 }
 
-export function evaluateCellEfficiency(idx: number, prefs: CixinPrefs): EfficiencyDetail {
+export function evaluateCellEfficiency(
+  idx: number,
+  prefs: CixinPrefs,
+  currentLocation: CurrentLocation | null = null,
+): EfficiencyDetail {
   const label = cellLabel(idx);
   const data = BOARD_CELL_DATA[label];
   if (!data) {
@@ -264,11 +309,18 @@ export function evaluateCellEfficiency(idx: number, prefs: CixinPrefs): Efficien
   const map = MAP_DEFS[data.mapId];
   const tags: string[] = [];
 
-  // 1. 跑路便捷分（精确到单格坐标到最近出口的距离）
+  // 1. 跑路便捷分（若与玩家当前所在地图一致，优先按同图步距免过图加分）
   let travelScore = 0;
   const exitDist = nearestExitDistance(data.mapId, data.x, data.y);
 
-  if (data.mapId === "zz") {
+  if (currentLocation && data.mapId === currentLocation.mapId) {
+    const sameMapDist =
+      currentLocation.x !== undefined && currentLocation.y !== undefined
+        ? Math.hypot(data.x - currentLocation.x, data.y - currentLocation.y)
+        : 60;
+    travelScore = Math.max(26, Math.round(54 - sameMapDist * 0.14));
+    tags.push(sameMapDist <= 65 ? "同图极近" : "同图免过图");
+  } else if (data.mapId === "zz") {
     travelScore = 44;
     tags.push("导标旗直达");
   } else if (data.mapId === "al" || data.mapId === "cs") {
@@ -339,6 +391,7 @@ export function recommendMoves(
   board: readonly CellOwner[],
   mode: StrategyMode = "speed",
   prefs: CixinPrefs = DEFAULT_CIXIN_PREFS,
+  currentLocation: CurrentLocation | null = null,
 ): EngineResult {
   const counts = countBoard(board);
   const legalMoves = getLegalMoves(board, 1);
@@ -366,7 +419,7 @@ export function recommendMoves(
     const data = BOARD_CELL_DATA[label];
     const flips = getFlips(board, idx, 1).length;
     const othello = othelloScores.get(idx) ?? 0;
-    const eff = evaluateCellEfficiency(idx, prefs);
+    const eff = evaluateCellEfficiency(idx, prefs, currentLocation);
 
     let total = othello;
     const tags = [...eff.tags];

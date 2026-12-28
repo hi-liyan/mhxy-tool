@@ -157,6 +157,7 @@ export function CixinOverlay() {
 
           <div className="quick-pad-alt">
             比分：白 {payload.result.counts.white} : 黑 {payload.result.counts.black}
+            {payload.currentLocationName ? ` · 所在：${payload.currentLocationName}` : ""}
           </div>
         </div>
       </div>
