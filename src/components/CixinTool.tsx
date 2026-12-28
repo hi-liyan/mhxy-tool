@@ -28,6 +28,13 @@ import {
   type CixinMatchLogEntry,
 } from "./cixinMatchLog";
 import {
+  ObsWsClient,
+  loadObsConfig,
+  saveObsConfig,
+  type ObsConfig,
+  type ObsSceneItem,
+} from "./obsClient";
+import {
   CIXIN_EV,
   loadSavedCixinDirs,
   loadSavedCixinPrefs,
@@ -219,10 +226,19 @@ const INPUT_MODE_OPTIONS: SegOption<InputMode>[] = [
   { key: "paste", label: "手动粘贴" },
 ];
 
-const PICKER_KIND_OPTIONS: SegOption<"window" | "screen">[] = [
+type PickerKind = "window" | "screen" | "camera" | "obs";
+
+const PICKER_KIND_OPTIONS: SegOption<PickerKind>[] = [
   { key: "window", label: "窗口" },
   { key: "screen", label: "整个屏幕" },
+  { key: "camera", label: "虚拟摄像头" },
+  { key: "obs", label: "OBS 直连" },
 ];
+
+interface CameraSourceItem {
+  deviceId: string;
+  label: string;
+}
 
 function shortDirLabel(dirs: string[]): string {
   if (dirs.length === 0) return "";
@@ -248,8 +264,13 @@ function VisionPanel({ active }: { active: boolean }) {
   const [sharing, setSharing] = useState(false);
   const [shareLabel, setShareLabel] = useState<string>("");
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerKind, setPickerKind] = useState<"window" | "screen">("window");
+  const [pickerKind, setPickerKind] = useState<PickerKind>("window");
   const [pickerSources, setPickerSources] = useState<CixinCaptureSource[]>([]);
+  const [pickerCameras, setPickerCameras] = useState<CameraSourceItem[]>([]);
+  const [pickerObsScenes, setPickerObsScenes] = useState<ObsSceneItem[]>([]);
+  const [obsConfig, setObsConfig] = useState<ObsConfig>(() => loadObsConfig());
+  const [obsConnected, setObsConnected] = useState(false);
+  const [obsConnecting, setObsConnecting] = useState(false);
   const [pickerSelectedId, setPickerSelectedId] = useState<string>("");
   const [pickerLoading, setPickerLoading] = useState(false);
   const [currentLocation, setCurrentLocation] = useState<CurrentLocation | null>(null);
@@ -266,6 +287,9 @@ function VisionPanel({ active }: { active: boolean }) {
   const lastRecognizedAtRef = useRef<number>(0);
   const processSeqRef = useRef<number>(0);
   const activeSourceRef = useRef<CixinCaptureSource | null>(null);
+  const activeCameraRef = useRef<CameraSourceItem | null>(null);
+  const activeObsSceneRef = useRef<string | null>(null);
+  const obsClientRef = useRef<ObsWsClient | null>(null);
   const shareStreamRef = useRef<MediaStream | null>(null);
   const shareVideoRef = useRef<HTMLVideoElement | null>(null);
   const shareTimerRef = useRef<number | null>(null);
@@ -303,7 +327,9 @@ function VisionPanel({ active }: { active: boolean }) {
           ? `${MAP_DEFS[nextLoc.mapId].name}(${nextLoc.x},${nextLoc.y})`
           : MAP_DEFS[nextLoc.mapId].name
         : undefined;
-      const canToggle = Boolean(activeSourceRef.current || dirs.length > 0);
+      const canToggle = Boolean(
+        activeObsSceneRef.current || activeCameraRef.current || activeSourceRef.current || dirs.length > 0,
+      );
       const payload: CixinOverlayPayload = {
         board: nextBoard,
         strategy: nextStrategy,
@@ -469,6 +495,8 @@ function VisionPanel({ active }: { active: boolean }) {
   useEffect(() => {
     return () => {
       stopShare(true);
+      obsClientRef.current?.close();
+      obsClientRef.current = null;
     };
   }, [stopShare]);
 
@@ -525,6 +553,43 @@ function VisionPanel({ active }: { active: boolean }) {
 
   const captureShareFrame = useCallback(async () => {
     if (shareBusyRef.current) return;
+
+    // OBS WebSocket 直连截图
+    const obsScene = activeObsSceneRef.current;
+    const obsClient = obsClientRef.current;
+    if (obsScene && obsClient) {
+      if (!obsClient.isOpen) {
+        stopShare(true);
+        setObsConnected(false);
+        setStatusMsg("OBS WebSocket 已断开");
+        toast("OBS WebSocket 已断开", "err");
+        return;
+      }
+      shareBusyRef.current = true;
+      try {
+        const dataUrl = await obsClient.getSourceScreenshot(obsScene);
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error("OBS 画面解码失败"));
+          el.src = dataUrl;
+        });
+        await checkAndRecognizeCanvas(img, img.naturalWidth, img.naturalHeight);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (/已断开|已关闭/.test(msg)) {
+          stopShare(true);
+          setObsConnected(false);
+          setStatusMsg(msg);
+          toast(msg, "err");
+        }
+      } finally {
+        shareBusyRef.current = false;
+      }
+      return;
+    }
+
+    // 桌面端原生抓屏
     const nativeSource = activeSourceRef.current;
     if (nativeSource && cixin.available) {
       shareBusyRef.current = true;
@@ -550,6 +615,7 @@ function VisionPanel({ active }: { active: boolean }) {
       return;
     }
 
+    // 虚拟摄像头 / 浏览器共享流
     const video = shareVideoRef.current;
     if (!video || video.readyState < 2) return;
     shareBusyRef.current = true;
@@ -560,7 +626,96 @@ function VisionPanel({ active }: { active: boolean }) {
     }
   }, [checkAndRecognizeCanvas, stopShare, toast]);
 
+  const refreshCameraSources = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) {
+      toast("当前环境不支持枚举摄像头设备", "err");
+      return;
+    }
+    setPickerLoading(true);
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videos = devices
+        .filter((d) => d.kind === "videoinput")
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          label: d.label || `视频设备 ${idx + 1}`,
+        }))
+        .sort((a, b) => {
+          const aObs = /obs|virtual|虚拟/i.test(a.label) ? 0 : 1;
+          const bObs = /obs|virtual|虚拟/i.test(b.label) ? 0 : 1;
+          return aObs - bObs;
+        });
+      setPickerCameras(videos);
+      setPickerSelectedId((prev) => {
+        if (prev && videos.some((v) => v.deviceId === prev)) return prev;
+        return videos[0]?.deviceId ?? "";
+      });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "读取摄像头列表失败", "err");
+    } finally {
+      setPickerLoading(false);
+    }
+  }, [toast]);
+
+  const refreshObsScenes = useCallback(async () => {
+    const client = obsClientRef.current;
+    if (!client || !client.isOpen) return;
+    setPickerLoading(true);
+    try {
+      const scenes = await client.listScenesWithThumbs();
+      setPickerObsScenes(scenes);
+      setPickerSelectedId((prev) => {
+        if (prev && scenes.some((s) => s.name === prev)) return prev;
+        return scenes[0]?.name ?? "";
+      });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "获取 OBS 场景列表失败", "err");
+    } finally {
+      setPickerLoading(false);
+    }
+  }, [toast]);
+
+  async function handleConnectObs() {
+    if (obsConnected && obsClientRef.current) {
+      if (activeObsSceneRef.current) {
+        stopShare(true);
+        activeObsSceneRef.current = null;
+      }
+      obsClientRef.current.close();
+      obsClientRef.current = null;
+      setObsConnected(false);
+      setPickerObsScenes([]);
+      toast("已断开 OBS 连接");
+      return;
+    }
+    saveObsConfig(obsConfig);
+    setObsConnecting(true);
+    try {
+      obsClientRef.current?.close();
+      const client = await ObsWsClient.connect(obsConfig.url, obsConfig.password);
+      obsClientRef.current = client;
+      setObsConnected(true);
+      toast("已连接 OBS WebSocket");
+      const scenes = await client.listScenesWithThumbs();
+      setPickerObsScenes(scenes);
+      if (scenes[0]) setPickerSelectedId(scenes[0].name);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "连接 OBS 失败", "err");
+      setObsConnected(false);
+    } finally {
+      setObsConnecting(false);
+    }
+  }
+
   const refreshCaptureSources = useCallback(async () => {
+    if (pickerKind === "camera") {
+      await refreshCameraSources();
+      return;
+    }
+    if (pickerKind === "obs") {
+      await refreshObsScenes();
+      return;
+    }
     if (!cixin.available) return;
     setPickerLoading(true);
     try {
@@ -576,7 +731,7 @@ function VisionPanel({ active }: { active: boolean }) {
     } finally {
       setPickerLoading(false);
     }
-  }, [pickerKind, toast]);
+  }, [pickerKind, refreshCameraSources, refreshObsScenes, toast]);
 
   const startNativeCapture = useCallback(
     async (source: CixinCaptureSource) => {
@@ -585,6 +740,8 @@ function VisionPanel({ active }: { active: boolean }) {
         setWatching(false);
       }
       stopShare(true);
+      activeObsSceneRef.current = null;
+      activeCameraRef.current = null;
       activeSourceRef.current = source;
       lastThumbRef.current = null;
       setShareLabel(source.title);
@@ -600,16 +757,123 @@ function VisionPanel({ active }: { active: boolean }) {
     [captureShareFrame, stopShare, toast, watching],
   );
 
+  const startCameraCapture = useCallback(
+    async (cam: CameraSourceItem) => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        toast("当前环境不支持读取虚拟摄像头", "err");
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            deviceId: cam.deviceId ? { exact: cam.deviceId } : undefined,
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        });
+        const [track] = stream.getVideoTracks();
+        if (!track) {
+          for (const t of stream.getTracks()) t.stop();
+          toast("未获取到摄像头视频流", "err");
+          return;
+        }
+        if (watching && cixin.available) {
+          await cixin.stopWatch();
+          setWatching(false);
+        }
+        stopShare(true);
+        activeObsSceneRef.current = null;
+        activeSourceRef.current = null;
+        activeCameraRef.current = cam;
+        shareStreamRef.current = stream;
+        lastThumbRef.current = null;
+        track.addEventListener("ended", () => stopShare(false));
+
+        const video = shareVideoRef.current ?? document.createElement("video");
+        video.muted = true;
+        video.playsInline = true;
+        video.srcObject = stream;
+        shareVideoRef.current = video;
+        await video.play();
+
+        const label = cam.label || track.label || "虚拟摄像头";
+        activeCameraRef.current = { deviceId: cam.deviceId, label };
+        setShareLabel(label);
+        setSharing(true);
+        setInputMode("share");
+        setStatusMsg(`实时识别中 · ${label}`);
+        toast(`已接入「${label}」`);
+        void captureShareFrame();
+        shareTimerRef.current = window.setInterval(() => {
+          void captureShareFrame();
+        }, 900);
+      } catch (e) {
+        toast(`打开虚拟摄像头失败：${e instanceof Error ? e.message : String(e)}`, "err");
+      }
+    },
+    [captureShareFrame, stopShare, toast, watching],
+  );
+
+  const startObsCapture = useCallback(
+    async (sceneName: string) => {
+      if (!obsClientRef.current?.isOpen) {
+        toast("OBS WebSocket 未连接", "err");
+        return;
+      }
+      if (watching && cixin.available) {
+        await cixin.stopWatch();
+        setWatching(false);
+      }
+      stopShare(true);
+      activeSourceRef.current = null;
+      activeCameraRef.current = null;
+      activeObsSceneRef.current = sceneName;
+      lastThumbRef.current = null;
+      setShareLabel(`OBS: ${sceneName}`);
+      setSharing(true);
+      setInputMode("share");
+      setStatusMsg(`OBS 直连识别中 · ${sceneName}`);
+      toast(`已连接 OBS 场景「${sceneName}」`);
+      void captureShareFrame();
+      shareTimerRef.current = window.setInterval(() => {
+        void captureShareFrame();
+      }, 900);
+    },
+    [captureShareFrame, stopShare, toast, watching],
+  );
+
   async function handleOpenPicker() {
-    if (!cixin.available) {
-      await handleStartBrowserShare();
+    setPickerOpen(true);
+    if (!cixin.available && (pickerKind === "window" || pickerKind === "screen")) {
+      setPickerKind("camera");
+      await refreshCameraSources();
       return;
     }
-    setPickerOpen(true);
     void refreshCaptureSources();
   }
 
   async function handleConfirmPicker() {
+    if (pickerKind === "camera") {
+      const cam = pickerCameras.find((c) => c.deviceId === pickerSelectedId);
+      if (!cam) {
+        toast("请先选择一个虚拟摄像头或视频设备", "err");
+        return;
+      }
+      setPickerOpen(false);
+      await startCameraCapture(cam);
+      return;
+    }
+    if (pickerKind === "obs") {
+      const scene = pickerObsScenes.find((s) => s.name === pickerSelectedId);
+      if (!scene) {
+        toast("请先连接 OBS 并选择一个场景", "err");
+        return;
+      }
+      setPickerOpen(false);
+      await startObsCapture(scene.name);
+      return;
+    }
     const chosen = pickerSources.find((s) => s.id === pickerSelectedId);
     if (!chosen) {
       toast("请先选择一个窗口或屏幕", "err");
@@ -617,52 +881,6 @@ function VisionPanel({ active }: { active: boolean }) {
     }
     setPickerOpen(false);
     await startNativeCapture(chosen);
-  }
-
-  async function handleStartBrowserShare() {
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      toast("当前环境不支持屏幕共享，请改用目录监听或 Ctrl+V 粘贴截图", "err");
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 2, max: 5 } },
-        audio: false,
-      });
-      const [track] = stream.getVideoTracks();
-      if (!track) {
-        for (const t of stream.getTracks()) t.stop();
-        toast("未获取到视频画面流", "err");
-        return;
-      }
-      activeSourceRef.current = null;
-      shareStreamRef.current = stream;
-      lastThumbRef.current = null;
-      track.addEventListener("ended", () => stopShare(false));
-
-      const video = shareVideoRef.current ?? document.createElement("video");
-      video.muted = true;
-      video.playsInline = true;
-      video.srcObject = stream;
-      shareVideoRef.current = video;
-      await video.play();
-
-      setShareLabel("浏览器共享画面");
-      setSharing(true);
-      setStatusMsg("实时共享中 · 画面出现新棋盘时自动识别");
-      toast("已开启实时共享识图");
-      void captureShareFrame();
-      shareTimerRef.current = window.setInterval(() => {
-        void captureShareFrame();
-      }, 900);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (/cancel|denied|notallowed|abort/i.test(msg)) {
-        toast("已取消屏幕共享");
-      } else {
-        toast(`开启实时共享失败：${msg}`, "err");
-      }
-    }
   }
 
   useEffect(() => {
@@ -704,6 +922,10 @@ function VisionPanel({ active }: { active: boolean }) {
         void cixin.stopWatch();
         setWatching(false);
         setStatusMsg("已暂停目录监听");
+      } else if (activeObsSceneRef.current && obsClientRef.current?.isOpen) {
+        void startObsCapture(activeObsSceneRef.current);
+      } else if (activeCameraRef.current) {
+        void startCameraCapture(activeCameraRef.current);
       } else if (activeSourceRef.current && cixin.available) {
         void startNativeCapture(activeSourceRef.current);
       } else if (dirs.length > 0 && cixin.available) {
@@ -724,7 +946,9 @@ function VisionPanel({ active }: { active: boolean }) {
     processImageSource,
     pushOverlay,
     sharing,
+    startCameraCapture,
     startNativeCapture,
+    startObsCapture,
     statusMsg,
     stopShare,
     strategy,
@@ -1141,8 +1365,15 @@ function VisionPanel({ active }: { active: boolean }) {
               value={pickerKind}
               onChange={(k) => {
                 setPickerKind(k);
-                const first = pickerSources.find((s) => s.kind === k);
-                if (first) setPickerSelectedId(first.id);
+                setPickerSelectedId("");
+                if (k === "camera") {
+                  void refreshCameraSources();
+                } else if (k === "obs") {
+                  void refreshObsScenes();
+                } else {
+                  const first = pickerSources.find((s) => s.kind === k);
+                  if (first) setPickerSelectedId(first.id);
+                }
               }}
             />
             <button
@@ -1154,41 +1385,157 @@ function VisionPanel({ active }: { active: boolean }) {
               {pickerLoading ? "刷新中..." : "刷新列表"}
             </button>
           </div>
+
+          {pickerKind === "obs" && (
+            <div className="cixin-obs-bar">
+              <input
+                type="text"
+                className="input"
+                value={obsConfig.url}
+                onChange={(e) => setObsConfig((c) => ({ ...c, url: e.target.value }))}
+                placeholder="ws://127.0.0.1:4455"
+                disabled={obsConnected}
+              />
+              <input
+                type="password"
+                className="input cixin-obs-pwd"
+                value={obsConfig.password}
+                onChange={(e) => setObsConfig((c) => ({ ...c, password: e.target.value }))}
+                placeholder="密码（可选）"
+                disabled={obsConnected}
+              />
+              <button
+                type="button"
+                className={obsConnected ? "btn small" : "btn small primary"}
+                disabled={obsConnecting}
+                onClick={() => void handleConnectObs()}
+              >
+                {obsConnecting ? "连接中..." : obsConnected ? "断开" : "连接 OBS"}
+              </button>
+            </div>
+          )}
+
           <div className="cixin-picker-grid">
-            {pickerSources
-              .filter((s) => s.kind === pickerKind)
-              .map((src) => (
+            {(pickerKind === "window" || pickerKind === "screen") &&
+              pickerSources
+                .filter((s) => s.kind === pickerKind)
+                .map((src) => (
+                  <button
+                    key={src.id}
+                    type="button"
+                    className={
+                      pickerSelectedId === src.id ? "cixin-picker-card active" : "cixin-picker-card"
+                    }
+                    onClick={() => setPickerSelectedId(src.id)}
+                    onDoubleClick={() => {
+                      setPickerSelectedId(src.id);
+                      setPickerOpen(false);
+                      void startNativeCapture(src);
+                    }}
+                  >
+                    <div className="cixin-picker-thumb">
+                      {src.thumbBase64 ? (
+                        <img src={`data:image/bmp;base64,${src.thumbBase64}`} alt={src.title} />
+                      ) : (
+                        <span className="muted small">无预览图</span>
+                      )}
+                    </div>
+                    <div className="cixin-picker-title" title={src.title}>
+                      {src.title}
+                    </div>
+                    <div className="cixin-picker-meta">
+                      {src.width} × {src.height}
+                    </div>
+                  </button>
+                ))}
+
+            {pickerKind === "camera" &&
+              pickerCameras.map((cam) => (
                 <button
-                  key={src.id}
+                  key={cam.deviceId || cam.label}
                   type="button"
                   className={
-                    pickerSelectedId === src.id ? "cixin-picker-card active" : "cixin-picker-card"
+                    pickerSelectedId === cam.deviceId
+                      ? "cixin-picker-card active"
+                      : "cixin-picker-card"
                   }
-                  onClick={() => setPickerSelectedId(src.id)}
+                  onClick={() => setPickerSelectedId(cam.deviceId)}
                   onDoubleClick={() => {
-                    setPickerSelectedId(src.id);
+                    setPickerSelectedId(cam.deviceId);
                     setPickerOpen(false);
-                    void startNativeCapture(src);
+                    void startCameraCapture(cam);
                   }}
                 >
                   <div className="cixin-picker-thumb">
-                    {src.thumbBase64 ? (
-                      <img src={`data:image/bmp;base64,${src.thumbBase64}`} alt={src.title} />
+                    <span className="muted small">
+                      {/obs|virtual|虚拟/i.test(cam.label) ? "OBS 虚拟画面" : "视频设备"}
+                    </span>
+                  </div>
+                  <div className="cixin-picker-title" title={cam.label}>
+                    {cam.label}
+                  </div>
+                  <div className="cixin-picker-meta">低特征 · 零原生共享条</div>
+                </button>
+              ))}
+
+            {pickerKind === "obs" &&
+              pickerObsScenes.map((scene) => (
+                <button
+                  key={scene.name}
+                  type="button"
+                  className={
+                    pickerSelectedId === scene.name
+                      ? "cixin-picker-card active"
+                      : "cixin-picker-card"
+                  }
+                  onClick={() => setPickerSelectedId(scene.name)}
+                  onDoubleClick={() => {
+                    setPickerSelectedId(scene.name);
+                    setPickerOpen(false);
+                    void startObsCapture(scene.name);
+                  }}
+                >
+                  <div className="cixin-picker-thumb">
+                    {scene.thumbDataUrl ? (
+                      <img src={scene.thumbDataUrl} alt={scene.name} />
                     ) : (
                       <span className="muted small">无预览图</span>
                     )}
                   </div>
-                  <div className="cixin-picker-title" title={src.title}>
-                    {src.title}
+                  <div className="cixin-picker-title" title={scene.name}>
+                    {scene.name}
                   </div>
                   <div className="cixin-picker-meta">
-                    {src.width} × {src.height}
+                    {scene.isCurrent ? "当前场景" : "OBS 场景"}
                   </div>
                 </button>
               ))}
-            {!pickerLoading && pickerSources.filter((s) => s.kind === pickerKind).length === 0 && (
+
+            {!pickerLoading &&
+              (pickerKind === "window" || pickerKind === "screen") &&
+              pickerSources.filter((s) => s.kind === pickerKind).length === 0 && (
+                <div className="muted small cixin-picker-empty">
+                  {cixin.available
+                    ? `未找到可用的${pickerKind === "window" ? "窗口" : "屏幕"}，请确认目标窗口未最小化后点「刷新列表」。`
+                    : "窗口/屏幕原生捕获仅桌面版可用，浏览器预览请切换「虚拟摄像头」或「OBS 直连」。"}
+                </div>
+              )}
+
+            {!pickerLoading && pickerKind === "camera" && pickerCameras.length === 0 && (
               <div className="muted small cixin-picker-empty">
-                未找到可用的{pickerKind === "window" ? "窗口" : "屏幕"}，请确认目标窗口未最小化后点「刷新列表」。
+                未检测到虚拟摄像头。请在 OBS 中点击「启动虚拟摄像机」，再点「刷新列表」。
+              </div>
+            )}
+
+            {!pickerLoading && pickerKind === "obs" && !obsConnected && (
+              <div className="muted small cixin-picker-empty">
+                请在 OBS 开启「工具 → WebSocket 服务器设置」（默认端口 4455），然后点击上方「连接 OBS」。
+              </div>
+            )}
+
+            {!pickerLoading && pickerKind === "obs" && obsConnected && pickerObsScenes.length === 0 && (
+              <div className="muted small cixin-picker-empty">
+                已连接 OBS，但未读取到场景，请点击「刷新列表」。
               </div>
             )}
           </div>
