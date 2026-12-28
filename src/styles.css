@@ -4282,7 +4282,7 @@ nav button.active {
 .quick-pad-body {
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr);
+  grid-template-columns: 128px minmax(0, 1fr);
   gap: 8px;
   padding: 8px 8px 6px;
   align-items: center;
@@ -4319,16 +4319,32 @@ nav button.active {
   font-size: 11px;
   color: var(--muted);
 }
+.quick-pad-board-shell {
+  padding: 4px;
+  border-radius: 6px;
+  border: 1.5px solid #8fa7cc;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(180, 210, 240, 0.08) 0px,
+      rgba(180, 210, 240, 0.08) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(180deg, #314674 0%, #1b2838 24%, #111b26 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 6px rgba(15, 23, 42, 0.24);
+}
 .quick-pad-mini-board {
   display: grid;
   grid-template-columns: repeat(8, 1fr);
   grid-template-rows: repeat(8, 1fr);
-  width: 120px;
-  height: 120px;
+  width: 117px;
+  height: 117px;
   gap: 1px;
-  background: var(--line-strong);
+  background: #8c6236;
   padding: 2px;
-  border-radius: 4px;
+  border-radius: 3px;
+  border: 1px solid #6e4821;
 }
 .quick-pad-cell {
   width: 100%;
@@ -4337,7 +4353,7 @@ nav button.active {
   min-height: 0;
   overflow: hidden;
   line-height: 1;
-  background: var(--panel);
+  background: #d8ac72;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4345,29 +4361,33 @@ nav button.active {
   font-weight: 700;
   position: relative;
 }
+.quick-pad-cell.legal {
+  background: #f4d9a8;
+}
 .quick-pad-cell.rec-1 {
-  background: var(--red);
-  color: var(--input);
+  background: #c0392b;
+  color: #fff;
 }
 .quick-pad-cell.rec-2 {
-  background: var(--gold);
-  color: var(--input);
+  background: #b7791f;
+  color: #fff;
 }
 .quick-pad-cell.rec-3 {
-  background: var(--panel-2);
-  color: var(--red-deep);
+  background: #2b6cb0;
+  color: #fff;
 }
 .quick-pad-dot {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
 }
 .quick-pad-dot.white {
-  background: var(--input);
-  border: 1px solid var(--line-strong);
+  background: radial-gradient(circle at 30% 25%, #ffffff 0%, #e5e7eb 55%, #9ca3af 100%);
+  box-shadow: 0 1px 2px rgba(20, 12, 5, 0.45);
 }
 .quick-pad-dot.black {
-  background: var(--text);
+  background: radial-gradient(circle at 30% 25%, #686e7a 0%, #1e2228 55%, #07080a 100%);
+  box-shadow: 0 1px 2px rgba(20, 12, 5, 0.55);
 }
 .quick-pad-info {
   display: flex;
@@ -7558,6 +7578,150 @@ nav button.active {
   background: var(--gold-pale);
   color: var(--red-dark);
   font-weight: 600;
+}
+/* 慈心渡鬼：游戏原味「蓝边黄底」善恶棋盘（顶栏祥云纹 + 深蓝细横纹 + 鎏金木格） */
+.cixin-game-shell {
+  position: relative;
+  overflow: hidden;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(180, 210, 240, 0.085) 0px,
+      rgba(180, 210, 240, 0.085) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(180deg, #1b2838 0%, #111b26 55%, #0d1620 100%);
+  border: 1.5px solid #8fa7cc;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 0 0 1px rgba(92, 118, 163, 0.42),
+    0 8px 22px rgba(15, 23, 42, 0.24);
+  border-radius: 10px;
+  padding: 0 10px 10px;
+}
+.cixin-game-titlebar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  margin: 0 -10px 8px;
+  padding: 6px 12px;
+  color: #f6f8fd;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='34' viewBox='0 0 90 34'%3E%3Cpath d='M8 24c0-6 5-10 11-10 4 0 7 2 8 5 1-6 6-10 12-10 7 0 12 5 12 11 0 3-1 6-3 8' fill='none' stroke='rgba(205,222,255,0.28)' stroke-width='2.2' stroke-linecap='round'/%3E%3Cpath d='M14 25c0-3 2.5-5.5 5.5-5.5S25 22 25 25c0 2-1.5 3.5-3.5 3.5S18 27 18 25' fill='none' stroke='rgba(205,222,255,0.24)' stroke-width='1.8' stroke-linecap='round'/%3E%3Cpath d='M36 22c0-3 2.5-5 5.5-5s5.5 2 5.5 5c0 2-1.5 3.5-3.5 3.5' fill='none' stroke='rgba(205,222,255,0.22)' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") left bottom / 90px 34px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='34' viewBox='0 0 90 34'%3E%3Cg transform='translate(90,0) scale(-1,1)'%3E%3Cpath d='M8 24c0-6 5-10 11-10 4 0 7 2 8 5 1-6 6-10 12-10 7 0 12 5 12 11 0 3-1 6-3 8' fill='none' stroke='rgba(205,222,255,0.28)' stroke-width='2.2' stroke-linecap='round'/%3E%3Cpath d='M14 25c0-3 2.5-5.5 5.5-5.5S25 22 25 25c0 2-1.5 3.5-3.5 3.5S18 27 18 25' fill='none' stroke='rgba(205,222,255,0.24)' stroke-width='1.8' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E") right bottom / 90px 34px no-repeat,
+    linear-gradient(180deg, #4b6292 0%, #314674 42%, #24355e 100%);
+  border-bottom: 1px solid rgba(155, 178, 220, 0.36);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 2px 6px rgba(6, 12, 24, 0.4);
+}
+.cixin-game-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  text-align: center;
+}
+.cixin-game-score {
+  justify-self: end;
+  font-size: 11px;
+  color: #c7d6ef;
+  font-variant-numeric: tabular-nums;
+}
+.cixin-game-shell .cixin-col-labels,
+.cixin-game-shell .cixin-row-labels {
+  color: #c2d2ec;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+.cixin-game-wood {
+  flex: 1;
+  min-width: 0;
+  background: linear-gradient(135deg, #c99a62 0%, #a97a44 50%, #8f6233 100%);
+  border: 2px solid #6e4821;
+  border-radius: 6px;
+  padding: 5px;
+  box-shadow: inset 0 1px 2px rgba(255, 235, 200, 0.35), 0 3px 10px rgba(0, 0, 0, 0.45);
+}
+.cixin-game-shell .cixin-grid {
+  background: #8c6236;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 4px;
+}
+.cixin-game-shell .cixin-cell {
+  background:
+    radial-gradient(circle at 30% 25%, rgba(255, 240, 205, 0.22), transparent 60%),
+    linear-gradient(180deg, #deb47c 0%, #cea064 100%);
+  border: 1px solid #a97b45;
+  color: #3d240f;
+}
+.cixin-game-shell .cixin-cell.is-alt {
+  background:
+    radial-gradient(circle at 70% 70%, rgba(255, 240, 205, 0.16), transparent 60%),
+    linear-gradient(180deg, #d7aa70 0%, #c6965a 100%);
+}
+.cixin-game-shell .cixin-cell.is-legal {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M16 40c0-8 7-14 16-14 6 0 11 3 13 8 2-1 4-1 5 0 4 3 4 9 0 12-2 1-4 2-7 2H22c-3 0-6-3-6-8z' fill='none' stroke='rgba(196,136,68,0.22)' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M25 39c0-3 2.5-5 5.5-5s5.5 2 5.5 5c0 2-1.5 3.5-3.5 3.5' fill='none' stroke='rgba(196,136,68,0.20)' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center / 82% 82% no-repeat,
+    radial-gradient(circle at 50% 45%, rgba(255, 250, 230, 0.45), transparent 68%),
+    linear-gradient(180deg, #f7dfb2 0%, #ecc68d 100%);
+  border-color: #c8914b;
+  box-shadow: inset 0 0 0 1px rgba(255, 248, 224, 0.55);
+}
+.cixin-game-shell .cixin-cell.has-stone .cixin-cell-scene,
+.cixin-game-shell .cixin-cell.has-stone .cixin-cell-coord {
+  opacity: 0.25;
+}
+.cixin-game-shell .cixin-cell-pos {
+  color: rgba(74, 42, 16, 0.72);
+}
+.cixin-game-shell .cixin-cell-scene {
+  color: #3d240f;
+}
+.cixin-game-shell .cixin-cell-coord {
+  color: rgba(74, 42, 16, 0.85);
+}
+.cixin-game-shell .cixin-cell.rec-1 {
+  box-shadow: inset 0 0 0 2px #c0392b, 0 0 0 1px #c0392b;
+  background: linear-gradient(180deg, #fce7c2 0%, #f3cf92 100%);
+}
+.cixin-game-shell .cixin-cell.rec-2 {
+  box-shadow: inset 0 0 0 2px #b7791f, 0 0 0 1px #b7791f;
+}
+.cixin-game-shell .cixin-cell.rec-3 {
+  box-shadow: inset 0 0 0 2px #2b6cb0, 0 0 0 1px #2b6cb0;
+}
+.cixin-game-shell .cixin-cell.selected {
+  outline: 2px solid #f6f8fd;
+  outline-offset: -2px;
+}
+.cixin-game-shell .cixin-piece.mini.white {
+  width: 68%;
+  height: 68%;
+  max-width: 38px;
+  max-height: 38px;
+  border: none;
+  background: radial-gradient(circle at 32% 28%, #ffffff 0%, #f1f2f4 45%, #c2c6cd 80%, #8f96a0 100%);
+  box-shadow: 0 3px 6px rgba(30, 18, 8, 0.48), inset -2px -2px 4px rgba(0, 0, 0, 0.14);
+}
+.cixin-game-shell .cixin-piece.mini.black {
+  width: 68%;
+  height: 68%;
+  max-width: 38px;
+  max-height: 38px;
+  border: none;
+  background: radial-gradient(circle at 32% 26%, #686e7a 0%, #2a2e35 38%, #101216 80%, #050607 100%);
+  box-shadow: 0 3px 6px rgba(20, 12, 5, 0.58), inset 1px 1px 2px rgba(255, 255, 255, 0.18);
+}
+.cixin-game-shell .cixin-rec-badge.rank-1 {
+  background: #c0392b;
+  color: #fff;
+}
+.cixin-game-shell .cixin-rec-badge.rank-2 {
+  background: #b7791f;
+  color: #fff;
+}
+.cixin-game-shell .cixin-rec-badge.rank-3 {
+  background: #2b6cb0;
+  color: #fff;
 }
 @media (max-width: 1120px) {
   .home-workspace {

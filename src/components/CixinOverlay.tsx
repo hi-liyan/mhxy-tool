@@ -92,6 +92,8 @@ export function CixinOverlay() {
     return m;
   }, [payload.result.recommendations]);
 
+  const legalSet = useMemo(() => new Set(payload.result.legalMoves), [payload.result.legalMoves]);
+
   const top1MapInfo = useMemo(() => {
     if (!top1) return null;
     const data = BOARD_CELL_DATA[top1.label];
@@ -187,27 +189,31 @@ export function CixinOverlay() {
       </div>
 
       <div className="quick-pad-body" data-tauri-drag-region="false">
-        <div className="quick-pad-mini-board" aria-label="8x8 缩略棋盘">
-          {payload.board.map((owner, idx) => {
-            const rank = recMap.get(idx);
-            const cls = [
-              "quick-pad-cell",
-              rank === 1 ? "rec-1" : rank === 2 ? "rec-2" : rank === 3 ? "rec-3" : "",
-            ]
-              .filter(Boolean)
-              .join(" ");
-            return (
-              <div key={idx} className={cls}>
-                {rank ? (
-                  <span>{rank}</span>
-                ) : owner === 1 ? (
-                  <span className="quick-pad-dot white" />
-                ) : owner === 2 ? (
-                  <span className="quick-pad-dot black" />
-                ) : null}
-              </div>
-            );
-          })}
+        <div className="quick-pad-board-shell">
+          <div className="quick-pad-mini-board" aria-label="8x8 缩略棋盘">
+            {payload.board.map((owner, idx) => {
+              const rank = recMap.get(idx);
+              const isLegal = owner === 0 && legalSet.has(idx);
+              const cls = [
+                "quick-pad-cell",
+                isLegal ? "legal" : "",
+                rank === 1 ? "rec-1" : rank === 2 ? "rec-2" : rank === 3 ? "rec-3" : "",
+              ]
+                .filter(Boolean)
+                .join(" ");
+              return (
+                <div key={idx} className={cls}>
+                  {rank ? (
+                    <span>{rank}</span>
+                  ) : owner === 1 ? (
+                    <span className="quick-pad-dot white" />
+                  ) : owner === 2 ? (
+                    <span className="quick-pad-dot black" />
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
         </div>
 
         <div className="quick-pad-info">

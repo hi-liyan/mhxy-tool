@@ -267,6 +267,8 @@ function VisionPanel({ active }: { active: boolean }) {
     return m;
   }, [engineResult.recommendations]);
 
+  const legalSet = useMemo(() => new Set(engineResult.legalMoves), [engineResult.legalMoves]);
+
   const pushOverlay = useCallback(
     (
       nextBoard: BoardState,
@@ -1123,70 +1125,86 @@ function VisionPanel({ active }: { active: boolean }) {
           </div>
 
           <div className="cixin-board-scroll">
-            <div className="cixin-col-labels" aria-hidden="true">
-              <span />
-              {Array.from({ length: SIZE }, (_, c) => (
-                <span key={c}>{String.fromCharCode(65 + c)}</span>
-              ))}
-            </div>
-
-            <div className="cixin-board-body">
-              <div className="cixin-row-labels" aria-hidden="true">
-                {Array.from({ length: SIZE }, (_, r) => (
-                  <span key={r}>{r + 1}</span>
+            <div className="cixin-game-shell">
+              <div className="cixin-game-titlebar">
+                <span className="cixin-game-title-spacer" aria-hidden="true" />
+                <span className="cixin-game-title">善 恶 棋</span>
+                <span className="cixin-game-score">
+                  白 {engineResult.counts.white} : 黑 {engineResult.counts.black}
+                </span>
+              </div>
+              <div className="cixin-col-labels" aria-hidden="true">
+                <span />
+                {Array.from({ length: SIZE }, (_, c) => (
+                  <span key={c}>{String.fromCharCode(65 + c)}</span>
                 ))}
               </div>
-              <div className="cixin-grid" role="grid" aria-label="慈心渡鬼识图对局棋盘">
-                {BOARD_CELLS.map((cell) => {
-                  const isSelected = selectedIdx === cell.idx;
-                  const isDividerCol = cell.col === 3;
-                  const isDividerRow = cell.row === 3;
-                  const stone = boardState[cell.idx];
-                  const rank = recByIdx.get(cell.idx);
 
-                  return (
-                    <button
-                      key={cell.idx}
-                      type="button"
-                      className={[
-                        "cixin-cell",
-                        cell.startPiece ? "pos-start" : "pos-inner",
-                        rank === 1 ? "rec-1" : rank === 2 ? "rec-2" : "",
-                        isSelected ? "selected" : "",
-                        isDividerCol ? "div-right" : "",
-                        isDividerRow ? "div-bottom" : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" ")}
-                      onClick={() => handleCellClick(cell)}
-                      title={
-                        cell.data
-                          ? `${cell.label} · ${cell.data.scene} (${cell.data.x}, ${cell.data.y})`
-                          : `${cell.label} · 开局中心`
-                      }
-                    >
-                      {cell.data ? (
-                        <span className="cixin-cell-inner">
-                          <span className="cixin-cell-top">
-                            <span className="cixin-cell-pos">{cell.label}</span>
-                          </span>
-                          <span className="cixin-cell-scene">{cell.data.scene}</span>
-                          <span className="cixin-cell-coord">
-                            {cell.data.x},{cell.data.y}
-                          </span>
-                        </span>
-                      ) : null}
+              <div className="cixin-board-body">
+                <div className="cixin-row-labels" aria-hidden="true">
+                  {Array.from({ length: SIZE }, (_, r) => (
+                    <span key={r}>{r + 1}</span>
+                  ))}
+                </div>
+                <div className="cixin-game-wood">
+                  <div className="cixin-grid" role="grid" aria-label="慈心渡鬼识图对局棋盘">
+                    {BOARD_CELLS.map((cell) => {
+                      const isSelected = selectedIdx === cell.idx;
+                      const isDividerCol = cell.col === 3;
+                      const isDividerRow = cell.row === 3;
+                      const stone = boardState[cell.idx];
+                      const rank = recByIdx.get(cell.idx);
+                      const isLegal = stone === 0 && legalSet.has(cell.idx);
+                      const isAlt = (cell.row + cell.col) % 2 === 1;
 
-                      {(hasRecognized || !cell.startPiece || stone !== 0) && stone !== 0 && (
-                        <span className="cixin-cell-stone">
-                          <span className={`cixin-piece mini ${stone === 1 ? "white" : "black"}`} />
-                        </span>
-                      )}
+                      return (
+                        <button
+                          key={cell.idx}
+                          type="button"
+                          className={[
+                            "cixin-cell",
+                            cell.startPiece ? "pos-start" : "pos-inner",
+                            isAlt ? "is-alt" : "",
+                            isLegal ? "is-legal" : "",
+                            stone !== 0 ? "has-stone" : "",
+                            rank === 1 ? "rec-1" : rank === 2 ? "rec-2" : rank === 3 ? "rec-3" : "",
+                            isSelected ? "selected" : "",
+                            isDividerCol ? "div-right" : "",
+                            isDividerRow ? "div-bottom" : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
+                          onClick={() => handleCellClick(cell)}
+                          title={
+                            cell.data
+                              ? `${cell.label} · ${cell.data.scene} (${cell.data.x}, ${cell.data.y})`
+                              : `${cell.label} · 开局中心`
+                          }
+                        >
+                          {cell.data ? (
+                            <span className="cixin-cell-inner">
+                              <span className="cixin-cell-top">
+                                <span className="cixin-cell-pos">{cell.label}</span>
+                              </span>
+                              <span className="cixin-cell-scene">{cell.data.scene}</span>
+                              <span className="cixin-cell-coord">
+                                {cell.data.x},{cell.data.y}
+                              </span>
+                            </span>
+                          ) : null}
 
-                      {rank && <span className={`cixin-rec-badge rank-${rank}`}>{rank}</span>}
-                    </button>
-                  );
-                })}
+                          {(hasRecognized || !cell.startPiece || stone !== 0) && stone !== 0 && (
+                            <span className="cixin-cell-stone">
+                              <span className={`cixin-piece mini ${stone === 1 ? "white" : "black"}`} />
+                            </span>
+                          )}
+
+                          {rank && <span className={`cixin-rec-badge rank-${rank}`}>{rank}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
