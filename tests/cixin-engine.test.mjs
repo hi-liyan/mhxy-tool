@@ -19,6 +19,7 @@ const {
   getLegalMoves,
   inferLocationFromBoardDiff,
   recommendMoves,
+  evaluateCellEfficiency,
   DEFAULT_CIXIN_PREFS,
 } = await import("../src/components/cixinEngine.ts");
 
@@ -77,12 +78,12 @@ test("draw mode finds exact tie in endgame", () => {
   assert.equal(res.recommendations[0].label, "H8");
 });
 
-test("inferLocationFromBoardDiff detects newly placed white stone map and boosts same-map move", () => {
+test("inferLocationFromBoardDiff detects newly placed white stone map and boosts only nearby same-map moves", () => {
   const prev = createInitialBoard();
-  // White plays E3 (idx 20, gj 51,188) and black plays D3 (idx 19)
+  // White plays E3 (idx 20, gj 51,188) and black plays F5 (idx 37)
   const afterWhite = applyMove(prev, 20, 1);
   assert.ok(afterWhite);
-  const afterBoth = applyMove(afterWhite, 19, 2);
+  const afterBoth = applyMove(afterWhite, 37, 2);
   assert.ok(afterBoth);
 
   const loc = inferLocationFromBoardDiff(prev, afterBoth);
@@ -90,10 +91,13 @@ test("inferLocationFromBoardDiff detects newly placed white stone map and boosts
   assert.equal(loc.mapId, "gj");
   assert.equal(loc.source, "auto_diff");
 
-  // When player is inside gj, F3 (gj 86,266) gets same-map boost
-  const resWithLoc = recommendMoves(afterBoth, "speed", DEFAULT_PREFS, loc);
-  assert.equal(resWithLoc.status, "ready");
-  assert.ok(resWithLoc.recommendations.some((r) => r.tags.some((t) => t.includes("同图"))));
+  // D3 (idx 19, gj 31,230) is ~46.5 units from E3 (51,188) -> gets 同图近点 boost
+  // C6 (idx 42, gj 252,226) is ~205 units from E3 -> does NOT get same-map boost
+  const nearEff = evaluateCellEfficiency(19, DEFAULT_PREFS, loc);
+  const farEff = evaluateCellEfficiency(42, DEFAULT_PREFS, loc);
+  assert.ok(nearEff.tags.some((t) => t.includes("同图")));
+  assert.ok(!farEff.tags.some((t) => t.includes("同图")));
+  assert.ok(nearEff.travelScore > farEff.travelScore + 40);
 });
 
 test("inferLocationFromBoardDiff returns undefined on no new white and null when skipping 2+ turns", () => {

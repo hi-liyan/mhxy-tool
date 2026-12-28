@@ -316,17 +316,20 @@ export function evaluateCellEfficiency(
   const map = MAP_DEFS[data.mapId];
   const tags: string[] = [];
 
-  // 1. 跑路便捷分（若与玩家当前所在地图一致，优先按同图步距免过图加分）
+  // 1. 跑路便捷分（仅当同图且有坐标且距离 <= 85 步时才优先于导标旗；远点直接按导标旗/传送口算）
   let travelScore = 0;
   const exitDist = nearestExitDistance(data.mapId, data.x, data.y);
+  const sameMapDist =
+    currentLocation &&
+    data.mapId === currentLocation.mapId &&
+    currentLocation.x !== undefined &&
+    currentLocation.y !== undefined
+      ? Math.hypot(data.x - currentLocation.x, data.y - currentLocation.y)
+      : null;
 
-  if (currentLocation && data.mapId === currentLocation.mapId) {
-    const sameMapDist =
-      currentLocation.x !== undefined && currentLocation.y !== undefined
-        ? Math.hypot(data.x - currentLocation.x, data.y - currentLocation.y)
-        : 60;
-    travelScore = Math.max(26, Math.round(58 - sameMapDist * 0.16));
-    tags.push(sameMapDist <= 65 ? "同图极近" : "同图免过图");
+  if (sameMapDist !== null && sameMapDist <= 85) {
+    travelScore = sameMapDist <= 45 ? 52 : Math.round(52 - (sameMapDist - 45) * 0.45);
+    tags.push(sameMapDist <= 45 ? "同图极近" : "同图近点");
   } else if (data.mapId === "zz") {
     travelScore = 44;
     tags.push("导标旗直达");
