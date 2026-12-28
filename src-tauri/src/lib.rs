@@ -6,6 +6,8 @@ use tauri::{AppHandle, Manager};
 mod ai;
 mod cbg;
 #[cfg(desktop)]
+mod cixin_capture;
+#[cfg(desktop)]
 mod cixin_watcher;
 mod data_path;
 #[cfg(desktop)]
@@ -287,6 +289,8 @@ pub fn run() {
             cixin_watcher::cixin_watch_status,
             cixin_watcher::cixin_read_latest,
             cixin_watcher::cixin_ocr_hud,
+            cixin_capture::cixin_list_capture_sources,
+            cixin_capture::cixin_capture_frame,
             updater::get_app_version,
             updater::open_release_page
         ]);

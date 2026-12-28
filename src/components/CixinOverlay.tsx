@@ -131,6 +131,12 @@ export function CixinOverlay() {
     }
   }
 
+  function handleToggleCapture() {
+    if (cixin.available) {
+      void emitTo("main", CIXIN_EV.toggleCapture, null);
+    }
+  }
+
   function handleOpenMain() {
     void cixin.showMainFromOverlay();
   }
@@ -149,6 +155,17 @@ export function CixinOverlay() {
           <span className={payload.sharing || payload.watching ? "cixin-watch-dot on" : "cixin-watch-dot"} />
           <span>{payload.sharing ? "共享中" : payload.watching ? "监听中" : "已暂停"}</span>
         </span>
+        {(payload.sharing || payload.watching || payload.canToggleCapture) && (
+          <button
+            type="button"
+            className="quick-pad-btn"
+            data-tauri-drag-region="false"
+            onClick={handleToggleCapture}
+            title={payload.sharing || payload.watching ? "停止当前识别" : "恢复识别"}
+          >
+            {payload.sharing || payload.watching ? "停止" : "开始"}
+          </button>
+        )}
         <div className="quick-pad-modes" data-tauri-drag-region="false">
           {STRATEGY_BTNS.map(([k, label]) => (
             <button

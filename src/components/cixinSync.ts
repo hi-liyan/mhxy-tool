@@ -7,6 +7,8 @@ export const CIXIN_EV = {
   setStrategy: "cixin-set-strategy",
   /** 悬浮小窗 → 主窗口：小窗挂载就绪，请求同步当前盘面 */
   overlayReady: "cixin-overlay-ready",
+  /** 悬浮小窗 → 主窗口：请求启停当前实时共享或目录监听 */
+  toggleCapture: "cixin-toggle-capture",
   /** 悬浮小窗 → 主窗口：请求关闭/停止 */
   overlayClosed: "cixin-overlay-closed",
   /** Rust → 主窗口：目录监听捕获到新增截图 */
@@ -19,6 +21,7 @@ export interface CixinOverlayPayload {
   prefs: CixinPrefs;
   watching: boolean;
   sharing?: boolean;
+  canToggleCapture?: boolean;
   result: EngineResult;
   statusText?: string;
   currentLocationName?: string;

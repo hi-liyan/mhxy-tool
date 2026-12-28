@@ -732,6 +732,22 @@ export interface CixinWatcherImage {
   dataBase64: string;
 }
 
+export interface CixinCaptureSource {
+  id: string;
+  kind: "window" | "screen";
+  title: string;
+  width: number;
+  height: number;
+  thumbBase64: string;
+}
+
+export interface CixinCaptureFrame {
+  mime: string;
+  dataBase64: string;
+  width: number;
+  height: number;
+}
+
 export const cixin = {
   available: inTauri,
   pickDir: async (): Promise<string | null> => {
@@ -757,6 +773,14 @@ export const cixin = {
   readLatest: async (dirs: string[]): Promise<CixinWatcherImage> => {
     requireTauri("读取最新截图");
     return invoke<CixinWatcherImage>("cixin_read_latest", { dirs });
+  },
+  listCaptureSources: async (): Promise<CixinCaptureSource[]> => {
+    requireTauri("画面列表");
+    return invoke<CixinCaptureSource[]>("cixin_list_capture_sources");
+  },
+  captureFrame: async (sourceId: string): Promise<CixinCaptureFrame> => {
+    requireTauri("画面捕获");
+    return invoke<CixinCaptureFrame>("cixin_capture_frame", { sourceId });
   },
   ocrHud: async (imageBase64: string): Promise<string> => {
     if (!inTauri) return "";

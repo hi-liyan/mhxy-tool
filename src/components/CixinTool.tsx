@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { cixin, type CixinWatcherImage } from "../storage";
-import { SegmentedControl, useUi } from "./ui";
+import { cixin, type CixinCaptureSource, type CixinWatcherImage } from "../storage";
+import { Modal, SegmentedControl, useUi, type SegOption } from "./ui";
 import { BOARD_CELL_DATA, MAP_DEFS, TASK_META, type BoardCellData, type MapId, type TaskKind } from "./cixinData";
 import { CixinMapCanvas, type MapMarker } from "./CixinMapCanvas";
 import {
@@ -200,11 +200,24 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function parseDirList(dirInput: string): string[] {
-  return dirInput
-    .split(/[;；\n]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+type InputMode = "share" | "watch" | "paste";
+
+const INPUT_MODE_OPTIONS: SegOption<InputMode>[] = [
+  { key: "share", label: "实时共享" },
+  { key: "watch", label: "目录监听" },
+  { key: "paste", label: "手动粘贴" },
+];
+
+const PICKER_KIND_OPTIONS: SegOption<"window" | "screen">[] = [
+  { key: "window", label: "窗口" },
+  { key: "screen", label: "整个屏幕" },
+];
+
+function shortDirLabel(dirs: string[]): string {
+  if (dirs.length === 0) return "";
+  if (dirs.length > 1) return `${dirs.length} 个目录`;
+  const parts = dirs[0].split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? dirs[0];
 }
 
 /**
@@ -218,15 +231,23 @@ function VisionPanel({ active }: { active: boolean }) {
   const [editMode, setEditMode] = useState(false);
   const [strategy, setStrategy] = useState<StrategyMode>("speed");
   const [prefs, setPrefs] = useState<CixinPrefs>(() => loadSavedCixinPrefs(DEFAULT_CIXIN_PREFS));
-  const [dirInput, setDirInput] = useState<string>(() => loadSavedCixinDirs().join("; "));
+  const [inputMode, setInputMode] = useState<InputMode>("share");
+  const [dirs, setDirs] = useState<string[]>(() => loadSavedCixinDirs());
   const [watching, setWatching] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [shareLabel, setShareLabel] = useState<string>("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerKind, setPickerKind] = useState<"window" | "screen">("window");
+  const [pickerSources, setPickerSources] = useState<CixinCaptureSource[]>([]);
+  const [pickerSelectedId, setPickerSelectedId] = useState<string>("");
+  const [pickerLoading, setPickerLoading] = useState(false);
   const [currentLocation, setCurrentLocation] = useState<CurrentLocation | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string>("开局参考 · 按 Ctrl+V 粘贴或开启目录监听");
+  const [statusMsg, setStatusMsg] = useState<string>("开局参考 · 选择画面开始或按 Ctrl+V 粘贴");
   const lastBoardHashRef = useRef<string>("");
   const prevBoardRef = useRef<BoardState | null>(null);
   const lastRecognizedAtRef = useRef<number>(0);
   const processSeqRef = useRef<number>(0);
+  const activeSourceRef = useRef<CixinCaptureSource | null>(null);
   const shareStreamRef = useRef<MediaStream | null>(null);
   const shareVideoRef = useRef<HTMLVideoElement | null>(null);
   const shareTimerRef = useRef<number | null>(null);
@@ -262,19 +283,21 @@ function VisionPanel({ active }: { active: boolean }) {
           ? `${MAP_DEFS[nextLoc.mapId].name}(${nextLoc.x},${nextLoc.y})`
           : MAP_DEFS[nextLoc.mapId].name
         : undefined;
+      const canToggle = Boolean(activeSourceRef.current || dirs.length > 0);
       const payload: CixinOverlayPayload = {
         board: nextBoard,
         strategy: nextStrategy,
         prefs: nextPrefs,
         watching: nextWatching,
         sharing: nextSharing,
+        canToggleCapture: canToggle,
         result: recommendMoves(nextBoard, nextStrategy, nextPrefs, nextLoc),
         statusText: nextStatus,
         currentLocationName: locText,
       };
       void emitTo("quick-pad", CIXIN_EV.boardUpdated, payload).catch(() => {});
     },
-    [],
+    [dirs.length],
   );
 
   useEffect(() => {
@@ -408,72 +431,152 @@ function VisionPanel({ active }: { active: boolean }) {
     };
   }, [stopShare]);
 
-  const captureShareFrame = useCallback(async () => {
-    const video = shareVideoRef.current;
-    if (!video || shareBusyRef.current || video.readyState < 2) return;
-    const vw = video.videoWidth;
-    const vh = video.videoHeight;
-    if (vw < 200 || vh < 200) return;
+  const checkAndRecognizeCanvas = useCallback(async (source: CanvasImageSource, w: number, h: number) => {
+    if (w < 200 || h < 200) return;
+    // 第 1 层：64×36 极低分辨率缩略图对比，画面几乎无变化时直接跳过识别
+    const tw = 64;
+    const th = 36;
+    if (!thumbCanvasRef.current) {
+      const c = document.createElement("canvas");
+      c.width = tw;
+      c.height = th;
+      thumbCanvasRef.current = c;
+    }
+    const tCtx = thumbCanvasRef.current.getContext("2d", { willReadFrequently: true });
+    if (!tCtx) return;
+    tCtx.drawImage(source, 0, 0, tw, th);
+    const tData = tCtx.getImageData(0, 0, tw, th).data;
+    const prevThumb = lastThumbRef.current;
+    if (prevThumb && prevThumb.length === tData.length) {
+      let diffSum = 0;
+      for (let i = 0; i < tData.length; i += 4) {
+        diffSum +=
+          Math.abs(tData[i] - prevThumb[i]) +
+          Math.abs(tData[i + 1] - prevThumb[i + 1]) +
+          Math.abs(tData[i + 2] - prevThumb[i + 2]);
+      }
+      if (diffSum / (tw * th * 3) < 2.5) return;
+    }
+    lastThumbRef.current = new Uint8ClampedArray(tData);
 
+    // 第 2 层：画全帧到离屏 canvas，直接调用内存级棋盘识别
+    if (!shareCanvasRef.current) {
+      shareCanvasRef.current = document.createElement("canvas");
+    }
+    const canvas = shareCanvasRef.current;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.drawImage(source, 0, 0, w, h);
+    const res = recognizeBoardFromImageData(ctx.getImageData(0, 0, w, h));
+    if (!res.found || !res.board) return;
+
+    // 第 3 层：仅盘面哈希变化时才更新状态并调用 1 次 HUD OCR
+    if (res.board.join("") === lastBoardHashRef.current) return;
+    const seq = ++processSeqRef.current;
+    await applyVisionResultRef.current(res, seq, true, false, true);
+  }, []);
+
+  const captureShareFrame = useCallback(async () => {
+    if (shareBusyRef.current) return;
+    const nativeSource = activeSourceRef.current;
+    if (nativeSource && cixin.available) {
+      shareBusyRef.current = true;
+      try {
+        const frame = await cixin.captureFrame(nativeSource.id);
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error("画面解码失败"));
+          el.src = `data:${frame.mime};base64,${frame.dataBase64}`;
+        });
+        await checkAndRecognizeCanvas(img, img.naturalWidth, img.naturalHeight);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (/已关闭|已断开|已最小化/.test(msg)) {
+          stopShare(true);
+          setStatusMsg(msg);
+          toast(msg, "err");
+        }
+      } finally {
+        shareBusyRef.current = false;
+      }
+      return;
+    }
+
+    const video = shareVideoRef.current;
+    if (!video || video.readyState < 2) return;
     shareBusyRef.current = true;
     try {
-      // 第 1 层：64×36 极低分辨率缩略图对比，画面几乎无变化时直接跳过识别
-      const tw = 64;
-      const th = 36;
-      if (!thumbCanvasRef.current) {
-        const c = document.createElement("canvas");
-        c.width = tw;
-        c.height = th;
-        thumbCanvasRef.current = c;
-      }
-      const tCtx = thumbCanvasRef.current.getContext("2d", { willReadFrequently: true });
-      if (!tCtx) return;
-      tCtx.drawImage(video, 0, 0, tw, th);
-      const tData = tCtx.getImageData(0, 0, tw, th).data;
-      const prevThumb = lastThumbRef.current;
-      if (prevThumb && prevThumb.length === tData.length) {
-        let diffSum = 0;
-        for (let i = 0; i < tData.length; i += 4) {
-          diffSum +=
-            Math.abs(tData[i] - prevThumb[i]) +
-            Math.abs(tData[i + 1] - prevThumb[i + 1]) +
-            Math.abs(tData[i + 2] - prevThumb[i + 2]);
-        }
-        const avgDiff = diffSum / (tw * th * 3);
-        if (avgDiff < 2.5) return;
-      }
-      lastThumbRef.current = new Uint8ClampedArray(tData);
-
-      // 第 2 层：画全帧到离屏 canvas，直接调用内存级棋盘识别
-      if (!shareCanvasRef.current) {
-        shareCanvasRef.current = document.createElement("canvas");
-      }
-      const canvas = shareCanvasRef.current;
-      if (canvas.width !== vw || canvas.height !== vh) {
-        canvas.width = vw;
-        canvas.height = vh;
-      }
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) return;
-      ctx.drawImage(video, 0, 0, vw, vh);
-      const res = recognizeBoardFromImageData(ctx.getImageData(0, 0, vw, vh));
-      if (!res.found || !res.board) return;
-
-      // 第 3 层：仅盘面哈希变化时才更新状态并调用 1 次 HUD OCR
-      const hash = res.board.join("");
-      if (hash === lastBoardHashRef.current) return;
-      const seq = ++processSeqRef.current;
-      await applyVisionResultRef.current(res, seq, true, false, true);
+      await checkAndRecognizeCanvas(video, video.videoWidth, video.videoHeight);
     } finally {
       shareBusyRef.current = false;
     }
-  }, []);
+  }, [checkAndRecognizeCanvas, stopShare, toast]);
 
-  async function handleToggleShare() {
-    if (sharing) {
-      stopShare(false);
+  const refreshCaptureSources = useCallback(async () => {
+    if (!cixin.available) return;
+    setPickerLoading(true);
+    try {
+      const list = await cixin.listCaptureSources();
+      setPickerSources(list);
+      setPickerSelectedId((prev) => {
+        if (prev && list.some((s) => s.id === prev)) return prev;
+        const firstSame = list.find((s) => s.kind === pickerKind);
+        return firstSame?.id ?? list[0]?.id ?? "";
+      });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "枚举窗口列表失败", "err");
+    } finally {
+      setPickerLoading(false);
+    }
+  }, [pickerKind, toast]);
+
+  const startNativeCapture = useCallback(
+    async (source: CixinCaptureSource) => {
+      if (watching && cixin.available) {
+        await cixin.stopWatch();
+        setWatching(false);
+      }
+      stopShare(true);
+      activeSourceRef.current = source;
+      lastThumbRef.current = null;
+      setShareLabel(source.title);
+      setSharing(true);
+      setInputMode("share");
+      setStatusMsg(`实时识别中 · ${source.title}`);
+      toast(watching ? `已开始识别「${source.title}」（已暂停目录监听）` : `已开始识别「${source.title}」`);
+      void captureShareFrame();
+      shareTimerRef.current = window.setInterval(() => {
+        void captureShareFrame();
+      }, 900);
+    },
+    [captureShareFrame, stopShare, toast, watching],
+  );
+
+  async function handleOpenPicker() {
+    if (!cixin.available) {
+      await handleStartBrowserShare();
       return;
     }
+    setPickerOpen(true);
+    void refreshCaptureSources();
+  }
+
+  async function handleConfirmPicker() {
+    const chosen = pickerSources.find((s) => s.id === pickerSelectedId);
+    if (!chosen) {
+      toast("请先选择一个窗口或屏幕", "err");
+      return;
+    }
+    setPickerOpen(false);
+    await startNativeCapture(chosen);
+  }
+
+  async function handleStartBrowserShare() {
     if (!navigator.mediaDevices?.getDisplayMedia) {
       toast("当前环境不支持屏幕共享，请改用目录监听或 Ctrl+V 粘贴截图", "err");
       return;
@@ -489,10 +592,7 @@ function VisionPanel({ active }: { active: boolean }) {
         toast("未获取到视频画面流", "err");
         return;
       }
-      if (watching && cixin.available) {
-        void cixin.stopWatch();
-        setWatching(false);
-      }
+      activeSourceRef.current = null;
       shareStreamRef.current = stream;
       lastThumbRef.current = null;
       track.addEventListener("ended", () => stopShare(false));
@@ -504,9 +604,10 @@ function VisionPanel({ active }: { active: boolean }) {
       shareVideoRef.current = video;
       await video.play();
 
+      setShareLabel("浏览器共享画面");
       setSharing(true);
       setStatusMsg("实时共享中 · 画面出现新棋盘时自动识别");
-      toast(watching ? "已开启实时共享（已自动暂停目录监听）" : "已开启实时共享识图");
+      toast("已开启实时共享识图");
       void captureShareFrame();
       shareTimerRef.current = window.setInterval(() => {
         void captureShareFrame();
@@ -553,20 +654,46 @@ function VisionPanel({ active }: { active: boolean }) {
     const un3 = listen(CIXIN_EV.overlayReady, () => {
       pushOverlay(boardState, strategy, prefs, watching, sharing, currentLocation, statusMsg);
     });
+    const un4 = listen(CIXIN_EV.toggleCapture, () => {
+      if (sharing) {
+        stopShare(false);
+      } else if (watching) {
+        void cixin.stopWatch();
+        setWatching(false);
+        setStatusMsg("已暂停目录监听");
+      } else if (activeSourceRef.current && cixin.available) {
+        void startNativeCapture(activeSourceRef.current);
+      } else if (dirs.length > 0 && cixin.available) {
+        void handleToggleWatch();
+      }
+    });
     return () => {
       void un1.then((fn) => fn());
       void un2.then((fn) => fn());
       void un3.then((fn) => fn());
+      void un4.then((fn) => fn());
     };
-  }, [boardState, currentLocation, prefs, processImageSource, pushOverlay, sharing, statusMsg, strategy, watching]);
+  }, [
+    boardState,
+    currentLocation,
+    dirs.length,
+    prefs,
+    processImageSource,
+    pushOverlay,
+    sharing,
+    startNativeCapture,
+    statusMsg,
+    stopShare,
+    strategy,
+    watching,
+  ]);
 
-  async function resolveInputDirs(): Promise<string[]> {
-    const rawList = parseDirList(dirInput);
-    if (rawList.length === 0) {
-      throw new Error("请先选择或填写梦幻截图目录（screen\\jd 或 screen\\wm）");
+  async function resolveCurrentDirs(): Promise<string[]> {
+    if (dirs.length === 0) {
+      throw new Error("请先点击「选择目录」指定梦幻截图目录（screen\\jd 或 screen\\wm）");
     }
     const resolved: string[] = [];
-    for (const p of rawList) {
+    for (const p of dirs) {
       const list = await cixin.resolveDirs(p);
       for (const item of list) {
         if (!resolved.includes(item)) resolved.push(item);
@@ -580,13 +707,18 @@ function VisionPanel({ active }: { active: boolean }) {
       const picked = await cixin.pickDir();
       if (!picked) return;
       const resolved = await cixin.resolveDirs(picked);
-      const next = resolved.join("; ");
-      setDirInput(next);
+      setDirs(resolved);
       saveCixinDirs(resolved);
-      toast(`已定位截图目录：${resolved.join("、")}`);
-      if (watching) {
-        await cixin.startWatch(resolved);
+      if (sharing) {
+        stopShare(true);
       }
+      const activeDirs = await cixin.startWatch(resolved);
+      setDirs(activeDirs);
+      saveCixinDirs(activeDirs);
+      setWatching(true);
+      setInputMode("watch");
+      setStatusMsg(`正在只读监听 ${shortDirLabel(activeDirs)}`);
+      toast(`已定位并开始监听：${shortDirLabel(activeDirs)}`);
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     }
@@ -604,15 +736,15 @@ function VisionPanel({ active }: { active: boolean }) {
       return;
     }
     try {
-      const resolved = await resolveInputDirs();
+      const resolved = await resolveCurrentDirs();
       const activeDirs = await cixin.startWatch(resolved);
       if (sharing) {
         stopShare(true);
       }
-      setDirInput(activeDirs.join("; "));
+      setDirs(activeDirs);
       saveCixinDirs(activeDirs);
       setWatching(true);
-      setStatusMsg(`正在只读监听 ${activeDirs.length} 个截图目录`);
+      setStatusMsg(`正在只读监听 ${shortDirLabel(activeDirs)}`);
       toast(sharing ? "已开启截图目录监听（已自动停止实时共享）" : "已开启截图目录监听");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
@@ -625,7 +757,7 @@ function VisionPanel({ active }: { active: boolean }) {
       return;
     }
     try {
-      const resolved = await resolveInputDirs();
+      const resolved = await resolveCurrentDirs();
       saveCixinDirs(resolved);
       const latest = await cixin.readLatest(resolved);
       const dataUrl = `data:${latest.mime};base64,${latest.dataBase64}`;
@@ -743,61 +875,85 @@ function VisionPanel({ active }: { active: boolean }) {
     >
       <section className="card cixin-vision-bar" data-tauri-drag-region="false">
         <div className="cixin-vision-row">
-          <div className="cixin-dir-box">
-            <span
-              className={sharing || watching ? "cixin-watch-dot on" : "cixin-watch-dot"}
-              title={sharing ? "实时共享中" : watching ? "监听中" : "未监听"}
-            />
-            <input
-              type="text"
-              className="input cixin-dir-input"
-              value={dirInput}
-              onChange={(e) => setDirInput(e.target.value)}
-              placeholder="梦幻截图目录（如 D:\梦幻西游\screen\jd）"
-            />
-            <button type="button" className="btn small" onClick={() => void handlePickDir()}>
-              选目录
-            </button>
-            <button
-              type="button"
-              className={watching ? "btn small primary" : "btn small"}
-              onClick={() => void handleToggleWatch()}
-            >
-              {watching ? "停止监听" : "开启监听"}
-            </button>
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => void handleReadLatest()}
-              title="重新读取并识别目标目录中最新的一张截图"
-            >
-              识别最新截图
-            </button>
+          <SegmentedControl
+            layoutId="cixin-input-mode"
+            options={INPUT_MODE_OPTIONS}
+            value={inputMode}
+            onChange={setInputMode}
+          />
+
+          <div className="cixin-mode-actions">
+            {inputMode === "share" &&
+              (sharing ? (
+                <>
+                  <span className="cixin-status-chip on" title={shareLabel || "实时识别中"}>
+                    <span className="cixin-watch-dot on" />
+                    <span className="cixin-status-chip-text">{shareLabel || "实时识别中"}</span>
+                  </span>
+                  <button type="button" className="btn small" onClick={() => void handleOpenPicker()}>
+                    切换画面
+                  </button>
+                  <button type="button" className="btn small primary" onClick={() => stopShare(false)}>
+                    停止
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button type="button" className="btn small primary" onClick={() => void handleOpenPicker()}>
+                    选择画面并开始
+                  </button>
+                  <span className="muted small">支持选游戏窗口或整个屏幕，无原生共享条</span>
+                </>
+              ))}
+
+            {inputMode === "watch" &&
+              (dirs.length === 0 ? (
+                <>
+                  <button type="button" className="btn small primary" onClick={() => void handlePickDir()}>
+                    选择目录
+                  </button>
+                  <span className="muted small">指定截图目录（screen\jd 或 screen\wm）</span>
+                </>
+              ) : (
+                <>
+                  <span
+                    className={watching ? "cixin-status-chip on" : "cixin-status-chip"}
+                    title={dirs.join("\n")}
+                  >
+                    <span className={watching ? "cixin-watch-dot on" : "cixin-watch-dot"} />
+                    <span className="cixin-status-chip-text">
+                      {watching ? "监听中：" : "已选："}
+                      {shortDirLabel(dirs)}
+                    </span>
+                  </span>
+                  <button type="button" className="btn small" onClick={() => void handleReadLatest()}>
+                    重算最新
+                  </button>
+                  <button type="button" className="btn small" onClick={() => void handlePickDir()}>
+                    换目录
+                  </button>
+                  <button
+                    type="button"
+                    className={watching ? "btn small primary" : "btn small"}
+                    onClick={() => void handleToggleWatch()}
+                  >
+                    {watching ? "停止" : "开始监听"}
+                  </button>
+                </>
+              ))}
+
+            {inputMode === "paste" && (
+              <>
+                <button type="button" className="btn small primary" onClick={() => void handlePasteClick()}>
+                  粘贴截图 (Ctrl+V)
+                </button>
+                <span className="muted small">或直接将图片拖入下方棋盘区域</span>
+              </>
+            )}
           </div>
-          <button
-            type="button"
-            className={sharing ? "btn small primary" : "btn small"}
-            onClick={() => void handleToggleShare()}
-            title="选择游戏窗口或屏幕共享，画面出现新棋盘时自动识别（纯前端像素分析，不碰进程与键鼠）"
-          >
-            {sharing ? "停止共享" : "实时共享"}
-          </button>
-          <button type="button" className="btn small" onClick={() => void handlePasteClick()}>
-            粘贴截图 (Ctrl+V)
-          </button>
-          <button type="button" className="btn small" onClick={() => void handleOpenOverlay()}>
+
+          <button type="button" className="btn small cixin-overlay-btn" onClick={() => void handleOpenOverlay()}>
             置顶悬浮窗
-          </button>
-          <button
-            type="button"
-            className={editMode ? "btn small primary" : "btn small"}
-            onClick={() => setEditMode((v) => !v)}
-            title="开启后点击棋格可手动修正 空/白/黑"
-          >
-            {editMode ? "纠错中（点格改子）" : "手动纠错"}
-          </button>
-          <button type="button" className="btn small" onClick={handleResetBoard}>
-            重置开局
           </button>
         </div>
 
@@ -834,7 +990,7 @@ function VisionPanel({ active }: { active: boolean }) {
                 const v = e.target.value as MapId | "";
                 setCurrentLocation(v ? { mapId: v, source: "manual" } : null);
               }}
-              title="连续截图时会自动根据新落白子反推你刚去的地图，也可手动指定"
+              title="连续识图时会自动根据左上角坐标或新落白子反推你刚去的地图，也可手动指定"
             >
               <option value="">自动/未知</option>
               {MAP_ORDER.map((id) => (
@@ -844,18 +1000,112 @@ function VisionPanel({ active }: { active: boolean }) {
               ))}
             </select>
           </label>
-          <span className="cixin-score-pill">
-            <span>{statusMsg}</span>
-            <span>
-              白 {engineResult.counts.white} : 黑 {engineResult.counts.black}
+          <div className="cixin-prefs-right">
+            <button
+              type="button"
+              className={editMode ? "btn small primary" : "btn small"}
+              onClick={() => setEditMode((v) => !v)}
+              title="开启后点击棋格可手动修正 空/白/黑"
+            >
+              {editMode ? "纠错中" : "手动纠错"}
+            </button>
+            <button type="button" className="btn small" onClick={handleResetBoard}>
+              重置开局
+            </button>
+            <span className="cixin-score-pill" title={statusMsg}>
+              <span>
+                白 {engineResult.counts.white} : 黑 {engineResult.counts.black}
+              </span>
             </span>
-          </span>
+          </div>
         </div>
 
         <div className="cixin-safety-note">
-          安全提示：仅作纯视觉参考（退出慈心工具即自动停止监听），请保持全程真人手动点击与跑图，切勿搭配连点器、鼠标宏或同步器使用。
+          安全提示：仅作纯视觉参考（退出慈心工具即自动停止捕获与监听），请保持全程真人手动点击与跑图，切勿搭配连点器、鼠标宏或同步器使用。
         </div>
       </section>
+
+      {pickerOpen && (
+        <Modal
+          title="选择要识别的画面"
+          width={680}
+          onClose={() => setPickerOpen(false)}
+          footer={
+            <>
+              <button type="button" className="btn" onClick={() => setPickerOpen(false)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={!pickerSelectedId}
+                onClick={() => void handleConfirmPicker()}
+              >
+                开始实时识别
+              </button>
+            </>
+          }
+        >
+          <div className="cixin-picker-head">
+            <SegmentedControl
+              layoutId="cixin-capture-kind"
+              options={PICKER_KIND_OPTIONS}
+              value={pickerKind}
+              onChange={(k) => {
+                setPickerKind(k);
+                const first = pickerSources.find((s) => s.kind === k);
+                if (first) setPickerSelectedId(first.id);
+              }}
+            />
+            <button
+              type="button"
+              className="btn small"
+              disabled={pickerLoading}
+              onClick={() => void refreshCaptureSources()}
+            >
+              {pickerLoading ? "刷新中..." : "刷新列表"}
+            </button>
+          </div>
+          <div className="cixin-picker-grid">
+            {pickerSources
+              .filter((s) => s.kind === pickerKind)
+              .map((src) => (
+                <button
+                  key={src.id}
+                  type="button"
+                  className={
+                    pickerSelectedId === src.id ? "cixin-picker-card active" : "cixin-picker-card"
+                  }
+                  onClick={() => setPickerSelectedId(src.id)}
+                  onDoubleClick={() => {
+                    setPickerSelectedId(src.id);
+                    setPickerOpen(false);
+                    void startNativeCapture(src);
+                  }}
+                >
+                  <div className="cixin-picker-thumb">
+                    {src.thumbBase64 ? (
+                      <img src={`data:image/bmp;base64,${src.thumbBase64}`} alt={src.title} />
+                    ) : (
+                      <span className="muted small">无预览图</span>
+                    )}
+                  </div>
+                  <div className="cixin-picker-title" title={src.title}>
+                    {src.title}
+                  </div>
+                  <div className="cixin-picker-meta">
+                    {src.width} × {src.height}
+                  </div>
+                </button>
+              ))}
+            {!pickerLoading && pickerSources.filter((s) => s.kind === pickerKind).length === 0 && (
+              <div className="muted small cixin-picker-empty">
+                未找到可用的{pickerKind === "window" ? "窗口" : "屏幕"}，请确认目标窗口未最小化后点「刷新列表」。
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
 
       <div className="cixin-layout">
         <section className="card cixin-board-card" data-tauri-drag-region="false">
