@@ -1,4 +1,4 @@
-import type { ZhuaguiPetStatsFile } from "./zhuaguiCombat";
+import type { UnitProfile, ZhuaguiPetStatsFile } from "./zhuaguiCombat";
 import {
   DEFAULT_MOON_MAPS,
   GHOST_ARCHETYPES,
@@ -49,6 +49,12 @@ export interface ZhuaguiPrefs {
   moonMaps: ZhuaguiMapId[];
   /** 是否允许低置信度时异步调用现有 AI 供应商辅助校准 */
   aiAssistEnabled: boolean;
+  /** 是否在低置信度/标记不准时保存裁剪小图样本 */
+  autoSaveSamples: boolean;
+  /** 是否在 OCR 检测到战斗画面文本时按防串台门控采集伤害统计 */
+  combatCaptureEnabled: boolean;
+  /** 队内角色与召唤兽档案（用于精确名称锚定防串台） */
+  unitProfiles: UnitProfile[];
   /** 截图目录（可与慈心渡鬼共用） */
   watchDirs: string[];
   /** 任务追踪栏裁剪区域（相对游戏画面宽高 0~1） */
@@ -58,6 +64,9 @@ export interface ZhuaguiPrefs {
 export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
   moonMaps: [...DEFAULT_MOON_MAPS],
   aiAssistEnabled: false,
+  autoSaveSamples: true,
+  combatCaptureEnabled: true,
+  unitProfiles: [],
   watchDirs: [],
   cropRect: { x: 0.72, y: 0.16, w: 0.27, h: 0.34 },
 };
@@ -146,9 +155,18 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
             h: Math.max(0.05, Math.min(1, cr.h)),
           }
         : DEFAULT_ZHUAGUI_PREFS.cropRect;
+    const unitProfiles = Array.isArray(p.unitProfiles)
+      ? p.unitProfiles.filter(
+          (u): u is UnitProfile =>
+            Boolean(u && typeof u.unitId === "string" && typeof u.displayName === "string" && u.displayName.trim()),
+        )
+      : [];
     return {
       moonMaps,
       aiAssistEnabled: typeof p.aiAssistEnabled === "boolean" ? p.aiAssistEnabled : false,
+      autoSaveSamples: typeof p.autoSaveSamples === "boolean" ? p.autoSaveSamples : true,
+      combatCaptureEnabled: typeof p.combatCaptureEnabled === "boolean" ? p.combatCaptureEnabled : true,
+      unitProfiles,
       watchDirs,
       cropRect,
     };

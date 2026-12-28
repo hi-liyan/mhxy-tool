@@ -349,6 +349,152 @@ export function computePetBucketSummary(bucket: PetBucketRaw): PetBucketSummary 
   };
 }
 
+export interface ParsedCombatHit {
+  unitId: string;
+  displayName: string;
+  role: "char" | "pet";
+  damageType: DamageType;
+  damage?: number;
+  isCrit: boolean;
+  isMiss: boolean;
+  score: number;
+  rawLine: string;
+}
+
+export interface RejectedCombatHit {
+  reason: RejectReason;
+  rawLine: string;
+  topScore: number;
+  margin: number;
+}
+
+export interface CombatExtractResult {
+  isCombatFrame: boolean;
+  round: number | null;
+  accepted: ParsedCombatHit[];
+  rejected: RejectedCombatHit[];
+}
+
+function diceSimilarity(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (a.includes(b) || b.includes(a)) {
+    return Math.min(a.length, b.length) / Math.max(a.length, b.length);
+  }
+  const setA = new Set(a);
+  let common = 0;
+  for (const ch of b) if (setA.has(ch)) common += 1;
+  return (2 * common) / (a.length + b.length);
+}
+
+/**
+ * 从战斗画面 OCR 文本中按「精确率优先 + 4道防串台硬防线」提取单位伤害。
+ * 宁可拒识记入 rejected（供 zhuagui_events.jsonl 落盘），绝不把 A 的伤害混给 B。
+ */
+export function extractCombatHitsFromOcrText(
+  rawText: string,
+  units: readonly UnitProfile[],
+  alreadyAssignedIds = new Set<string>(),
+): CombatExtractResult {
+  const cleaned = rawText.replace(/\r/g, "").trim();
+  const roundMatch = cleaned.match(/第?\s*(\d{1,2})\s*回合/);
+  const round = roundMatch ? Number(roundMatch[1]) : null;
+  const isCombatFrame = Boolean(round !== null || /暴击|必杀|法爆|闪避|躲避|Miss|伤害|造成/.test(cleaned));
+
+  if (!cleaned || units.length === 0 || !isCombatFrame) {
+    return { isCombatFrame, round, accepted: [], rejected: [] };
+  }
+
+  // 检测配置库本身是否存在重名单位
+  const nameCounts = new Map<string, number>();
+  for (const u of units) {
+    const k = u.displayName.trim();
+    nameCounts.set(k, (nameCounts.get(k) ?? 0) + 1);
+  }
+
+  const lines = cleaned
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter((l) => l.length >= 3);
+
+  const accepted: ParsedCombatHit[] = [];
+  const rejected: RejectedCombatHit[] = [];
+
+  for (const line of lines) {
+    const isMiss = /闪避|躲避|Miss|未命中/i.test(line);
+    const dmgMatch = line.match(/(-?\d{2,6})/);
+    const dmg = dmgMatch ? Math.abs(Number(dmgMatch[1])) : undefined;
+    if (!isMiss && (!dmg || dmg < 50 || dmg > 300_000)) continue;
+
+    const isCrit = /暴击|必杀|法爆/.test(line);
+    const observedType: DamageType = /法术|法爆|群秒|须弥/.test(line)
+      ? "magic"
+      : /固伤|固定/.test(line)
+        ? "fixed"
+        : /物理|必杀|连击|横扫/.test(line)
+          ? "physical"
+          : "unknown";
+
+    const candidates: UnitCandidate[] = [];
+    for (const u of units) {
+      const names = [u.displayName, ...(u.aliases ?? [])];
+      let best = 0;
+      for (const n of names) {
+        const trimmed = n.trim();
+        if (!trimmed) continue;
+        if (line.includes(trimmed)) {
+          best = Math.max(best, 0.96);
+        } else {
+          // 取前缀片段做相似度比对
+          const tokens = line.split(/[\s:：,，()（）]+/);
+          for (const tk of tokens) {
+            if (tk.length >= 2) best = Math.max(best, diceSimilarity(tk, trimmed));
+          }
+        }
+      }
+      if (best > 0.35) candidates.push({ unitId: u.unitId, score: best });
+    }
+
+    const topUnit = candidates.length > 0 ? units.find((u) => u.unitId === [...candidates].sort((a, b) => b.score - a.score)[0].unitId) : undefined;
+    const dupDetected = topUnit ? (nameCounts.get(topUnit.displayName.trim()) ?? 0) > 1 : false;
+
+    const res = assignUnitStrict({
+      candidates,
+      alreadyAssignedIds,
+      expectedDamageType: topUnit?.damageType,
+      observedDamageType: observedType,
+      duplicateNameDetected: dupDetected,
+    });
+
+    if (res.accepted && res.unitId) {
+      const matched = units.find((u) => u.unitId === res.unitId);
+      if (matched) {
+        alreadyAssignedIds.add(matched.unitId);
+        accepted.push({
+          unitId: matched.unitId,
+          displayName: matched.displayName,
+          role: matched.role,
+          damageType: matched.damageType,
+          damage: dmg,
+          isCrit,
+          isMiss,
+          score: res.topScore,
+          rawLine: line,
+        });
+      }
+    } else if (res.reason) {
+      rejected.push({
+        reason: res.reason,
+        rawLine: line,
+        topScore: res.topScore,
+        margin: res.margin,
+      });
+    }
+  }
+
+  return { isCombatFrame, round, accepted, rejected };
+}
+
 /**
  * 导出脱敏 AI 离线分析包：将真实单位名替换为代号，保留全部统计分布、拒识率与 OCR 经验状态。
  */

@@ -5,6 +5,10 @@ import {
   EMPTY_PET_STATS_FILE,
   buildAnonymizedAiBundle,
   computePetBucketSummary,
+  extractCombatHitsFromOcrText,
+  recordPetHit,
+  type DamageType,
+  type UnitProfile,
   type ZhuaguiPetStatsFile,
 } from "./zhuaguiCombat";
 import { CIXIN_EV } from "./cixinSync";
@@ -77,7 +81,9 @@ export function ZhuaguiTool() {
   const [ocrProfile, setOcrProfile] = useState<ZhuaguiOcrProfile>(DEFAULT_OCR_PROFILE);
   const [petStats, setPetStats] = useState<ZhuaguiPetStatsFile>(EMPTY_PET_STATS_FILE);
   const [samplesStats, setSamplesStats] = useState<ZhuaguiSamplesStats>({ count: 0, totalBytes: 0, dir: "" });
-  const [autoSaveSamples, setAutoSaveSamples] = useState(true);
+  const [newUnitName, setNewUnitName] = useState("");
+  const [newUnitRole, setNewUnitRole] = useState<"char" | "pet">("pet");
+  const [newUnitType, setNewUnitType] = useState<DamageType>("magic");
 
   // 捕获与悬浮窗状态
   const [overlayOpen, setOverlayOpen] = useState(false);
@@ -109,6 +115,9 @@ export function ZhuaguiTool() {
   const shareTimerRef = useRef<number | null>(null);
   const activeSourceRef = useRef<CixinCaptureSource | null>(null);
   const activeObsSceneRef = useRef<string | null>(null);
+  const lastSourceRef = useRef<CixinCaptureSource | null>(null);
+  const lastObsSceneRef = useRef<string | null>(null);
+  const lastCaptureKindRef = useRef<"window" | "obs" | "watch" | null>(null);
   const obsClientRef = useRef<ObsWsClient | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -120,7 +129,14 @@ export function ZhuaguiTool() {
   const lastAiRawRef = useRef("");
   const skippedCountRef = useRef(0);
   const skippedFlushAtRef = useRef(Date.now());
+  const sampleSeqRef = useRef(0);
   const sessionIdRef = useRef(`zg-${Date.now()}`);
+  const combatAssignedRef = useRef<Set<string>>(new Set());
+  const logEntriesRef = useRef(logEntries);
+  logEntriesRef.current = logEntries;
+  const petStatsRef = useRef(petStats);
+  petStatsRef.current = petStats;
+  const logWriteQueueRef = useRef(Promise.resolve());
   const ocrProfileRef = useRef(ocrProfile);
   ocrProfileRef.current = ocrProfile;
   const prefsRef = useRef(prefs);
@@ -186,17 +202,35 @@ export function ZhuaguiTool() {
   }, [prefs]);
 
   const persistLog = useCallback(
-    async (entries: ZhuaguiLogEntry[]) => {
+    (entries: ZhuaguiLogEntry[]): Promise<boolean> => {
+      logEntriesRef.current = entries;
       setLogEntries(entries);
-      if (!logReady) return;
-      try {
-        const file: ZhuaguiLogFile = { version: 1, entries };
-        await zhuagui.saveLog(JSON.stringify(file));
-      } catch (e) {
-        toast(`保存抓鬼日志失败：${String(e)}`, "err");
-      }
+      if (!logReady) return Promise.resolve(false);
+      const task = logWriteQueueRef.current.then(async () => {
+        try {
+          const file: ZhuaguiLogFile = { version: 1, entries: logEntriesRef.current };
+          await zhuagui.saveLog(JSON.stringify(file));
+        } catch (e) {
+          toast(`保存抓鬼日志失败：${String(e)}`, "err");
+        }
+      });
+      logWriteQueueRef.current = task;
+      return task.then(() => true);
     },
     [logReady, toast],
+  );
+
+  const persistPetStats = useCallback(
+    async (next: ZhuaguiPetStatsFile) => {
+      petStatsRef.current = next;
+      setPetStats(next);
+      try {
+        await zhuagui.savePetStats(JSON.stringify(next));
+      } catch (e) {
+        toast(`保存召唤兽档案失败：${String(e)}`, "err");
+      }
+    },
+    [toast],
   );
 
   const persistProfile = useCallback(
@@ -229,7 +263,8 @@ export function ZhuaguiTool() {
   const saveCropSample = useCallback(
     async (tag: string, dataUrl: string, meta: Record<string, unknown>) => {
       try {
-        const id = `${Date.now()}_${tag}`;
+        sampleSeqRef.current += 1;
+        const id = `${Date.now()}_${sampleSeqRef.current}_${tag}`;
         const saved = await zhuagui.saveSample(id, dataUrl, meta);
         if (saved) {
           const ss = await zhuagui.samplesStats();
@@ -261,7 +296,14 @@ export function ZhuaguiTool() {
         moonMaps: prefs.moonMaps,
         watching,
         sharing,
-        canToggleCapture: Boolean(activeSourceRef.current || prefs.watchDirs.length > 0),
+        canToggleCapture: Boolean(
+          activeSourceRef.current ||
+            activeObsSceneRef.current ||
+            lastSourceRef.current ||
+            lastObsSceneRef.current ||
+            mediaStreamRef.current ||
+            prefs.watchDirs.length > 0,
+        ),
         hourCount: stats.hourCount,
         hourEyes: stats.hourEyes,
         lastEntry: logEntries[0] ?? null,
@@ -318,11 +360,18 @@ export function ZhuaguiTool() {
       };
       if (kind === "small") setSmallGhost(null);
       else setBigGhost(null);
-      void persistLog([entry, ...logEntries].slice(0, 2000));
+      combatAssignedRef.current.clear();
+      const nextLogs = [entry, ...logEntriesRef.current].slice(0, 2000);
+      void persistLog(nextLogs).then((persisted) => {
+        if (persisted) {
+          toast(`已记录：${ZHUAGUI_MAPS[current.mapId].name}（${formatDuration(durationSec)}）`);
+        } else {
+          toast(`日志尚未就绪，仅本次展示未落盘：${ZHUAGUI_MAPS[current.mapId].name}`, "err");
+        }
+      });
       setStatusText(`已记录 ${kind === "small" ? "小鬼" : "大鬼"} · ${ZHUAGUI_MAPS[current.mapId].name}`);
-      toast(`已记录：${ZHUAGUI_MAPS[current.mapId].name}（${formatDuration(durationSec)}）`);
     },
-    [logEntries, persistLog, toast],
+    [persistLog, toast],
   );
 
   // 6. OCR 图像识别入口（含像素差异过滤与跨帧防抖）
@@ -457,7 +506,7 @@ export function ZhuaguiTool() {
           needAi,
         });
         let sampleFile: string | null = null;
-        if (needAi && autoSaveSamples && zhuagui.available && text.trim()) {
+        if (needAi && prefsRef.current.autoSaveSamples && zhuagui.available && text.trim()) {
           sampleFile = await saveCropSample("ocr_low", previewDataUrl, {
             rawText: text,
             confidence: primary.confidence,
@@ -480,6 +529,58 @@ export function ZhuaguiTool() {
             applied += 1;
           }
         }
+        // 战斗伤害采集管线（按精确率优先 + 4 道防串台硬防线）
+        if (prefsRef.current.combatCaptureEnabled && prefsRef.current.unitProfiles.length > 0 && text.trim()) {
+          const combatRes = extractCombatHitsFromOcrText(text, prefsRef.current.unitProfiles, combatAssignedRef.current);
+          if (combatRes.isCombatFrame) {
+            if (combatRes.round === 1) combatAssignedRef.current.clear();
+            const activeArch = smallRef.current?.archetype ?? bigRef.current?.archetype ?? "unknown";
+            let nextPetFile = petStatsRef.current;
+            let petChanged = false;
+            for (const hit of combatRes.accepted) {
+              const res = recordPetHit(nextPetFile, {
+                petId: hit.unitId,
+                displayName: hit.displayName,
+                role: hit.role,
+                damageType: hit.damageType,
+                archetypeKey: activeArch,
+                damage: hit.damage,
+                isCrit: hit.isCrit,
+                isMiss: hit.isMiss,
+              });
+              nextPetFile = res.file;
+              petChanged = true;
+              emitEvent(
+                res.droppedAsOutlier ? "outlier_dropped" : "combat_damage_hit",
+                {
+                  unitId: hit.unitId,
+                  damage: hit.damage,
+                  isCrit: hit.isCrit,
+                  isMiss: hit.isMiss,
+                  score: hit.score,
+                  archetype: activeArch,
+                  rawLine: hit.rawLine,
+                },
+                "combat",
+              );
+            }
+            for (const rej of combatRes.rejected) {
+              emitEvent(
+                "combat_hit_rejected",
+                {
+                  reason: rej.reason,
+                  topScore: rej.topScore,
+                  margin: rej.margin,
+                  rawLine: rej.rawLine,
+                },
+                "combat",
+              );
+            }
+            if (petChanged) {
+              void persistPetStats(nextPetFile);
+            }
+          }
+        }
         if (needAi && prefsRef.current.aiAssistEnabled && text.trim()) {
           // 异步旁路 AI 校准，不阻塞本地流程
           void runAiCalibration(previewDataUrl, text, false);
@@ -492,7 +593,7 @@ export function ZhuaguiTool() {
         ocrBusyRef.current = false;
       }
     },
-    [applyParsedTask, autoSaveSamples, emitEvent, runAiCalibration, saveCropSample, toast],
+    [applyParsedTask, emitEvent, persistPetStats, runAiCalibration, saveCropSample, toast],
   );
 
   // 7. 实时共享（桌面端复用 cixin_capture；浏览器降级 getDisplayMedia）
@@ -504,6 +605,9 @@ export function ZhuaguiTool() {
     if (mediaStreamRef.current) {
       for (const track of mediaStreamRef.current.getTracks()) track.stop();
       mediaStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
     }
     activeSourceRef.current = null;
     activeObsSceneRef.current = null;
@@ -546,12 +650,14 @@ export function ZhuaguiTool() {
     } catch {
       // 忽略单帧失败
     }
-  }, [runOcrOnDataUrl]);
+  }, [runOcrOnDataUrl, stopShare, toast]);
 
   const startNativeCapture = useCallback(
     (source: CixinCaptureSource) => {
       stopShare(true);
       activeSourceRef.current = source;
+      lastSourceRef.current = source;
+      lastCaptureKindRef.current = "window";
       lastSigRef.current = "";
       setSharing(true);
       setPickerOpen(false);
@@ -625,18 +731,23 @@ export function ZhuaguiTool() {
     }
   }
 
-  function startObsCapture(sceneName: string) {
-    stopShare(true);
-    activeObsSceneRef.current = sceneName;
-    lastSigRef.current = "";
-    setSharing(true);
-    setPickerOpen(false);
-    setStatusText(`OBS 实时共享中：${sceneName}`);
-    void captureOneFrame();
-    shareTimerRef.current = window.setInterval(() => {
+  const startObsCapture = useCallback(
+    (sceneName: string) => {
+      stopShare(true);
+      activeObsSceneRef.current = sceneName;
+      lastObsSceneRef.current = sceneName;
+      lastCaptureKindRef.current = "obs";
+      lastSigRef.current = "";
+      setSharing(true);
+      setPickerOpen(false);
+      setStatusText(`OBS 实时共享中：${sceneName}`);
       void captureOneFrame();
-    }, 1500);
-  }
+      shareTimerRef.current = window.setInterval(() => {
+        void captureOneFrame();
+      }, 1500);
+    },
+    [captureOneFrame, stopShare],
+  );
 
   // 8. 截图目录监听（复用 cixin_watcher）
   const toggleWatchDirs = useCallback(async () => {
@@ -660,6 +771,7 @@ export function ZhuaguiTool() {
     }
     try {
       await cixin.startWatch(dirs);
+      lastCaptureKindRef.current = "watch";
       setWatching(true);
       setStatusText(`监听截图目录中：${dirs.join("、")}`);
     } catch (e) {
@@ -709,8 +821,17 @@ export function ZhuaguiTool() {
     const unEye = listen<GhostKind>(ZHUAGUI_EV.markEye, (ev) => handleMarkEye(ev.payload));
     const unDone = listen<GhostKind>(ZHUAGUI_EV.markDone, (ev) => handleMarkDone(ev.payload));
     const unToggle = listen(ZHUAGUI_EV.toggleCapture, () => {
-      if (sharing) stopShare();
-      else if (watching) void toggleWatchDirs();
+      if (sharing) {
+        stopShare();
+      } else if (watching) {
+        void toggleWatchDirs();
+      } else if (lastCaptureKindRef.current === "obs" && lastObsSceneRef.current && obsClientRef.current?.isOpen) {
+        startObsCapture(lastObsSceneRef.current);
+      } else if (lastCaptureKindRef.current === "window" && lastSourceRef.current) {
+        startNativeCapture(lastSourceRef.current);
+      } else if (prefsRef.current.watchDirs.length > 0) {
+        void toggleWatchDirs();
+      }
     });
     const unClosed = listen(ZHUAGUI_EV.overlayClosed, () => setOverlayOpen(false));
     return () => {
@@ -720,7 +841,7 @@ export function ZhuaguiTool() {
       void unToggle.then((fn) => fn());
       void unClosed.then((fn) => fn());
     };
-  }, [handleMarkDone, handleMarkEye, pushOverlay, sharing, stopShare, toggleWatchDirs, watching]);
+  }, [handleMarkDone, handleMarkEye, pushOverlay, sharing, startNativeCapture, startObsCapture, stopShare, toggleWatchDirs, watching]);
 
   useEffect(() => {
     return () => {
@@ -1071,10 +1192,18 @@ export function ZhuaguiTool() {
               <label className="zg-check">
                 <input
                   type="checkbox"
-                  checked={autoSaveSamples}
-                  onChange={(e) => setAutoSaveSamples(e.target.checked)}
+                  checked={prefs.autoSaveSamples}
+                  onChange={(e) => setPrefs((p) => ({ ...p, autoSaveSamples: e.target.checked }))}
                 />
                 <span>低置信度 / 标记不准时保存裁剪小图</span>
+              </label>
+              <label className="zg-check">
+                <input
+                  type="checkbox"
+                  checked={prefs.combatCaptureEnabled}
+                  onChange={(e) => setPrefs((p) => ({ ...p, combatCaptureEnabled: e.target.checked }))}
+                />
+                <span>启用战斗伤害采集（防串台门控）</span>
               </label>
               <span className="muted">
                 样本 {samplesStats.count} 张（{(samplesStats.totalBytes / 1024 / 1024).toFixed(1)} MB / 上限 100 MB）
@@ -1092,6 +1221,64 @@ export function ZhuaguiTool() {
               <button type="button" className="btn sm" onClick={handleExportAiBundle}>
                 导出 AI 分析包
               </button>
+            </div>
+          </div>
+          <div className="zg-settings-row">
+            <span className="zg-settings-label">队内单位档案：</span>
+            <div className="zg-crop-box">
+              <div className="zg-inline-controls">
+                <input
+                  type="text"
+                  placeholder="单位简称（如 须弥画魂-1）"
+                  value={newUnitName}
+                  onChange={(e) => setNewUnitName(e.target.value)}
+                />
+                <select value={newUnitRole} onChange={(e) => setNewUnitRole(e.target.value as "char" | "pet")}>
+                  <option value="pet">召唤兽</option>
+                  <option value="char">角色</option>
+                </select>
+                <select value={newUnitType} onChange={(e) => setNewUnitType(e.target.value as DamageType)}>
+                  <option value="magic">法术</option>
+                  <option value="physical">物理</option>
+                  <option value="fixed">固伤</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => {
+                    const name = newUnitName.trim();
+                    if (!name) return;
+                    const profile: UnitProfile = {
+                      unitId: `u-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                      displayName: name,
+                      role: newUnitRole,
+                      damageType: newUnitType,
+                    };
+                    setPrefs((p) => ({ ...p, unitProfiles: [...p.unitProfiles, profile] }));
+                    setNewUnitName("");
+                    toast(`已添加单位档案：${name}`);
+                  }}
+                >
+                  + 添加单位
+                </button>
+              </div>
+              {prefs.unitProfiles.length > 0 && (
+                <div className="zg-chip-group">
+                  {prefs.unitProfiles.map((u) => (
+                    <button
+                      key={u.unitId}
+                      type="button"
+                      className="zg-chip on"
+                      title="点击移除"
+                      onClick={() =>
+                        setPrefs((p) => ({ ...p, unitProfiles: p.unitProfiles.filter((x) => x.unitId !== u.unitId) }))
+                      }
+                    >
+                      {u.role === "pet" ? "宠" : "角"} · {u.displayName} ({u.damageType === "magic" ? "法" : u.damageType === "physical" ? "物" : "固"}) ×
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
           <div className="zg-settings-row">
@@ -1263,7 +1450,7 @@ export function ZhuaguiTool() {
                     const next = markRuleFlagged(ocrProfile, ocrDebug.rawMapToken);
                     void persistProfile(next);
                     emitEvent("user_flag_bad", { rawText: ocrDebug.raw, rawMapToken: ocrDebug.rawMapToken, conf: ocrDebug.conf });
-                    if (autoSaveSamples && zhuagui.available) {
+                    if (prefsRef.current.autoSaveSamples && zhuagui.available) {
                       void saveCropSample("user_flag_bad", ocrDebug.preview, {
                         rawText: ocrDebug.raw,
                         rawMapToken: ocrDebug.rawMapToken,

@@ -9,7 +9,17 @@ use serde::Serialize;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 use tauri::AppHandle;
+
+static ZHUAGUI_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn io_guard() -> std::sync::MutexGuard<'static, ()> {
+    ZHUAGUI_IO_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
 
 const LOG_FILE: &str = "zhuagui_log.json";
 const OCR_PROFILE_FILE: &str = "zhuagui_ocr_profile.json";
@@ -142,12 +152,12 @@ fn read_json_optional(path: &Path, label: &str) -> Result<Option<String>, String
         .map_err(|e| format!("读取{label}失败: {e}"))
 }
 
-fn write_json_atomic(path: &Path, json: &str, label: &str) -> Result<(), String> {
+fn write_bytes_atomic(path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建数据目录失败: {e}"))?;
     }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json.as_bytes()).map_err(|e| format!("写入{label}临时文件失败: {e}"))?;
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&tmp, bytes).map_err(|e| format!("写入{label}临时文件失败: {e}"))?;
     // Windows 下 rename 到已存在文件可能失败，先尝试直接 rename，失败时先删旧文件再 rename
     if fs::rename(&tmp, path).is_err() {
         if path.exists() {
@@ -156,6 +166,10 @@ fn write_json_atomic(path: &Path, json: &str, label: &str) -> Result<(), String>
         fs::rename(&tmp, path).map_err(|e| format!("保存{label}失败: {e}"))?;
     }
     Ok(())
+}
+
+fn write_json_atomic(path: &Path, json: &str, label: &str) -> Result<(), String> {
+    write_bytes_atomic(path, json.as_bytes(), label)
 }
 
 /// 读取抓鬼日志文件（不存在返回 None；读取失败返回错误以免覆盖）。
@@ -168,6 +182,7 @@ pub fn zhuagui_load_log(app: AppHandle) -> Result<Option<String>, String> {
 /// 原子写入抓鬼日志。
 #[tauri::command]
 pub fn zhuagui_save_log(app: AppHandle, json: String) -> Result<(), String> {
+    let _g = io_guard();
     let path = crate::data_dir(&app)?.join(LOG_FILE);
     write_json_atomic(&path, &json, "抓鬼日志")
 }
@@ -182,6 +197,7 @@ pub fn zhuagui_load_ocr_profile(app: AppHandle) -> Result<Option<String>, String
 /// 原子写入本地离线 OCR 经验沉淀文件。
 #[tauri::command]
 pub fn zhuagui_save_ocr_profile(app: AppHandle, json: String) -> Result<(), String> {
+    let _g = io_guard();
     let path = crate::data_dir(&app)?.join(OCR_PROFILE_FILE);
     write_json_atomic(&path, &json, "抓鬼 OCR 经验文件")
 }
@@ -196,6 +212,7 @@ pub fn zhuagui_load_pet_stats(app: AppHandle) -> Result<Option<String>, String> 
 /// 原子写入召唤兽长期伤害分桶档案。
 #[tauri::command]
 pub fn zhuagui_save_pet_stats(app: AppHandle, json: String) -> Result<(), String> {
+    let _g = io_guard();
     let path = crate::data_dir(&app)?.join(PET_STATS_FILE);
     write_json_atomic(&path, &json, "召唤兽抓鬼伤害档案")
 }
@@ -203,6 +220,7 @@ pub fn zhuagui_save_pet_stats(app: AppHandle, json: String) -> Result<(), String
 /// 追加写入一条全量诊断事件到 `zhuagui_events.jsonl`（单文件达 20MB 自动滚动）。
 #[tauri::command]
 pub fn zhuagui_append_event(app: AppHandle, line: String) -> Result<(), String> {
+    let _g = io_guard();
     let path = crate::data_dir(&app)?.join(EVENTS_FILE);
     append_jsonl_line(&path, &line)
 }
@@ -215,6 +233,7 @@ pub fn zhuagui_save_sample(
     image_data_url: String,
     meta_json: String,
 ) -> Result<String, String> {
+    let _g = io_guard();
     let safe_id: String = sample_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
@@ -235,9 +254,9 @@ pub fn zhuagui_save_sample(
         .decode(b64)
         .map_err(|e| format!("解码样本图片失败: {e}"))?;
     let png_path = dir.join(format!("{safe_id}.png"));
-    fs::write(&png_path, &bytes).map_err(|e| format!("保存样本图片失败: {e}"))?;
+    write_bytes_atomic(&png_path, &bytes, "样本图片")?;
     let meta_path = dir.join(format!("{safe_id}.json"));
-    fs::write(&meta_path, meta_json.as_bytes()).map_err(|e| format!("保存样本元数据失败: {e}"))?;
+    write_bytes_atomic(&meta_path, meta_json.as_bytes(), "样本元数据")?;
 
     prune_samples_dir(&dir)?;
     Ok(format!("{SAMPLES_DIR}/{safe_id}.png"))
@@ -253,6 +272,7 @@ pub fn zhuagui_samples_stats(app: AppHandle) -> Result<SamplesStats, String> {
 /// 一键清空本地样本库。
 #[tauri::command]
 pub fn zhuagui_clear_samples(app: AppHandle) -> Result<(), String> {
+    let _g = io_guard();
     let dir = crate::data_dir(&app)?.join(SAMPLES_DIR);
     if dir.exists() {
         fs::remove_dir_all(&dir).map_err(|e| format!("清空样本目录失败: {e}"))?;
