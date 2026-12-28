@@ -3991,8 +3991,8 @@ nav button.active {
   flex-shrink: 0;
 }
 .cixin-watch-dot.on {
-  background: var(--green);
-  box-shadow: 0 0 0 3px var(--green-soft);
+  background: var(--gain);
+  box-shadow: 0 0 0 3px rgba(46, 125, 75, 0.18);
 }
 .cixin-prefs-row {
   display: flex;
@@ -4023,9 +4023,9 @@ nav button.active {
 .cixin-safety-note {
   font-size: 12px;
   color: var(--red-deep);
-  background: var(--red-soft);
+  background: rgba(184, 50, 42, 0.1);
   border: 1px solid var(--line);
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-sm);
   padding: 6px 10px;
   line-height: 1.45;
 }
@@ -4085,7 +4085,7 @@ nav button.active {
   width: 100%;
   text-align: left;
   padding: 7px 10px;
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   background: var(--input);
   cursor: pointer;
@@ -4094,7 +4094,7 @@ nav button.active {
 .cixin-rec-item:hover,
 .cixin-rec-item.active {
   border-color: var(--red);
-  background: var(--red-soft);
+  background: rgba(184, 50, 42, 0.1);
 }
 .cixin-rec-rank {
   display: inline-flex;
@@ -4238,7 +4238,7 @@ nav button.active {
 .quick-pad-top {
   padding: 5px 7px;
   border-radius: 6px;
-  background: var(--red-soft);
+  background: rgba(184, 50, 42, 0.1);
   border: 1px solid var(--red);
 }
 .quick-pad-top-title {

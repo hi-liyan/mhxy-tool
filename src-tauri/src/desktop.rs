@@ -125,7 +125,7 @@ pub fn main_toggle(app: AppHandle) {
 
 /// 打开置顶不抢焦点的独立悬浮小窗（随手便签）
 #[tauri::command]
-pub fn cixin_overlay_show(app: AppHandle) -> Res<()> {
+pub async fn cixin_overlay_show(app: AppHandle) -> Res<()> {
     if let Some(win) = app.get_webview_window(QUICK_PAD) {
         win.show().map_err(err)?;
         return Ok(());
@@ -142,13 +142,14 @@ pub fn cixin_overlay_show(app: AppHandle) -> Res<()> {
     .always_on_top(true)
     .skip_taskbar(true)
     .focused(false)
+    .initialization_script("window.__QUICK_PAD__ = true;")
     .build()
     .map_err(err)?;
     Ok(())
 }
 
 #[tauri::command]
-pub fn cixin_overlay_hide(app: AppHandle) -> Res<()> {
+pub async fn cixin_overlay_hide(app: AppHandle) -> Res<()> {
     if let Some(win) = app.get_webview_window(QUICK_PAD) {
         win.close().map_err(err)?;
     }

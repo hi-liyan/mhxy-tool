@@ -25,7 +25,9 @@ window.addEventListener(
   true,
 );
 
-const isQuickPad = new URLSearchParams(window.location.search).get("window") === "quick-pad";
+const isQuickPad =
+  Boolean((window as { __QUICK_PAD__?: boolean }).__QUICK_PAD__) ||
+  new URLSearchParams(window.location.search).get("window") === "quick-pad";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
