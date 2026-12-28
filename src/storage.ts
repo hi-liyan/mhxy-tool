@@ -754,6 +754,10 @@ export const cixin = {
     if (!inTauri) return { running: false, dirs: [] };
     return invoke<{ running: boolean; dirs: string[] }>("cixin_watch_status");
   },
+  readLatest: async (dirs: string[]): Promise<CixinWatcherImage> => {
+    requireTauri("读取最新截图");
+    return invoke<CixinWatcherImage>("cixin_read_latest", { dirs });
+  },
   openOverlay: async (): Promise<void> => {
     requireTauri("悬浮窗");
     return invoke<void>("cixin_overlay_show");

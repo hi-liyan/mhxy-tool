@@ -307,6 +307,54 @@ pub async fn cixin_watch_status(state: State<'_, WatcherState>) -> Result<WatchS
     }
 }
 
+/// 读取指定截图目录中最新修改的一张有效图片（非递归、只读）
+#[tauri::command]
+pub async fn cixin_read_latest(dirs: Vec<String>) -> Result<WatcherImagePayload, String> {
+    let mut resolved_strs = Vec::new();
+    for raw in dirs {
+        for item in resolve_screenshot_dirs(&raw)? {
+            if !resolved_strs.contains(&item) {
+                resolved_strs.push(item);
+            }
+        }
+    }
+    if resolved_strs.is_empty() {
+        return Err("请先指定至少一个有效的截图目录".into());
+    }
+
+    let mut newest: Option<(SystemTime, PathBuf)> = None;
+    for dir_str in &resolved_strs {
+        let Ok(entries) = fs::read_dir(dir_str) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() || !has_image_ext(&path) {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let Ok(mtime) = meta.modified() else {
+                continue;
+            };
+            if newest.as_ref().is_none_or(|(t, _)| mtime > *t) {
+                newest = Some((mtime, path));
+            }
+        }
+    }
+
+    let (_, latest_path) = newest.ok_or_else(|| "目标目录中暂无截图文件".to_string())?;
+    let bytes = fs::read(&latest_path).map_err(|e| format!("读取截图失败: {e}"))?;
+    let mime = detect_valid_image_mime(&bytes)
+        .ok_or_else(|| "最新截图文件格式无效或尚未写入完成".to_string())?;
+    Ok(WatcherImagePayload {
+        path: latest_path.display().to_string(),
+        mime: mime.to_string(),
+        data_base64: STANDARD.encode(&bytes),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

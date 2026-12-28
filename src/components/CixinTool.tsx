@@ -26,10 +26,10 @@ import {
 } from "./cixinSync";
 
 /**
- * 慈心渡鬼（善恶棋盘）攻略与自动识图推荐：
- * 1. 支持游戏截图目录只读监听 + Ctrl+V 粘贴/拖拽截图，纯本地识别 8×8 黑白棋盘并计算 Top 3 推荐落点；
- * 2. 点击任意格子可在「查看地图」与「手动纠错（空→白→黑）」间切换，推荐实时重算并同步至置顶悬浮小窗；
- * 3. 右侧 Canvas 联动绘制对应梦幻西游地图近似地形、坐标点与应对口诀。
+ * 慈心渡鬼（善恶棋盘）工具：
+ * 1. 「识图推荐」独立 Tab：只读监听截图目录 / 识别最新截图 / Ctrl+V 粘贴，输出 Top 3 推荐并联动右侧地图；
+ * 2. 「善恶棋盘位置图」独立 Tab：纯参考位置图（按地图 / 任务类型 / 落子权重 / 象限难度）；
+ * 3. 「活动流程与秘籍」Tab：活动流程、任务应对与奖励说明。
  */
 
 const SIZE = 8;
@@ -199,14 +199,19 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function BoardReference() {
-  const { toast } = useUi();
-  const [view, setView] = useState<ViewMode>("map");
-  const [selectedIdx, setSelectedIdx] = useState<number>(0);
-  const [activeLegend, setActiveLegend] = useState<string | null>(null);
-  const [hoverLegend, setHoverLegend] = useState<string | null>(null);
+function parseDirList(dirInput: string): string[] {
+  return dirInput
+    .split(/[;；\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
-  // 识图与推荐状态（仅存内存，不写记账文件）
+/**
+ * 独立 Tab：识图推荐（保持常驻挂载，切换其他 Tab 时不丢失当前盘面、监听与位置记忆）
+ */
+function VisionPanel({ active }: { active: boolean }) {
+  const { toast } = useUi();
+  const [selectedIdx, setSelectedIdx] = useState<number>(0);
   const [boardState, setBoardState] = useState<BoardState>(() => createInitialBoard());
   const [hasRecognized, setHasRecognized] = useState(false);
   const [editMode, setEditMode] = useState(false);
@@ -230,7 +235,6 @@ function BoardReference() {
     return m;
   }, [engineResult.recommendations]);
 
-  // 同步盘面到置顶悬浮小窗
   const pushOverlay = useCallback(
     (
       nextBoard: BoardState,
@@ -259,9 +263,8 @@ function BoardReference() {
     pushOverlay(boardState, strategy, prefs, watching, currentLocation, statusMsg);
   }, [boardState, strategy, prefs, watching, currentLocation, statusMsg, pushOverlay]);
 
-  // 识别图片通用入口（支持静默忽略非棋盘图）
   const processImageSource = useCallback(
-    async (source: Blob | string, silentIfNotBoard: boolean) => {
+    async (source: Blob | string, silentIfNotBoard: boolean, force = false) => {
       try {
         const res = await recognizeBoardFromSource(source);
         if (!res.found || !res.board) {
@@ -271,13 +274,13 @@ function BoardReference() {
           return;
         }
         const hash = res.board.join("");
-        if (hash === lastBoardHashRef.current) {
+        if (!force && hash === lastBoardHashRef.current) {
           setStatusMsg("盘面未变化（已复用当前推荐）");
           return;
         }
         lastBoardHashRef.current = hash;
         let nextLoc = currentLocation;
-        if (prevBoardRef.current) {
+        if (prevBoardRef.current && !force) {
           const inferred = inferLocationFromBoardDiff(prevBoardRef.current, res.board);
           if (inferred) {
             nextLoc = inferred;
@@ -306,8 +309,8 @@ function BoardReference() {
     [currentLocation, prefs, strategy, toast],
   );
 
-  // 全局粘贴监听（Ctrl+V）
   useEffect(() => {
+    if (!active) return;
     const onPaste = (ev: ClipboardEvent) => {
       const items = ev.clipboardData?.items;
       if (!items) return;
@@ -324,9 +327,8 @@ function BoardReference() {
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [processImageSource]);
+  }, [active, processImageSource]);
 
-  // 桌面端：接收目录监听图片、悬浮窗策略切换
   useEffect(() => {
     if (!cixin.available) return;
     const un1 = listen<CixinWatcherImage>(CIXIN_EV.watcherImage, (ev) => {
@@ -336,15 +338,26 @@ function BoardReference() {
     const un2 = listen<StrategyMode>(CIXIN_EV.setStrategy, (ev) => {
       setStrategy(ev.payload);
     });
-    const un3 = listen(CIXIN_EV.overlayClosed, () => {
-      // 用户主动关闭悬浮窗时，若无需保持监听可自行停止
-    });
     return () => {
       void un1.then((fn) => fn());
       void un2.then((fn) => fn());
-      void un3.then((fn) => fn());
     };
   }, [processImageSource]);
+
+  async function resolveInputDirs(): Promise<string[]> {
+    const rawList = parseDirList(dirInput);
+    if (rawList.length === 0) {
+      throw new Error("请先选择或填写梦幻截图目录（screen\\jd 或 screen\\wm）");
+    }
+    const resolved: string[] = [];
+    for (const p of rawList) {
+      const list = await cixin.resolveDirs(p);
+      for (const item of list) {
+        if (!resolved.includes(item)) resolved.push(item);
+      }
+    }
+    return resolved;
+  }
 
   async function handlePickDir() {
     try {
@@ -374,28 +387,30 @@ function BoardReference() {
       setStatusMsg("已暂停目录监听");
       return;
     }
-    const rawList = dirInput
-      .split(/[;；\n]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (rawList.length === 0) {
-      toast("请先选择或填写梦幻截图目录（screen\\jd 或 screen\\wm）", "err");
-      return;
-    }
     try {
-      const resolved: string[] = [];
-      for (const p of rawList) {
-        const list = await cixin.resolveDirs(p);
-        for (const item of list) {
-          if (!resolved.includes(item)) resolved.push(item);
-        }
-      }
+      const resolved = await resolveInputDirs();
       const activeDirs = await cixin.startWatch(resolved);
       setDirInput(activeDirs.join("; "));
       saveCixinDirs(activeDirs);
       setWatching(true);
       setStatusMsg(`正在只读监听 ${activeDirs.length} 个截图目录`);
       toast("已开启截图目录监听");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "err");
+    }
+  }
+
+  async function handleReadLatest() {
+    if (!cixin.available) {
+      toast("读取目录最新图片仅桌面版可用，浏览器预览请按 Ctrl+V 粘贴截图", "err");
+      return;
+    }
+    try {
+      const resolved = await resolveInputDirs();
+      saveCixinDirs(resolved);
+      const latest = await cixin.readLatest(resolved);
+      const dataUrl = `data:${latest.mime};base64,${latest.dataBase64}`;
+      await processImageSource(dataUrl, false, true);
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     }
@@ -421,7 +436,7 @@ function BoardReference() {
         const imgType = item.types.find((t) => t.startsWith("image/"));
         if (imgType) {
           const blob = await item.getType(imgType);
-          await processImageSource(blob, false);
+          await processImageSource(blob, false, true);
           return;
         }
       }
@@ -435,7 +450,7 @@ function BoardReference() {
     ev.preventDefault();
     const file = ev.dataTransfer.files?.[0];
     if (file && file.type.startsWith("image/")) {
-      void processImageSource(file, false);
+      void processImageSource(file, false, true);
     }
   }
 
@@ -469,6 +484,324 @@ function BoardReference() {
     setHasRecognized(true);
     setSelectedIdx(cell.idx);
   }
+
+  const selected = BOARD_CELLS[selectedIdx];
+  const selectedPos = POSITION_META[selected.posType];
+  const selectedQuad = QUADRANT_META[selected.quadrant];
+  const selectedData = selected.data;
+  const selectedMap = selectedData ? MAP_DEFS[selectedData.mapId] : null;
+  const selectedTask = selectedData?.task ? TASK_META[selectedData.task] : null;
+
+  const mapMarkers = useMemo<MapMarker[]>(() => {
+    if (!selectedData) return [];
+    return BOARD_CELLS.filter((cell) => cell.data?.mapId === selectedData.mapId).map((cell) => ({
+      boardLabel: cell.label,
+      idx: cell.idx,
+      x: cell.data!.x,
+      y: cell.data!.y,
+      taskLabel: cell.data?.task ? TASK_META[cell.data.task].short : "",
+    }));
+  }, [selectedData]);
+
+  const activeMarker = useMemo<MapMarker | null>(() => {
+    if (!selectedData) return null;
+    return {
+      boardLabel: selected.label,
+      idx: selected.idx,
+      x: selectedData.x,
+      y: selectedData.y,
+      taskLabel: selectedTask?.short ?? "",
+    };
+  }, [selected, selectedData, selectedTask]);
+
+  return (
+    <div
+      className="cixin-scroll"
+      style={{ display: active ? undefined : "none" }}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={handleDrop}
+    >
+      <section className="card cixin-vision-bar" data-tauri-drag-region="false">
+        <div className="cixin-vision-row">
+          <div className="cixin-dir-box">
+            <span className={watching ? "cixin-watch-dot on" : "cixin-watch-dot"} title={watching ? "监听中" : "未监听"} />
+            <input
+              type="text"
+              className="input cixin-dir-input"
+              value={dirInput}
+              onChange={(e) => setDirInput(e.target.value)}
+              placeholder="梦幻截图目录（如 D:\梦幻西游\screen\jd）"
+            />
+            <button type="button" className="btn small" onClick={() => void handlePickDir()}>
+              选目录
+            </button>
+            <button
+              type="button"
+              className={watching ? "btn small primary" : "btn small"}
+              onClick={() => void handleToggleWatch()}
+            >
+              {watching ? "停止监听" : "开启监听"}
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => void handleReadLatest()}
+              title="重新读取并识别目标目录中最新的一张截图"
+            >
+              识别最新截图
+            </button>
+          </div>
+          <button type="button" className="btn small" onClick={() => void handlePasteClick()}>
+            粘贴截图 (Ctrl+V)
+          </button>
+          <button type="button" className="btn small" onClick={() => void handleOpenOverlay()}>
+            置顶悬浮窗
+          </button>
+          <button
+            type="button"
+            className={editMode ? "btn small primary" : "btn small"}
+            onClick={() => setEditMode((v) => !v)}
+            title="开启后点击棋格可手动修正 空/白/黑"
+          >
+            {editMode ? "纠错中（点格改子）" : "手动纠错"}
+          </button>
+          <button type="button" className="btn small" onClick={handleResetBoard}>
+            重置开局
+          </button>
+        </div>
+
+        <div className="cixin-prefs-row">
+          <SegmentedControl
+            layoutId="cixin-strategy"
+            options={STRATEGY_OPTIONS}
+            value={strategy}
+            onChange={setStrategy}
+          />
+          <label className="cixin-check">
+            <input
+              type="checkbox"
+              checked={prefs.avoidSlowTasks}
+              onChange={(e) => updatePrefs({ avoidSlowTasks: e.target.checked })}
+            />
+            <span>避开猜拳/种花</span>
+          </label>
+          <label className="cixin-check">
+            <input
+              type="checkbox"
+              checked={prefs.hasWestFlags}
+              onChange={(e) => updatePrefs({ hasWestFlags: e.target.checked })}
+            />
+            <span>有西梁/宝象旗</span>
+          </label>
+          <label className="cixin-check">
+            <span>所在地图</span>
+            <select
+              className="input"
+              style={{ width: "auto", padding: "3px 6px", fontSize: 12 }}
+              value={currentLocation?.mapId ?? ""}
+              onChange={(e) => {
+                const v = e.target.value as MapId | "";
+                setCurrentLocation(v ? { mapId: v, source: "manual" } : null);
+              }}
+              title="连续截图时会自动根据新落白子反推你刚去的地图，也可手动指定"
+            >
+              <option value="">自动/未知</option>
+              {MAP_ORDER.map((id) => (
+                <option key={id} value={id}>
+                  {MAP_DEFS[id].name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="cixin-score-pill">
+            <span>{statusMsg}</span>
+            <span>
+              白 {engineResult.counts.white} : 黑 {engineResult.counts.black}
+            </span>
+          </span>
+        </div>
+
+        <div className="cixin-safety-note">
+          安全提示：仅作纯视觉参考（退出慈心工具即自动停止监听），请保持全程真人手动点击与跑图，切勿搭配连点器、鼠标宏或同步器使用。
+        </div>
+      </section>
+
+      <div className="cixin-layout">
+        <section className="card cixin-board-card" data-tauri-drag-region="false">
+          <div className="cixin-board-head">
+            <h2>当前棋盘与推荐落点（① ② ③）</h2>
+            <span className="muted small">
+              {editMode ? "点击任意格修正：空 → 白 → 黑" : "可拖入截图或按 Ctrl+V 识别"}
+            </span>
+          </div>
+
+          <div className="cixin-quad-banner" aria-hidden="true">
+            <span>上半盘（1–4 行）：6 怪（左上野鬼血少 · 右上女娲稍厚）</span>
+          </div>
+
+          <div className="cixin-board-scroll">
+            <div className="cixin-col-labels" aria-hidden="true">
+              <span />
+              {Array.from({ length: SIZE }, (_, c) => (
+                <span key={c}>{String.fromCharCode(65 + c)}</span>
+              ))}
+            </div>
+
+            <div className="cixin-board-body">
+              <div className="cixin-row-labels" aria-hidden="true">
+                {Array.from({ length: SIZE }, (_, r) => (
+                  <span key={r}>{r + 1}</span>
+                ))}
+              </div>
+              <div className="cixin-grid" role="grid" aria-label="慈心渡鬼识图对局棋盘">
+                {BOARD_CELLS.map((cell) => {
+                  const isSelected = selectedIdx === cell.idx;
+                  const isDividerCol = cell.col === 3;
+                  const isDividerRow = cell.row === 3;
+                  const stone = boardState[cell.idx];
+                  const rank = recByIdx.get(cell.idx);
+
+                  return (
+                    <button
+                      key={cell.idx}
+                      type="button"
+                      className={[
+                        "cixin-cell",
+                        cell.startPiece ? "pos-start" : "pos-inner",
+                        rank === 1 ? "rec-1" : rank === 2 ? "rec-2" : "",
+                        isSelected ? "selected" : "",
+                        isDividerCol ? "div-right" : "",
+                        isDividerRow ? "div-bottom" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      onClick={() => handleCellClick(cell)}
+                      title={
+                        cell.data
+                          ? `${cell.label} · ${cell.data.scene} (${cell.data.x}, ${cell.data.y})`
+                          : `${cell.label} · 开局中心`
+                      }
+                    >
+                      {cell.data ? (
+                        <span className="cixin-cell-inner">
+                          <span className="cixin-cell-top">
+                            <span className="cixin-cell-pos">{cell.label}</span>
+                          </span>
+                          <span className="cixin-cell-scene">{cell.data.scene}</span>
+                          <span className="cixin-cell-coord">
+                            {cell.data.x},{cell.data.y}
+                          </span>
+                        </span>
+                      ) : null}
+
+                      {(hasRecognized || !cell.startPiece || stone !== 0) && stone !== 0 && (
+                        <span className="cixin-cell-stone">
+                          <span className={`cixin-piece mini ${stone === 1 ? "white" : "black"}`} />
+                        </span>
+                      )}
+
+                      {rank && <span className={`cixin-rec-badge rank-${rank}`}>{rank}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="cixin-quad-banner bottom" aria-hidden="true">
+            <span>下半盘（5–8 行）：8 怪（左下方天将在左小怪慢 · 右下方天将在右小怪快）</span>
+          </div>
+        </section>
+
+        <aside className="card cixin-panel" data-tauri-drag-region="false">
+          {engineResult.recommendations.length > 0 ? (
+            <div className="cixin-rec-list">
+              {engineResult.recommendations.map((rec) => (
+                <button
+                  key={rec.idx}
+                  type="button"
+                  className={selectedIdx === rec.idx ? "cixin-rec-item active" : "cixin-rec-item"}
+                  onClick={() => setSelectedIdx(rec.idx)}
+                >
+                  <span className={`cixin-rec-rank rank-${rec.rank}`}>{rec.rank}</span>
+                  <span className="cixin-rec-main">
+                    <span className="cixin-rec-title">
+                      {rec.label} · {rec.scene} ({rec.x},{rec.y})
+                    </span>
+                    <span className="cixin-rec-sub">
+                      翻 {rec.flips} 子 · {rec.reason}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="cixin-detail-block muted-box">
+              <p className="small">当前盘面暂无合法落点，可点击「识别最新截图」或「手动纠错」。</p>
+            </div>
+          )}
+
+          <div className="cixin-detail-head">
+            <span className="cixin-coord-badge">{selected.label}</span>
+            <div className="cixin-detail-main">
+              <div className="cixin-detail-title">
+                {selectedData ? `${selectedData.scene} (${selectedData.x}, ${selectedData.y})` : "开局中心格"}
+              </div>
+              <div className="cixin-badges">
+                {selectedTask && <span className={`cixin-pill ${selectedTask.className}`}>{selectedTask.label}</span>}
+                <span className={`cixin-pill ${selectedPos.className}`}>{selectedPos.label}</span>
+                {selectedMap?.hasFlag && <span className="cixin-pill flag">导标旗直达</span>}
+                {selectedMap?.fixedBattle && <span className="cixin-pill fixed">固定战斗区</span>}
+              </div>
+            </div>
+          </div>
+
+          {selectedMap && activeMarker && (
+            <>
+              <CixinMapCanvas
+                map={selectedMap}
+                active={activeMarker}
+                siblings={mapMarkers}
+                onSelectMarker={setSelectedIdx}
+              />
+              <p className="muted small cixin-map-desc">{selectedMap.desc}</p>
+            </>
+          )}
+
+          {selectedTask && (
+            <div className="cixin-detail-block">
+              <div className="cixin-detail-label">
+                <span className={`cixin-swatch ${selectedTask.className}`} aria-hidden="true" />
+                <span>任务应对（{selectedTask.label}）</span>
+              </div>
+              <p className="small">{selectedTask.tip}</p>
+            </div>
+          )}
+
+          <div className="cixin-detail-block">
+            <div className="cixin-detail-label">
+              <span className={`cixin-swatch ${selectedQuad.className}`} aria-hidden="true" />
+              <span>
+                {selectedPos.label} · {selectedQuad.label}
+              </span>
+            </div>
+            <p className="small">{selectedPos.advice}</p>
+            <p className="muted small">{selectedQuad.advice}</p>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 独立 Tab：纯善恶棋盘位置图（不含识图栏，保持清爽）
+ */
+function BoardReference() {
+  const [view, setView] = useState<ViewMode>("map");
+  const [selectedIdx, setSelectedIdx] = useState<number>(0);
+  const [activeLegend, setActiveLegend] = useState<string | null>(null);
+  const [hoverLegend, setHoverLegend] = useState<string | null>(null);
 
   const highlightKey = hoverLegend ?? activeLegend;
   const selected = BOARD_CELLS[selectedIdx];
@@ -573,108 +906,7 @@ function BoardReference() {
   }
 
   return (
-    <div
-      className="cixin-scroll"
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={handleDrop}
-    >
-      <section className="card cixin-vision-bar" data-tauri-drag-region="false">
-        <div className="cixin-vision-row">
-          <div className="cixin-dir-box">
-            <span className={watching ? "cixin-watch-dot on" : "cixin-watch-dot"} title={watching ? "监听中" : "未监听"} />
-            <input
-              type="text"
-              className="input cixin-dir-input"
-              value={dirInput}
-              onChange={(e) => setDirInput(e.target.value)}
-              placeholder="梦幻截图目录（如 D:\梦幻西游\screen\jd）"
-            />
-            <button type="button" className="btn small" onClick={() => void handlePickDir()}>
-              选目录
-            </button>
-            <button
-              type="button"
-              className={watching ? "btn small primary" : "btn small"}
-              onClick={() => void handleToggleWatch()}
-            >
-              {watching ? "停止监听" : "开启监听"}
-            </button>
-          </div>
-          <button type="button" className="btn small" onClick={() => void handlePasteClick()}>
-            粘贴截图 (Ctrl+V)
-          </button>
-          <button type="button" className="btn small" onClick={() => void handleOpenOverlay()}>
-            置顶悬浮窗
-          </button>
-          <button
-            type="button"
-            className={editMode ? "btn small primary" : "btn small"}
-            onClick={() => setEditMode((v) => !v)}
-            title="开启后点击棋格可手动修正 空/白/黑"
-          >
-            {editMode ? "纠错中（点格改子）" : "手动纠错"}
-          </button>
-          <button type="button" className="btn small" onClick={handleResetBoard}>
-            重置开局
-          </button>
-        </div>
-
-        <div className="cixin-prefs-row">
-          <SegmentedControl
-            layoutId="cixin-strategy"
-            options={STRATEGY_OPTIONS}
-            value={strategy}
-            onChange={setStrategy}
-          />
-          <label className="cixin-check">
-            <input
-              type="checkbox"
-              checked={prefs.avoidSlowTasks}
-              onChange={(e) => updatePrefs({ avoidSlowTasks: e.target.checked })}
-            />
-            <span>避开猜拳/种花</span>
-          </label>
-          <label className="cixin-check">
-            <input
-              type="checkbox"
-              checked={prefs.hasWestFlags}
-              onChange={(e) => updatePrefs({ hasWestFlags: e.target.checked })}
-            />
-            <span>有西梁/宝象旗</span>
-          </label>
-          <label className="cixin-check">
-            <span>所在地图</span>
-            <select
-              className="input"
-              style={{ width: "auto", padding: "3px 6px", fontSize: 12 }}
-              value={currentLocation?.mapId ?? ""}
-              onChange={(e) => {
-                const v = e.target.value as MapId | "";
-                setCurrentLocation(v ? { mapId: v, source: "manual" } : null);
-              }}
-              title="连续截图时会自动根据新落白子反推你刚去的地图，也可手动指定"
-            >
-              <option value="">自动/未知</option>
-              {MAP_ORDER.map((id) => (
-                <option key={id} value={id}>
-                  {MAP_DEFS[id].name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <span className="cixin-score-pill">
-            <span>{statusMsg}</span>
-            <span>
-              白 {engineResult.counts.white} : 黑 {engineResult.counts.black}
-            </span>
-          </span>
-        </div>
-
-        <div className="cixin-safety-note">
-          安全提示：仅作纯视觉参考（退出慈心工具即自动停止监听），请保持全程真人手动点击与跑图，切勿搭配连点器、鼠标宏或同步器使用。
-        </div>
-      </section>
-
+    <div className="cixin-scroll">
       <div className="cixin-layout">
         <section className="card cixin-board-card" data-tauri-drag-region="false">
           <div className="cixin-board-head">
@@ -765,8 +997,6 @@ function BoardReference() {
                   const isDividerRow = cell.row === 3;
                   const markCorner = view === "quadrant" && cell.posType === "corner" ? "mark-corner" : "";
                   const markX = view === "quadrant" && cell.posType === "x-pos" ? "mark-x" : "";
-                  const stone = boardState[cell.idx];
-                  const rank = recByIdx.get(cell.idx);
 
                   return (
                     <button
@@ -777,7 +1007,6 @@ function BoardReference() {
                         getCellColorClass(cell),
                         markCorner,
                         markX,
-                        rank === 1 ? "rec-1" : rank === 2 ? "rec-2" : "",
                         isDimmed ? "dim" : "",
                         isSelected ? "selected" : "",
                         isDividerCol ? "div-right" : "",
@@ -785,14 +1014,14 @@ function BoardReference() {
                       ]
                         .filter(Boolean)
                         .join(" ")}
-                      onClick={() => handleCellClick(cell)}
+                      onClick={() => setSelectedIdx(cell.idx)}
                       title={
                         cell.data
                           ? `${cell.label} · ${cell.data.scene} (${cell.data.x}, ${cell.data.y}) · ${taskMeta?.label ?? ""} · ${posMeta.label}`
                           : `${cell.label} · 开局中心`
                       }
                     >
-                      {cell.startPiece && !hasRecognized ? (
+                      {cell.startPiece ? (
                         <span className={`cixin-piece ${cell.startPiece}`} />
                       ) : cell.data ? (
                         <span className="cixin-cell-inner">
@@ -808,16 +1037,6 @@ function BoardReference() {
                           </span>
                         </span>
                       ) : null}
-
-                      {(hasRecognized || !cell.startPiece) && stone !== 0 && (
-                        <span className="cixin-cell-stone">
-                          <span className={`cixin-piece mini ${stone === 1 ? "white" : "black"}`} />
-                        </span>
-                      )}
-
-                      {rank && (
-                        <span className={`cixin-rec-badge rank-${rank}`}>{rank}</span>
-                      )}
                     </button>
                   );
                 })}
@@ -831,29 +1050,6 @@ function BoardReference() {
         </section>
 
         <aside className="card cixin-panel" data-tauri-drag-region="false">
-          {engineResult.recommendations.length > 0 && (
-            <div className="cixin-rec-list">
-              {engineResult.recommendations.map((rec) => (
-                <button
-                  key={rec.idx}
-                  type="button"
-                  className={selectedIdx === rec.idx ? "cixin-rec-item active" : "cixin-rec-item"}
-                  onClick={() => setSelectedIdx(rec.idx)}
-                >
-                  <span className={`cixin-rec-rank rank-${rec.rank}`}>{rec.rank}</span>
-                  <span className="cixin-rec-main">
-                    <span className="cixin-rec-title">
-                      {rec.label} · {rec.scene} ({rec.x},{rec.y})
-                    </span>
-                    <span className="cixin-rec-sub">
-                      翻 {rec.flips} 子 · {rec.reason}
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-
           <div className="cixin-detail-head">
             <span className="cixin-coord-badge">{selected.label}</span>
             <div className="cixin-detail-main">
@@ -1084,14 +1280,15 @@ function ActivityGuide() {
   );
 }
 
-type TabKey = "board" | "guide";
+type TabKey = "vision" | "board" | "guide";
 const TABS: [TabKey, string][] = [
+  ["vision", "识图推荐"],
   ["board", "善恶棋盘位置图"],
   ["guide", "活动流程与秘籍"],
 ];
 
 export function CixinTool() {
-  const [tab, setTab] = useState<TabKey>("board");
+  const [tab, setTab] = useState<TabKey>("vision");
 
   // 退出慈心渡鬼工具（组件卸载）时，立即停止目录监听并关闭置顶悬浮窗
   useEffect(() => {
@@ -1112,6 +1309,7 @@ export function CixinTool() {
           </button>
         ))}
       </div>
+      <VisionPanel active={tab === "vision"} />
       {tab === "board" && <BoardReference />}
       {tab === "guide" && <ActivityGuide />}
     </>
