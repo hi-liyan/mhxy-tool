@@ -15,7 +15,7 @@ import {
   type CurrentLocation,
   type StrategyMode,
 } from "./cixinEngine";
-import { recognizeBoardFromSource } from "./cixinVision";
+import { parseHudOcrText, recognizeBoardFromSource } from "./cixinVision";
 import {
   CIXIN_EV,
   loadSavedCixinDirs,
@@ -293,12 +293,21 @@ function VisionPanel({ active }: { active: boolean }) {
           prevBoardRef.current = null;
           setCurrentLocation(null);
         }
-        if (res.hudLocation) {
+        let hudLoc = null;
+        if (res.hudCropBase64 && cixin.available) {
+          try {
+            const ocrText = await cixin.ocrHud(res.hudCropBase64);
+            hudLoc = parseHudOcrText(ocrText);
+          } catch {
+            // OCR 失败时静默回退到差值反推
+          }
+        }
+        if (hudLoc) {
           // 优先使用截图左上角识别到的真实地图与坐标，覆盖上一次记忆
           nextLoc = {
-            mapId: res.hudLocation.mapId,
-            x: res.hudLocation.x,
-            y: res.hudLocation.y,
+            mapId: hudLoc.mapId,
+            x: hudLoc.x,
+            y: hudLoc.y,
             source: "ocr_hud",
           };
           setCurrentLocation(nextLoc);

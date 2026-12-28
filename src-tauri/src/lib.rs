@@ -286,6 +286,7 @@ pub fn run() {
             cixin_watcher::cixin_watch_stop,
             cixin_watcher::cixin_watch_status,
             cixin_watcher::cixin_read_latest,
+            cixin_watcher::cixin_ocr_hud,
             updater::get_app_version,
             updater::open_release_page
         ]);
