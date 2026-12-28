@@ -101,8 +101,26 @@ function locateBoardCandidates(
         const area = s * s;
         const warmRatio = rectSum(warmIntegral, x, y, x + s, y + s) / area;
         const neutralRatio = rectSum(neutralIntegral, x, y, x + s, y + s) / area;
-        // 残局棋子占满大半棋盘时，暖底色占比可降至 ~0.18，结合中性棋子总占比需足够高
-        if (warmRatio < 0.15 || warmRatio + neutralRatio < 0.52) continue;
+        // 残局棋子占满大半棋盘时，暖底色占比约 0.22~0.40；结合中性棋子总占比需足够高
+        if (warmRatio < 0.20 || warmRatio + neutralRatio < 0.55) continue;
+
+        // 四象限与四条外边带暖底色校验：防止框偏到上方标题栏或左侧深蓝面板上
+        const hs = Math.floor(s / 2);
+        const qArea = hs * hs;
+        const edgeT = Math.max(3, Math.round(s * 0.06));
+        const edgeArea = s * edgeT;
+        if (
+          rectSum(warmIntegral, x, y, x + hs, y + hs) / qArea < 0.08 ||
+          rectSum(warmIntegral, x + hs, y, x + s, y + hs) / qArea < 0.08 ||
+          rectSum(warmIntegral, x, y + hs, x + hs, y + s) / qArea < 0.08 ||
+          rectSum(warmIntegral, x + hs, y + hs, x + s, y + s) / qArea < 0.08 ||
+          rectSum(warmIntegral, x, y, x + s, y + edgeT) / edgeArea < 0.25 ||
+          rectSum(warmIntegral, x, y + s - edgeT, x + s, y + s) / edgeArea < 0.25 ||
+          rectSum(warmIntegral, x, y, x + edgeT, y + s) / edgeArea < 0.25 ||
+          rectSum(warmIntegral, x + s - edgeT, y, x + s, y + s) / edgeArea < 0.25
+        ) {
+          continue;
+        }
 
         if (!allowWithoutLeftPanel) {
           // 左侧深藏青说明面板交叉验证：低亮度、冷色调、低暖色占比
@@ -116,13 +134,13 @@ function locateBoardCandidates(
           if (leftWarm > 0.16 || leftLum > 115 || leftBlueBias < -12) continue;
           // 尺寸加权：防止棋盘内部局部空块因 warmRatio 更高而压过完整 8×8 棋盘
           const score =
-            (warmRatio * 1.15 + neutralRatio * 0.85) * s +
+            (warmRatio * 1.6 + neutralRatio * 0.55) * s +
             (115 - leftLum) * 0.35 +
             Math.min(35, leftBlueBias + 12) * 0.4;
           candidates.push({ x, y, s, score });
         } else {
           // 贴边自定义裁剪兜底：同样按尺寸加权避免局部子块压过整盘
-          candidates.push({ x, y, s, score: (warmRatio * 1.15 + neutralRatio * 0.85) * s });
+          candidates.push({ x, y, s, score: (warmRatio * 1.6 + neutralRatio * 0.55) * s });
         }
       }
     }
@@ -200,14 +218,21 @@ function refineGridRect(
     horiz[y] = sum;
   }
 
-  const findBest9Lines = (proj: Float32Array, len: number, minSpan: number, maxSpan: number) => {
+  const findBest9Lines = (
+    proj: Float32Array,
+    len: number,
+    minStart: number,
+    maxStart: number,
+    minSpan: number,
+    maxSpan: number,
+  ) => {
     let bestScore = -1;
-    let bestStart = 0;
+    let bestStart = minStart;
     let bestSpan = minSpan;
 
     for (let span = minSpan; span <= maxSpan; span += 2) {
-      const maxStart = len - span - 1;
-      for (let start = 2; start <= maxStart; start += 2) {
+      const hiStart = Math.min(maxStart, len - span - 1);
+      for (let start = minStart; start <= hiStart; start += 2) {
         let s = 0;
         for (let k = 0; k <= 8; k++) {
           const p = Math.round(start + (k * span) / 8);
@@ -224,13 +249,16 @@ function refineGridRect(
     return { start: bestStart, span: bestSpan, score: bestScore };
   };
 
-  const minBw = Math.round(cand.w * 0.78);
-  const maxBw = Math.min(rw - 4, Math.round(cand.w * 1.06));
-  const bestX = findBest9Lines(vert, rw, minBw, maxBw);
+  // pad = 0.08 * cand.w，木框约 0.04 * cand.w，因此内框起点必在 [0.09, 0.17] * cand.w 区间，防止把木框当成第1行
+  const minStart = Math.max(2, Math.round(cand.w * 0.09));
+  const maxStart = Math.round(cand.w * 0.17);
+  const minBw = Math.round(cand.w * 0.85);
+  const maxBw = Math.min(rw - 4, Math.round(cand.w * 0.95));
+  const bestX = findBest9Lines(vert, rw, minStart, maxStart, minBw, maxBw);
 
-  const minBh = Math.round(bestX.span * 0.94);
-  const maxBh = Math.min(rh - 4, Math.round(bestX.span * 1.06));
-  const bestY = findBest9Lines(horiz, rh, minBh, maxBh);
+  const minBh = Math.round(bestX.span * 0.96);
+  const maxBh = Math.min(rh - 4, Math.round(bestX.span * 1.04));
+  const bestY = findBest9Lines(horiz, rh, minStart, maxStart, minBh, maxBh);
 
   if (bestX.score <= 0 || bestY.score <= 0) return null;
 
@@ -396,7 +424,7 @@ function extractHudCropBase64(
   const estWinW = boardRect.w / 0.46;
   const estWinH = boardRect.h / 0.62;
   const estLeft = Math.max(0, Math.round(boardRect.x - boardRect.w * 0.92));
-  const estTop = Math.max(0, Math.round(boardRect.y - boardRect.h * 0.28));
+  const estTop = Math.max(0, Math.round(boardRect.y - boardRect.h * 0.36));
 
   const cropW = Math.min(imgW - estLeft, Math.max(160, Math.round(estWinW * 0.30)));
   const cropH = Math.min(imgH - estTop, Math.max(70, Math.round(estWinH * 0.16)));
