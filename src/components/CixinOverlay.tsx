@@ -101,8 +101,8 @@ export function CixinOverlay() {
     <div className="quick-pad-root" data-tauri-drag-region="deep">
       <div className="quick-pad-head">
         <span className="quick-pad-title">
-          <span className={payload.watching ? "cixin-watch-dot on" : "cixin-watch-dot"} />
-          <span>{payload.watching ? "监听中" : "已暂停"}</span>
+          <span className={payload.sharing || payload.watching ? "cixin-watch-dot on" : "cixin-watch-dot"} />
+          <span>{payload.sharing ? "共享中" : payload.watching ? "监听中" : "已暂停"}</span>
         </span>
         <div className="quick-pad-modes" data-tauri-drag-region="false">
           {STRATEGY_BTNS.map(([k, label]) => (

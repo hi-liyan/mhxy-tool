@@ -15,7 +15,7 @@ import {
   type CurrentLocation,
   type StrategyMode,
 } from "./cixinEngine";
-import { parseHudOcrText, recognizeBoardFromSource } from "./cixinVision";
+import { parseHudOcrText, recognizeBoardFromImageData, recognizeBoardFromSource, type VisionResult } from "./cixinVision";
 import {
   CIXIN_EV,
   loadSavedCixinDirs,
@@ -219,12 +219,20 @@ function VisionPanel({ active }: { active: boolean }) {
   const [prefs, setPrefs] = useState<CixinPrefs>(() => loadSavedCixinPrefs(DEFAULT_CIXIN_PREFS));
   const [dirInput, setDirInput] = useState<string>(() => loadSavedCixinDirs().join("; "));
   const [watching, setWatching] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [currentLocation, setCurrentLocation] = useState<CurrentLocation | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>("开局参考 · 按 Ctrl+V 粘贴或开启目录监听");
   const lastBoardHashRef = useRef<string>("");
   const prevBoardRef = useRef<BoardState | null>(null);
   const lastRecognizedAtRef = useRef<number>(0);
   const processSeqRef = useRef<number>(0);
+  const shareStreamRef = useRef<MediaStream | null>(null);
+  const shareVideoRef = useRef<HTMLVideoElement | null>(null);
+  const shareTimerRef = useRef<number | null>(null);
+  const shareCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const thumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastThumbRef = useRef<Uint8ClampedArray | null>(null);
+  const shareBusyRef = useRef(false);
 
   const engineResult = useMemo(
     () => recommendMoves(boardState, strategy, prefs, currentLocation),
@@ -243,6 +251,7 @@ function VisionPanel({ active }: { active: boolean }) {
       nextStrategy: StrategyMode,
       nextPrefs: CixinPrefs,
       nextWatching: boolean,
+      nextSharing: boolean,
       nextLoc: CurrentLocation | null,
       nextStatus?: string,
     ) => {
@@ -257,6 +266,7 @@ function VisionPanel({ active }: { active: boolean }) {
         strategy: nextStrategy,
         prefs: nextPrefs,
         watching: nextWatching,
+        sharing: nextSharing,
         result: recommendMoves(nextBoard, nextStrategy, nextPrefs, nextLoc),
         statusText: nextStatus,
         currentLocationName: locText,
@@ -267,86 +277,248 @@ function VisionPanel({ active }: { active: boolean }) {
   );
 
   useEffect(() => {
-    pushOverlay(boardState, strategy, prefs, watching, currentLocation, statusMsg);
-  }, [boardState, strategy, prefs, watching, currentLocation, statusMsg, pushOverlay]);
+    pushOverlay(boardState, strategy, prefs, watching, sharing, currentLocation, statusMsg);
+  }, [boardState, strategy, prefs, watching, sharing, currentLocation, statusMsg, pushOverlay]);
+
+  const applyVisionResult = useCallback(
+    async (
+      res: VisionResult,
+      seq: number,
+      silentIfNotBoard: boolean,
+      force = false,
+      silentIfUnchanged = false,
+    ) => {
+      if (seq !== processSeqRef.current) return;
+      if (!res.found || !res.board) {
+        if (!silentIfNotBoard) {
+          toast(res.reason ?? "未检测到善恶棋盘", "err");
+        }
+        return;
+      }
+      const hash = res.board.join("");
+      if (!force && hash === lastBoardHashRef.current) {
+        if (!silentIfUnchanged) {
+          setStatusMsg("盘面未变化（已复用当前推荐）");
+        }
+        return;
+      }
+      const boardChanged = hash !== lastBoardHashRef.current;
+      lastBoardHashRef.current = hash;
+      const now = Date.now();
+      // 超过 10 分钟无新识图，视为新一轮活动，自动清理旧位置记忆
+      const expired = lastRecognizedAtRef.current > 0 && now - lastRecognizedAtRef.current > 10 * 60 * 1000;
+      let nextLoc = expired ? null : currentLocation;
+      if (expired) {
+        prevBoardRef.current = null;
+        setCurrentLocation(null);
+      }
+      let hudLoc = null;
+      if (res.hudCropBase64 && cixin.available) {
+        try {
+          const ocrText = await cixin.ocrHud(res.hudCropBase64);
+          if (seq !== processSeqRef.current) return;
+          hudLoc = parseHudOcrText(ocrText);
+        } catch {
+          // OCR 失败时静默回退到差值反推
+        }
+      }
+      if (hudLoc) {
+        // 优先使用截图左上角识别到的真实地图（有坐标用坐标，无坐标仅用地图），覆盖上一次记忆
+        nextLoc = {
+          mapId: hudLoc.mapId,
+          x: hudLoc.x,
+          y: hudLoc.y,
+          source: "ocr_hud",
+        };
+        setCurrentLocation(nextLoc);
+      } else if (prevBoardRef.current && boardChanged) {
+        const inferred = inferLocationFromBoardDiff(prevBoardRef.current, res.board);
+        if (inferred !== undefined) {
+          nextLoc = inferred;
+          setCurrentLocation(inferred);
+        }
+      }
+      lastRecognizedAtRef.current = now;
+      prevBoardRef.current = res.board;
+      setBoardState(res.board);
+      setHasRecognized(true);
+
+      const nextEngine = recommendMoves(res.board, strategy, prefs, nextLoc);
+      if (nextEngine.recommendations.length > 0) {
+        setSelectedIdx(nextEngine.recommendations[0].idx);
+      }
+      const locCoord =
+        nextLoc?.x !== undefined && nextLoc?.y !== undefined ? `(${nextLoc.x},${nextLoc.y})` : "";
+      const locLabel = nextLoc ? ` · 所在:${MAP_DEFS[nextLoc.mapId].name}${locCoord}` : "";
+      const msg = res.reason
+        ? res.reason
+        : `已识别（白 ${nextEngine.counts.white} : 黑 ${nextEngine.counts.black}${locLabel}）`;
+      setStatusMsg(msg);
+    },
+    [currentLocation, prefs, strategy, toast],
+  );
 
   const processImageSource = useCallback(
     async (source: Blob | string, silentIfNotBoard: boolean, force = false) => {
       const seq = ++processSeqRef.current;
       try {
         const res = await recognizeBoardFromSource(source);
-        if (seq !== processSeqRef.current) return;
-        if (!res.found || !res.board) {
-          if (!silentIfNotBoard) {
-            toast(res.reason ?? "未检测到善恶棋盘", "err");
-          }
-          return;
-        }
-        const hash = res.board.join("");
-        if (!force && hash === lastBoardHashRef.current) {
-          setStatusMsg("盘面未变化（已复用当前推荐）");
-          return;
-        }
-        const boardChanged = hash !== lastBoardHashRef.current;
-        lastBoardHashRef.current = hash;
-        const now = Date.now();
-        // 超过 10 分钟无新识图，视为新一轮活动，自动清理旧位置记忆
-        const expired = lastRecognizedAtRef.current > 0 && now - lastRecognizedAtRef.current > 10 * 60 * 1000;
-        let nextLoc = expired ? null : currentLocation;
-        if (expired) {
-          prevBoardRef.current = null;
-          setCurrentLocation(null);
-        }
-        let hudLoc = null;
-        if (res.hudCropBase64 && cixin.available) {
-          try {
-            const ocrText = await cixin.ocrHud(res.hudCropBase64);
-            if (seq !== processSeqRef.current) return;
-            hudLoc = parseHudOcrText(ocrText);
-          } catch {
-            // OCR 失败时静默回退到差值反推
-          }
-        }
-        if (hudLoc) {
-          // 优先使用截图左上角识别到的真实地图（有坐标用坐标，无坐标仅用地图），覆盖上一次记忆
-          nextLoc = {
-            mapId: hudLoc.mapId,
-            x: hudLoc.x,
-            y: hudLoc.y,
-            source: "ocr_hud",
-          };
-          setCurrentLocation(nextLoc);
-        } else if (prevBoardRef.current && boardChanged) {
-          const inferred = inferLocationFromBoardDiff(prevBoardRef.current, res.board);
-          if (inferred !== undefined) {
-            nextLoc = inferred;
-            setCurrentLocation(inferred);
-          }
-        }
-        lastRecognizedAtRef.current = now;
-        prevBoardRef.current = res.board;
-        setBoardState(res.board);
-        setHasRecognized(true);
-
-        const nextEngine = recommendMoves(res.board, strategy, prefs, nextLoc);
-        if (nextEngine.recommendations.length > 0) {
-          setSelectedIdx(nextEngine.recommendations[0].idx);
-        }
-        const locCoord =
-          nextLoc?.x !== undefined && nextLoc?.y !== undefined ? `(${nextLoc.x},${nextLoc.y})` : "";
-        const locLabel = nextLoc ? ` · 所在:${MAP_DEFS[nextLoc.mapId].name}${locCoord}` : "";
-        const msg = res.reason
-          ? res.reason
-          : `已识别（白 ${nextEngine.counts.white} : 黑 ${nextEngine.counts.black}${locLabel}）`;
-        setStatusMsg(msg);
+        await applyVisionResult(res, seq, silentIfNotBoard, force, false);
       } catch (e) {
         if (!silentIfNotBoard) {
           toast(e instanceof Error ? e.message : "识图失败", "err");
         }
       }
     },
-    [currentLocation, prefs, strategy, toast],
+    [applyVisionResult, toast],
   );
+
+  const applyVisionResultRef = useRef(applyVisionResult);
+  useEffect(() => {
+    applyVisionResultRef.current = applyVisionResult;
+  }, [applyVisionResult]);
+
+  const stopShare = useCallback((silent = false) => {
+    if (shareTimerRef.current !== null) {
+      window.clearInterval(shareTimerRef.current);
+      shareTimerRef.current = null;
+    }
+    const stream = shareStreamRef.current;
+    if (stream) {
+      for (const track of stream.getTracks()) {
+        track.stop();
+      }
+      shareStreamRef.current = null;
+    }
+    if (shareVideoRef.current) {
+      shareVideoRef.current.srcObject = null;
+    }
+    lastThumbRef.current = null;
+    shareBusyRef.current = false;
+    setSharing(false);
+    if (!silent) {
+      setStatusMsg("已停止实时共享");
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopShare(true);
+    };
+  }, [stopShare]);
+
+  const captureShareFrame = useCallback(async () => {
+    const video = shareVideoRef.current;
+    if (!video || shareBusyRef.current || video.readyState < 2) return;
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (vw < 200 || vh < 200) return;
+
+    shareBusyRef.current = true;
+    try {
+      // 第 1 层：64×36 极低分辨率缩略图对比，画面几乎无变化时直接跳过识别
+      const tw = 64;
+      const th = 36;
+      if (!thumbCanvasRef.current) {
+        const c = document.createElement("canvas");
+        c.width = tw;
+        c.height = th;
+        thumbCanvasRef.current = c;
+      }
+      const tCtx = thumbCanvasRef.current.getContext("2d", { willReadFrequently: true });
+      if (!tCtx) return;
+      tCtx.drawImage(video, 0, 0, tw, th);
+      const tData = tCtx.getImageData(0, 0, tw, th).data;
+      const prevThumb = lastThumbRef.current;
+      if (prevThumb && prevThumb.length === tData.length) {
+        let diffSum = 0;
+        for (let i = 0; i < tData.length; i += 4) {
+          diffSum +=
+            Math.abs(tData[i] - prevThumb[i]) +
+            Math.abs(tData[i + 1] - prevThumb[i + 1]) +
+            Math.abs(tData[i + 2] - prevThumb[i + 2]);
+        }
+        const avgDiff = diffSum / (tw * th * 3);
+        if (avgDiff < 2.5) return;
+      }
+      lastThumbRef.current = new Uint8ClampedArray(tData);
+
+      // 第 2 层：画全帧到离屏 canvas，直接调用内存级棋盘识别
+      if (!shareCanvasRef.current) {
+        shareCanvasRef.current = document.createElement("canvas");
+      }
+      const canvas = shareCanvasRef.current;
+      if (canvas.width !== vw || canvas.height !== vh) {
+        canvas.width = vw;
+        canvas.height = vh;
+      }
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, vw, vh);
+      const res = recognizeBoardFromImageData(ctx.getImageData(0, 0, vw, vh));
+      if (!res.found || !res.board) return;
+
+      // 第 3 层：仅盘面哈希变化时才更新状态并调用 1 次 HUD OCR
+      const hash = res.board.join("");
+      if (hash === lastBoardHashRef.current) return;
+      const seq = ++processSeqRef.current;
+      await applyVisionResultRef.current(res, seq, true, false, true);
+    } finally {
+      shareBusyRef.current = false;
+    }
+  }, []);
+
+  async function handleToggleShare() {
+    if (sharing) {
+      stopShare(false);
+      return;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      toast("当前环境不支持屏幕共享，请改用目录监听或 Ctrl+V 粘贴截图", "err");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 2, max: 5 } },
+        audio: false,
+      });
+      const [track] = stream.getVideoTracks();
+      if (!track) {
+        for (const t of stream.getTracks()) t.stop();
+        toast("未获取到视频画面流", "err");
+        return;
+      }
+      if (watching && cixin.available) {
+        void cixin.stopWatch();
+        setWatching(false);
+      }
+      shareStreamRef.current = stream;
+      lastThumbRef.current = null;
+      track.addEventListener("ended", () => stopShare(false));
+
+      const video = shareVideoRef.current ?? document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = stream;
+      shareVideoRef.current = video;
+      await video.play();
+
+      setSharing(true);
+      setStatusMsg("实时共享中 · 画面出现新棋盘时自动识别");
+      toast(watching ? "已开启实时共享（已自动暂停目录监听）" : "已开启实时共享识图");
+      void captureShareFrame();
+      shareTimerRef.current = window.setInterval(() => {
+        void captureShareFrame();
+      }, 900);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/cancel|denied|notallowed|abort/i.test(msg)) {
+        toast("已取消屏幕共享");
+      } else {
+        toast(`开启实时共享失败：${msg}`, "err");
+      }
+    }
+  }
 
   useEffect(() => {
     if (!active) return;
@@ -378,14 +550,14 @@ function VisionPanel({ active }: { active: boolean }) {
       setStrategy(ev.payload);
     });
     const un3 = listen(CIXIN_EV.overlayReady, () => {
-      pushOverlay(boardState, strategy, prefs, watching, currentLocation, statusMsg);
+      pushOverlay(boardState, strategy, prefs, watching, sharing, currentLocation, statusMsg);
     });
     return () => {
       void un1.then((fn) => fn());
       void un2.then((fn) => fn());
       void un3.then((fn) => fn());
     };
-  }, [boardState, currentLocation, prefs, processImageSource, pushOverlay, statusMsg, strategy, watching]);
+  }, [boardState, currentLocation, prefs, processImageSource, pushOverlay, sharing, statusMsg, strategy, watching]);
 
   async function resolveInputDirs(): Promise<string[]> {
     const rawList = parseDirList(dirInput);
@@ -433,11 +605,14 @@ function VisionPanel({ active }: { active: boolean }) {
     try {
       const resolved = await resolveInputDirs();
       const activeDirs = await cixin.startWatch(resolved);
+      if (sharing) {
+        stopShare(true);
+      }
       setDirInput(activeDirs.join("; "));
       saveCixinDirs(activeDirs);
       setWatching(true);
       setStatusMsg(`正在只读监听 ${activeDirs.length} 个截图目录`);
-      toast("已开启截图目录监听");
+      toast(sharing ? "已开启截图目录监听（已自动停止实时共享）" : "已开启截图目录监听");
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     }
@@ -462,7 +637,7 @@ function VisionPanel({ active }: { active: boolean }) {
   async function handleOpenOverlay() {
     try {
       await cixin.openOverlay();
-      pushOverlay(boardState, strategy, prefs, watching, currentLocation, statusMsg);
+      pushOverlay(boardState, strategy, prefs, watching, sharing, currentLocation, statusMsg);
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     }
@@ -568,7 +743,10 @@ function VisionPanel({ active }: { active: boolean }) {
       <section className="card cixin-vision-bar" data-tauri-drag-region="false">
         <div className="cixin-vision-row">
           <div className="cixin-dir-box">
-            <span className={watching ? "cixin-watch-dot on" : "cixin-watch-dot"} title={watching ? "监听中" : "未监听"} />
+            <span
+              className={sharing || watching ? "cixin-watch-dot on" : "cixin-watch-dot"}
+              title={sharing ? "实时共享中" : watching ? "监听中" : "未监听"}
+            />
             <input
               type="text"
               className="input cixin-dir-input"
@@ -595,6 +773,14 @@ function VisionPanel({ active }: { active: boolean }) {
               识别最新截图
             </button>
           </div>
+          <button
+            type="button"
+            className={sharing ? "btn small primary" : "btn small"}
+            onClick={() => void handleToggleShare()}
+            title="选择游戏窗口或屏幕共享，画面出现新棋盘时自动识别（纯前端像素分析，不碰进程与键鼠）"
+          >
+            {sharing ? "停止共享" : "实时共享"}
+          </button>
           <button type="button" className="btn small" onClick={() => void handlePasteClick()}>
             粘贴截图 (Ctrl+V)
           </button>

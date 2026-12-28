@@ -18,6 +18,7 @@ export interface CixinOverlayPayload {
   strategy: StrategyMode;
   prefs: CixinPrefs;
   watching: boolean;
+  sharing?: boolean;
   result: EngineResult;
   statusText?: string;
   currentLocationName?: string;
