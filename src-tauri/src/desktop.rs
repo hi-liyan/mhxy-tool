@@ -235,7 +235,9 @@ pub fn on_close_requested(window: &tauri::Window) -> bool {
         let _ = window.hide();
         true
     } else if window.label() == ZHUAGUI_PAD {
-        let _ = window.app_handle().emit_to(MAIN, "zhuagui-overlay-closed", ());
+        let _ = window
+            .app_handle()
+            .emit_to(MAIN, "zhuagui-overlay-closed", ());
         false
     } else {
         false

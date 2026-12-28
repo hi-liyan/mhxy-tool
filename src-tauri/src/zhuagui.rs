@@ -83,7 +83,10 @@ fn prune_samples_dir(dir: &Path) -> Result<(), String> {
     }
     let mut pngs: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
     let mut total_bytes: u64 = 0;
-    for entry in fs::read_dir(dir).map_err(|e| format!("读取样本目录失败: {e}"))?.flatten() {
+    for entry in fs::read_dir(dir)
+        .map_err(|e| format!("读取样本目录失败: {e}"))?
+        .flatten()
+    {
         let p = entry.path();
         if !p.is_file() {
             continue;
@@ -350,9 +353,16 @@ pub async fn zhuagui_ai_calibrate(
         .build()
         .map_err(|e| format!("创建网络客户端失败: {e}"))?;
     let (_tx, mut rx) = tokio::sync::watch::channel(false);
-    let resp =
-        crate::ai::provider::stream_chat(&client, &cfg, system_prompt, &messages, &[], &mut rx, |_| {})
-            .await?;
+    let resp = crate::ai::provider::stream_chat(
+        &client,
+        &cfg,
+        system_prompt,
+        &messages,
+        &[],
+        &mut rx,
+        |_| {},
+    )
+    .await?;
     Ok(resp.text)
 }
 

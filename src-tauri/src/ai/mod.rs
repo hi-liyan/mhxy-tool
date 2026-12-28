@@ -1,9 +1,9 @@
 mod agent;
-mod config;
+pub(crate) mod config;
 mod gang_skill;
 mod ledger;
-mod provider;
-mod sessions;
+pub(crate) mod provider;
+pub(crate) mod sessions;
 mod tools;
 mod xiulian;
 
