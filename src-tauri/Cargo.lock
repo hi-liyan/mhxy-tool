@@ -2416,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "xuanzhi"
-version = "0.38.0"
+version = "0.39.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
