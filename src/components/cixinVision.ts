@@ -63,21 +63,23 @@ function locateBoardCandidates(
   const rectSum = (arr: Int32Array, x0: number, y0: number, x1: number, y1: number) =>
     arr[y1 * stride + x1] - arr[y0 * stride + x1] - arr[y1 * stride + x0] + arr[y0 * stride + x0];
 
-  const minS = Math.max(48, Math.round(h * 0.34));
-  const maxS = Math.min(w - 20, Math.round(h * 0.82));
-  const sizeStep = Math.max(4, Math.round(h * 0.03));
+  const minDim = Math.min(w, h);
+  const minS = Math.max(40, Math.round(minDim * 0.18));
+  const maxS = Math.min(w - 16, h - 16, Math.round(minDim * 0.90));
+  const sizeStep = Math.max(4, Math.round(minDim * 0.03));
   const candidates: CandidateBox[] = [];
 
   for (let s = minS; s <= maxS; s += sizeStep) {
-    const posStep = Math.max(4, Math.round(s * 0.06));
-    const leftW = Math.max(12, Math.round(s * 0.32));
+    const posStep = Math.max(3, Math.round(s * 0.06));
+    const leftW = Math.max(10, Math.round(s * 0.32));
     const leftGap = Math.round(s * 0.06);
 
     for (let y = 0; y + s <= h; y += posStep) {
       for (let x = leftW + leftGap; x + s <= w; x += posStep) {
         const area = s * s;
         const warmRatio = rectSum(warmIntegral, x, y, x + s, y + s) / area;
-        if (warmRatio < 0.28) continue;
+        // 残局棋子占满大半棋盘时，暖底色占比可降至 ~0.18，需兼容满盘场景
+        if (warmRatio < 0.16) continue;
 
         // 左侧深藏青说明面板交叉验证：低亮度、冷色调、低暖色占比
         const lx0 = Math.max(0, x - leftGap - leftW);
@@ -87,7 +89,7 @@ function locateBoardCandidates(
         const leftLum = rectSum(lumIntegral, lx0, y, lx1, y + s) / lArea;
         const leftBlueBias = rectSum(blueBiasIntegral, lx0, y, lx1, y + s) / lArea;
 
-        if (leftWarm > 0.14 || leftLum > 105 || leftBlueBias < -10) continue;
+        if (leftWarm > 0.16 || leftLum > 115 || leftBlueBias < -12) continue;
 
         const score = warmRatio * 100 + (105 - leftLum) * 0.45 + Math.min(35, leftBlueBias + 10) * 0.5;
         candidates.push({ x, y, s, score });
@@ -259,9 +261,9 @@ function classify64Cells(
           if (inMid) midPx++;
 
           // 黑子像素：低亮度且中性无明显偏色
-          const isBlack = l < 88 && chroma < 36 && Math.abs(warmDiff) < 28;
+          const isBlack = l < 96 && chroma < 40 && Math.abs(warmDiff) < 30;
           // 白子像素：高亮度且中性无暖黄/红粉偏色（排除光亮可落子格、宝箱、粉色小人）
-          const isWhite = l > 135 && sat < 0.18 && Math.abs(warmDiff) < 26;
+          const isWhite = l > 120 && sat < 0.20 && Math.abs(warmDiff) < 28;
 
           if (isBlack) {
             blackPx++;
@@ -280,9 +282,9 @@ function classify64Cells(
       const midWhiteRatio = midWhitePx / midPx;
 
       // 必须中环也有高比例，防止中心「投票 1票」黑色小字误判为黑子
-      if (blackRatio >= 0.44 && midBlackRatio >= 0.38) {
+      if (blackRatio >= 0.38 && midBlackRatio >= 0.32) {
         board[row * 8 + col] = 2;
-      } else if (whiteRatio >= 0.44 && midWhiteRatio >= 0.38) {
+      } else if (whiteRatio >= 0.38 && midWhiteRatio >= 0.32) {
         board[row * 8 + col] = 1;
       }
     }
