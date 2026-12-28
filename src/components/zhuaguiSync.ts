@@ -1,3 +1,4 @@
+import type { ZhuaguiPetStatsFile } from "./zhuaguiCombat";
 import {
   DEFAULT_MOON_MAPS,
   GHOST_ARCHETYPES,
@@ -72,6 +73,7 @@ export interface ZhuaguiOverlayPayload {
   hourEyes: number;
   lastEntry: ZhuaguiLogEntry | null;
   statusText: string;
+  petStats?: ZhuaguiPetStatsFile;
 }
 
 const PREFS_KEY = "xuanzhi-zhuagui-prefs";

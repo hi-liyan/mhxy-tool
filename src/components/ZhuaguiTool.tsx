@@ -266,11 +266,12 @@ export function ZhuaguiTool() {
         hourEyes: stats.hourEyes,
         lastEntry: logEntries[0] ?? null,
         statusText,
+        petStats,
         ...override,
       };
       void emitTo("zhuagui-pad", ZHUAGUI_EV.stateUpdated, payload).catch(() => {});
     },
-    [smallGhost, bigGhost, prefs.moonMaps, prefs.watchDirs.length, watching, sharing, stats.hourCount, stats.hourEyes, logEntries, statusText],
+    [smallGhost, bigGhost, prefs.moonMaps, prefs.watchDirs.length, watching, sharing, stats.hourCount, stats.hourEyes, logEntries, statusText, petStats],
   );
 
   useEffect(() => {
@@ -644,7 +645,7 @@ export function ZhuaguiTool() {
       return;
     }
     if (watching) {
-      await cixin.watchStop().catch(() => {});
+      await cixin.stopWatch().catch(() => {});
       setWatching(false);
       setStatusText("已停止截图目录监听。");
       return;
@@ -658,7 +659,7 @@ export function ZhuaguiTool() {
       setPrefs((p) => ({ ...p, watchDirs: resolved }));
     }
     try {
-      await cixin.watchStart(dirs);
+      await cixin.startWatch(dirs);
       setWatching(true);
       setStatusText(`监听截图目录中：${dirs.join("、")}`);
     } catch (e) {
@@ -847,7 +848,7 @@ export function ZhuaguiTool() {
     const ok = await confirm({
       title: "清空样本库",
       okText: "确认清空",
-      body: `确认清空 zhuagui_samples/ 中全部 ${samplesStats.count} 张裁剪样本吗？`,
+      message: `确认清空 zhuagui_samples/ 中全部 ${samplesStats.count} 张裁剪样本吗？`,
     });
     if (!ok) return;
     await zhuagui.clearSamples();
@@ -859,7 +860,7 @@ export function ZhuaguiTool() {
     const ok = await confirm({
       title: "清空抓鬼日志",
       okText: "确认清空",
-      body: `确认清空全部 ${logEntries.length} 条抓鬼记录吗？清空后无法恢复。`,
+      message: `确认清空全部 ${logEntries.length} 条抓鬼记录吗？清空后无法恢复。`,
     });
     if (!ok) return;
     await persistLog([]);
@@ -1442,8 +1443,8 @@ export function ZhuaguiTool() {
       </div>
 
       {/* 桌面端原生共享 / OBS 直连选择器 */}
+      {pickerOpen && (
       <Modal
-        open={pickerOpen}
         title="选择共享源（窗口 / OBS 直连）"
         onClose={() => setPickerOpen(false)}
       >
@@ -1531,6 +1532,7 @@ export function ZhuaguiTool() {
           </div>
         )}
       </Modal>
+      )}
     </div>
   );
 }
