@@ -281,16 +281,59 @@ function negamax(
   return best;
 }
 
-function nearestExitDistance(mapId: keyof typeof MAP_DEFS, x: number, y: number): number {
+const ARRIVAL_POINTS: Partial<Record<MapId, readonly { x: number; y: number; tag?: string }[]>> = {
+  csjw: [{ x: 146, y: 158, tag: "近长寿出口" }],
+  hgs: [{ x: 16, y: 12, tag: "近傲来入口" }],
+  dhw: [
+    { x: 64, y: 112, tag: "小图近点" },
+    { x: 10, y: 58, tag: "小图近点" },
+  ],
+  jy: [
+    { x: 63, y: 115, tag: "飞行符直达" },
+    { x: 274, y: 54, tag: "近东海湾" },
+    { x: 18, y: 128, tag: "近野外" },
+  ],
+  jnyw: [
+    { x: 18, y: 108, tag: "近长安东门" },
+    { x: 146, y: 16, tag: "近建邺出口" },
+  ],
+  jw: [
+    { x: 18, y: 14, tag: "近朱紫出口" },
+    { x: 620, y: 40, tag: "近国境出口" },
+  ],
+  gj: [
+    { x: 218, y: 188, tag: "近长安驿站" },
+    { x: 326, y: 292, tag: "近长安西门" },
+  ],
+};
+
+function nearestArrivalInfo(
+  mapId: keyof typeof MAP_DEFS,
+  x: number,
+  y: number,
+): { dist: number; tag?: string } {
+  const custom = ARRIVAL_POINTS[mapId];
+  if (custom && custom.length > 0) {
+    let best = Infinity;
+    let bestTag: string | undefined;
+    for (const pt of custom) {
+      const d = Math.hypot(x - pt.x, y - pt.y);
+      if (d < best) {
+        best = d;
+        bestTag = pt.tag;
+      }
+    }
+    return { dist: best, tag: bestTag };
+  }
   const map = MAP_DEFS[mapId];
   const exits = map.landmarks.filter((lm) => lm.kind === "exit");
-  if (exits.length === 0) return Math.hypot(map.width * 0.5, map.height * 0.5);
+  if (exits.length === 0) return { dist: Math.hypot(map.width * 0.5, map.height * 0.5) };
   let best = Infinity;
   for (const ex of exits) {
     const d = Math.hypot(x - ex.x, y - ex.y);
     if (d < best) best = d;
   }
-  return best;
+  return { dist: best };
 }
 
 interface EfficiencyDetail {
@@ -316,9 +359,9 @@ export function evaluateCellEfficiency(
   const map = MAP_DEFS[data.mapId];
   const tags: string[] = [];
 
-  // 1. 跑路便捷分（仅当同图且有坐标且距离 <= 85 步时才优先于导标旗；远点直接按导标旗/传送口算）
+  // 1. 跑路便捷分（仅当同图且有坐标且距离 <= 85 步时才优先于导标旗；远点直接按导标旗/真实入口算）
   let travelScore = 0;
-  const exitDist = nearestExitDistance(data.mapId, data.x, data.y);
+  const { dist: exitDist, tag: arrivalTag } = nearestArrivalInfo(data.mapId, data.x, data.y);
   const sameMapDist =
     currentLocation &&
     data.mapId === currentLocation.mapId &&
@@ -344,41 +387,45 @@ export function evaluateCellEfficiency(
       travelScore = Math.round(4 - exitDist * 0.12);
     }
   } else if (data.mapId === "jy") {
-    travelScore = Math.round(22 - exitDist * 0.08);
-    if (exitDist <= 65) tags.push("近传送/好跑");
+    travelScore = Math.round(25 - exitDist * 0.06);
+    if (exitDist <= 95 && arrivalTag) tags.push(arrivalTag);
+    else tags.push("飞行符直达");
   } else if (data.mapId === "dhw") {
     travelScore = Math.round(18 - exitDist * 0.10);
     if (exitDist <= 45) tags.push("小图近点");
   } else if (data.mapId === "hgs") {
-    travelScore = Math.round(16 - exitDist * 0.14);
+    travelScore = Math.round(15 - exitDist * 0.15);
     if (exitDist <= 45) tags.push("近傲来入口");
+    else if (exitDist > 100) tags.push("远点跑图");
   } else if (data.mapId === "csjw") {
-    travelScore = Math.round(14 - exitDist * 0.12);
+    travelScore = Math.round(12 - exitDist * 0.16);
     if (exitDist <= 55) tags.push("近长寿出口");
+    else if (exitDist > 100) tags.push("远点跑图");
   } else if (data.mapId === "jnyw") {
     travelScore = Math.round(12 - exitDist * 0.12);
+    if (exitDist > 95) tags.push("远点跑图");
   } else if (data.mapId === "jw") {
     travelScore = Math.round(6 - exitDist * 0.14);
-    if (exitDist <= 50) tags.push("近朱紫出口");
+    if (exitDist <= 50 && arrivalTag) tags.push(arrivalTag);
     else tags.push("远点跑图");
   } else if (data.mapId === "gj") {
-    travelScore = Math.round(-8 - exitDist * 0.10);
-    if (exitDist > 120) tags.push("远点跑图");
+    travelScore = Math.round(-6 - exitDist * 0.10);
+    if (exitDist > 110) tags.push("远点跑图");
   }
 
   // 2. 象限怪数分
   let quadScore = 0;
   if (row < 4 && col < 4) {
-    quadScore = 26;
+    quadScore = 18;
     tags.push("6怪左上");
   } else if (row < 4 && col >= 4) {
-    quadScore = 18;
+    quadScore = 12;
     tags.push("6怪右上");
   } else if (row >= 4 && col < 4) {
-    quadScore = 4;
+    quadScore = 2;
     tags.push("8怪左下");
   } else {
-    quadScore = -8;
+    quadScore = -6;
     tags.push("8怪右下");
   }
 
@@ -443,8 +490,8 @@ export function recommendMoves(
     else if (isX) tags.push("慎踩X位");
 
     if (mode === "speed") {
-      const travelW = prefs.speedBias === "travel" ? 2.4 : prefs.speedBias === "quadrant" ? 1.2 : 1.8;
-      const quadW = prefs.speedBias === "quadrant" ? 2.4 : prefs.speedBias === "travel" ? 1.1 : 1.6;
+      const travelW = prefs.speedBias === "travel" ? 2.6 : prefs.speedBias === "quadrant" ? 1.2 : 2.0;
+      const quadW = prefs.speedBias === "quadrant" ? 2.2 : prefs.speedBias === "travel" ? 0.8 : 1.2;
       const effTotal = eff.travelScore * travelW + eff.quadScore * quadW + eff.taskScore * 1.4;
 
       // 黑白棋安全护栏：大幅落后最优局面的步数给惩罚，避免送角崩盘

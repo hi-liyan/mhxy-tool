@@ -116,3 +116,20 @@ test("parseHudOcrText completes partial occluded map names with or without coord
   assert.deepEqual(parseHudOcrText("果 山"), { mapId: "hgs", x: undefined, y: undefined });
   assert.deepEqual(parseHudOcrText("戌 时 11:25:19 长 寿 31 ， 24 ]"), { mapId: "cs", x: 31, y: 24 });
 });
+
+test("speed mode does not rank far csjw(19,88) above jy/dhw", () => {
+  const board = [
+    2, 0, 1, 0, 0, 0, 0, 0,
+    0, 2, 0, 0, 0, 0, 0, 0,
+    1, 2, 2, 2, 0, 0, 2, 1,
+    1, 2, 2, 2, 1, 1, 1, 1,
+    1, 2, 2, 2, 2, 1, 1, 1,
+    1, 2, 1, 2, 2, 0, 2, 1,
+    1, 1, 1, 0, 2, 0, 0, 0,
+    1, 1, 1, 0, 2, 0, 0, 0,
+  ];
+  const res = recommendMoves(board, "speed", DEFAULT_PREFS, { mapId: "cs", x: 31, y: 24, source: "ocr_hud" });
+  assert.equal(res.status, "ready");
+  assert.notEqual(res.recommendations[0].label, "H2");
+  assert.ok(["F8", "F6"].includes(res.recommendations[0].label));
+});
