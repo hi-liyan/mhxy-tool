@@ -110,7 +110,7 @@ export interface ZhuaguiMapLandmark {
   kind: "exit" | "flag" | "moon";
 }
 
-export type ZhuaguiMapAssetId = CixinMapId | "dm3";
+export type ZhuaguiMapAssetId = CixinMapId | "dm3" | "pt" | "wzg";
 
 export interface ZhuaguiMapDef {
   id: ZhuaguiMapId;
@@ -354,7 +354,7 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "普陀山",
     width: 100,
     height: 80,
-    assetId: null,
+    assetId: "pt",
     ghostKinds: ["small"],
     hasFlag: false,
     moonRecommended: false,
@@ -363,14 +363,13 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     routeHint: "大唐国境右下传传送；地图小，通常免眼。",
     landmarks: [{ name: "传送入口", x: 16, y: 16, kind: "exit" }],
     aliases: ["普陀"],
-    sourceNote: "高清底图待从 175lg.com 同步",
   },
   wzg: {
     id: "wzg",
     name: "五庄观",
     width: 100,
     height: 75,
-    assetId: null,
+    assetId: "wzg",
     ghostKinds: ["small"],
     hasFlag: false,
     moonRecommended: false,
@@ -379,7 +378,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     routeHint: "大唐境外中部进入；地图不大，可免眼。",
     landmarks: [{ name: "境外入口", x: 16, y: 14, kind: "exit" }],
     aliases: ["五庄"],
-    sourceNote: "高清底图待从 175lg.com 同步",
   },
   nec: {
     id: "nec",
