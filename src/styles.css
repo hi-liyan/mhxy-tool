@@ -4266,6 +4266,7 @@ nav button.active {
   text-overflow: ellipsis;
 }
 .quick-pad-foot {
+  position: relative;
   padding: 4px 8px;
   background: var(--panel-2);
   border-top: 1px solid var(--line);
@@ -4273,7 +4274,35 @@ nav button.active {
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+.quick-pad-foot-measure {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.quick-pad-foot-static {
+  display: block;
+}
+.quick-pad-marquee-track {
+  display: inline-flex;
+  width: max-content;
+  will-change: transform;
+  animation: quick-pad-marquee 16s linear infinite;
+}
+.quick-pad-foot:hover .quick-pad-marquee-track {
+  animation-play-state: paused;
+}
+.quick-pad-marquee-item {
+  padding-right: 40px;
+}
+@keyframes quick-pad-marquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
 }
 @media (max-width: 1160px) {
   .cixin-layout {

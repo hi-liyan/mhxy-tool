@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { cixin } from "../storage";
 import {
@@ -42,6 +42,25 @@ export function CixinOverlay() {
       void unlisten.then((fn) => fn());
     };
   }, []);
+
+  const footText = top1 ? top1.tip : "在游戏内按 PrintScreen 截图，或主窗按 Ctrl+V 识别。";
+  const footBoxRef = useRef<HTMLDivElement | null>(null);
+  const footMeasureRef = useRef<HTMLSpanElement | null>(null);
+  const [footOverflow, setFootOverflow] = useState(false);
+
+  useLayoutEffect(() => {
+    const checkOverflow = () => {
+      const box = footBoxRef.current;
+      const measure = footMeasureRef.current;
+      if (!box || !measure) return;
+      setFootOverflow(measure.scrollWidth > box.clientWidth - 16);
+    };
+    checkOverflow();
+    window.addEventListener("resize", checkOverflow);
+    return () => window.removeEventListener("resize", checkOverflow);
+  }, [footText]);
+
+  const marqueeDuration = `${Math.max(14, Math.round(footText.length * 0.35))}s`;
 
   const recMap = useMemo(() => {
     const m = new Map<number, number>();
@@ -163,8 +182,22 @@ export function CixinOverlay() {
         </div>
       </div>
 
-      <div className="quick-pad-foot" data-tauri-drag-region="false">
-        {top1 ? top1.tip : "在游戏内按 PrintScreen 截图，或主窗按 Ctrl+V 识别。"}
+      <div ref={footBoxRef} className="quick-pad-foot" data-tauri-drag-region="false" title={footText}>
+        <span ref={footMeasureRef} className="quick-pad-foot-measure" aria-hidden="true">
+          {footText}
+        </span>
+        {footOverflow ? (
+          <div
+            key={footText}
+            className="quick-pad-marquee-track"
+            style={{ animationDuration: marqueeDuration }}
+          >
+            <span className="quick-pad-marquee-item">{footText}</span>
+            <span className="quick-pad-marquee-item" aria-hidden="true">{footText}</span>
+          </div>
+        ) : (
+          <span className="quick-pad-foot-static">{footText}</span>
+        )}
       </div>
     </div>
   );
