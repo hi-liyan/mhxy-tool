@@ -1,5 +1,8 @@
 import { useEffect, useRef, type MouseEvent } from "react";
 import type { MapDef } from "./cixinData";
+import { MAP_IMAGES } from "./cixinMaps";
+
+const imageCache = new Map<string, HTMLImageElement>();
 
 export interface MapMarker {
   boardLabel: string;
@@ -84,10 +87,10 @@ function getLayout(map: MapDef, cssW: number): CanvasRect {
   const padT = 16;
   const padB = 24;
   const innerW = Math.max(120, cssW - padL - padR);
-  // 保持近似真实比例，同时对超宽地图（如大唐境外 640×120）设最小高度确保可读性
+  // 保持地图真实比例，仅对超宽图（如大唐境外 640×120）设最小高度确保可读性
   const rawRatio = map.height / map.width;
-  const clampedRatio = Math.max(0.38, Math.min(1.12, rawRatio));
-  const innerH = Math.round(Math.max(130, Math.min(280, innerW * clampedRatio)));
+  const clampedRatio = Math.max(0.24, Math.min(1.35, rawRatio));
+  const innerH = Math.round(Math.max(96, Math.min(340, innerW * clampedRatio)));
   return {
     padL,
     padR,
@@ -151,45 +154,53 @@ export function CixinMapCanvas({ map, active, siblings, onSelectMarker }: CixinM
       ctx.rect(rect.padL, rect.padT, rect.innerW, rect.innerH);
       ctx.clip();
 
-      // 2. 地形多边形
-      for (const p of map.polys) {
-        if (p.points.length < 3) continue;
-        ctx.beginPath();
-        p.points.forEach(([px, py], i) => {
-          const [cx, cy] = toCanvas(px, py, map, rect);
-          if (i === 0) ctx.moveTo(cx, cy);
-          else ctx.lineTo(cx, cy);
-        });
-        ctx.closePath();
-        ctx.fillStyle = MAP_PALETTE.poly[p.fill];
-        ctx.fill();
-        if (p.stroke) {
-          ctx.strokeStyle = MAP_PALETTE.polyStroke[p.fill];
-          ctx.lineWidth = 1;
+      const imgSrc = MAP_IMAGES[map.id];
+      const cachedImg = imageCache.get(imgSrc);
+      const hasRealMap = Boolean(cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0);
+
+      if (hasRealMap && cachedImg) {
+        ctx.drawImage(cachedImg, rect.padL, rect.padT, rect.innerW, rect.innerH);
+      } else {
+        // 2. 地形多边形（兜底示意）
+        for (const p of map.polys) {
+          if (p.points.length < 3) continue;
+          ctx.beginPath();
+          p.points.forEach(([px, py], i) => {
+            const [cx, cy] = toCanvas(px, py, map, rect);
+            if (i === 0) ctx.moveTo(cx, cy);
+            else ctx.lineTo(cx, cy);
+          });
+          ctx.closePath();
+          ctx.fillStyle = MAP_PALETTE.poly[p.fill];
+          ctx.fill();
+          if (p.stroke) {
+            ctx.strokeStyle = MAP_PALETTE.polyStroke[p.fill];
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        }
+
+        // 3. 道路 / 河流 / 桥梁 / 城墙
+        for (const l of map.lines) {
+          if (l.points.length < 2) continue;
+          ctx.beginPath();
+          l.points.forEach(([px, py], i) => {
+            const [cx, cy] = toCanvas(px, py, map, rect);
+            if (i === 0) ctx.moveTo(cx, cy);
+            else ctx.lineTo(cx, cy);
+          });
+          ctx.strokeStyle = MAP_PALETTE.line[l.kind];
+          ctx.lineWidth = l.width ?? 3;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
           ctx.stroke();
         }
-      }
-
-      // 3. 道路 / 河流 / 桥梁 / 城墙
-      for (const l of map.lines) {
-        if (l.points.length < 2) continue;
-        ctx.beginPath();
-        l.points.forEach(([px, py], i) => {
-          const [cx, cy] = toCanvas(px, py, map, rect);
-          if (i === 0) ctx.moveTo(cx, cy);
-          else ctx.lineTo(cx, cy);
-        });
-        ctx.strokeStyle = MAP_PALETTE.line[l.kind];
-        ctx.lineWidth = l.width ?? 3;
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-        ctx.stroke();
       }
 
       // 4. 坐标网格线
       const stepX = pickStep(map.width);
       const stepY = pickStep(map.height);
-      ctx.strokeStyle = MAP_PALETTE.grid;
+      ctx.strokeStyle = hasRealMap ? "rgba(255, 250, 232, 0.24)" : MAP_PALETTE.grid;
       ctx.lineWidth = 1;
       for (let gx = stepX; gx < map.width; gx += stepX) {
         const [cx] = toCanvas(gx, 0, map, rect);
@@ -206,31 +217,33 @@ export function CixinMapCanvas({ map, active, siblings, onSelectMarker }: CixinM
         ctx.stroke();
       }
 
-      // 5. 地图主要地标
-      ctx.font = "10px sans-serif";
-      ctx.textBaseline = "middle";
-      for (const lm of map.landmarks) {
-        const [lx, ly] = toCanvas(lm.x, lm.y, map, rect);
-        const color =
-          lm.kind === "exit"
-            ? MAP_PALETTE.landmarkExit
-            : lm.kind === "flag"
-              ? MAP_PALETTE.landmarkFlag
-              : MAP_PALETTE.landmarkNpc;
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        if (lm.kind === "exit") {
-          ctx.rect(lx - 3, ly - 3, 6, 6);
-        } else {
-          ctx.arc(lx, ly, 3, 0, Math.PI * 2);
-        }
-        ctx.fill();
+      // 5. 地图主要地标（仅在无真实底图时绘制，避免与 Tab 原图文字重叠）
+      if (!hasRealMap) {
+        ctx.font = "10px sans-serif";
+        ctx.textBaseline = "middle";
+        for (const lm of map.landmarks) {
+          const [lx, ly] = toCanvas(lm.x, lm.y, map, rect);
+          const color =
+            lm.kind === "exit"
+              ? MAP_PALETTE.landmarkExit
+              : lm.kind === "flag"
+                ? MAP_PALETTE.landmarkFlag
+                : MAP_PALETTE.landmarkNpc;
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          if (lm.kind === "exit") {
+            ctx.rect(lx - 3, ly - 3, 6, 6);
+          } else {
+            ctx.arc(lx, ly, 3, 0, Math.PI * 2);
+          }
+          ctx.fill();
 
-        const tw = ctx.measureText(lm.name).width;
-        const textRight = lx + 5 + tw < rect.padL + rect.innerW - 2;
-        ctx.textAlign = textRight ? "left" : "right";
-        ctx.fillStyle = "rgba(61, 37, 20, 0.78)";
-        ctx.fillText(lm.name, textRight ? lx + 5 : lx - 5, ly);
+          const tw = ctx.measureText(lm.name).width;
+          const textRight = lx + 5 + tw < rect.padL + rect.innerW - 2;
+          ctx.textAlign = textRight ? "left" : "right";
+          ctx.fillStyle = "rgba(61, 37, 20, 0.78)";
+          ctx.fillText(lm.name, textRight ? lx + 5 : lx - 5, ly);
+        }
       }
 
       // 6. 同地图其他棋格点
@@ -312,6 +325,13 @@ export function CixinMapCanvas({ map, active, siblings, onSelectMarker }: CixinM
       ctx.fillText(String(map.height), rect.padL - 4, rect.padT);
     };
 
+    const imgSrc = MAP_IMAGES[map.id];
+    if (!imageCache.has(imgSrc)) {
+      const img = new Image();
+      img.onload = () => draw();
+      img.src = imgSrc;
+      imageCache.set(imgSrc, img);
+    }
     draw();
     const ro = new ResizeObserver(draw);
     ro.observe(wrap);
