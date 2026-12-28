@@ -17,6 +17,9 @@ use tokio::task::JoinHandle;
 
 const EV_WATCHER_IMAGE: &str = "cixin-watcher-image";
 
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 #[derive(Default)]
 pub struct WatcherState {
     inner: Mutex<Option<ActiveWatcher>>,
@@ -181,6 +184,7 @@ pub async fn cixin_pick_dir() -> Result<Option<String>, String> {
     #[cfg(target_os = "windows")]
     {
         let output = tokio::task::spawn_blocking(|| {
+            use std::os::windows::process::CommandExt;
             let script = concat!(
                 "Add-Type -AssemblyName System.Windows.Forms;",
                 "$d = New-Object System.Windows.Forms.FolderBrowserDialog;",
@@ -190,6 +194,7 @@ pub async fn cixin_pick_dir() -> Result<Option<String>, String> {
             );
             std::process::Command::new("powershell")
                 .args(["-NoProfile", "-STA", "-Command", script])
+                .creation_flags(CREATE_NO_WINDOW)
                 .output()
         })
         .await
@@ -366,6 +371,7 @@ pub async fn cixin_ocr_hud(image_base64: String) -> Result<String, String> {
         let b64 = image_base64.trim().to_string();
         let output = tokio::task::spawn_blocking(move || {
             use std::io::Write;
+            use std::os::windows::process::CommandExt;
             use std::process::Stdio;
             let script = concat!(
                 "Add-Type -AssemblyName System.Runtime.WindowsRuntime;",
@@ -397,6 +403,7 @@ pub async fn cixin_ocr_hud(image_base64: String) -> Result<String, String> {
             );
             let mut child = std::process::Command::new("powershell")
                 .args(["-NoProfile", "-Command", script])
+                .creation_flags(CREATE_NO_WINDOW)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
