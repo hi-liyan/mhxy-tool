@@ -1,6 +1,12 @@
 import { useEffect, useRef } from "react";
 import { MAP_IMAGES } from "./cixinMaps";
-import { computeSearchBox, type ZhuaguiMapDef } from "./zhuaguiData";
+import dm3Img from "./maps/dm3.png";
+import { computeSearchBox, type ZhuaguiMapAssetId, type ZhuaguiMapDef } from "./zhuaguiData";
+
+const ZHUAGUI_MAP_IMAGES: Record<ZhuaguiMapAssetId, string> = {
+  ...MAP_IMAGES,
+  dm3: dm3Img,
+};
 
 const imgCache = new Map<string, HTMLImageElement>();
 
@@ -87,7 +93,7 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
         ];
       };
 
-      const imgSrc = map.assetId ? MAP_IMAGES[map.assetId] : null;
+      const imgSrc = map.assetId ? ZHUAGUI_MAP_IMAGES[map.assetId] : null;
       const cachedImg = imgSrc ? imgCache.get(imgSrc) : undefined;
       const hasRealMap = Boolean(cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0);
 
@@ -230,7 +236,7 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
       ctx.fillText(String(map.height), padL - 4, padT + 4);
     };
 
-    const imgSrc = map.assetId ? MAP_IMAGES[map.assetId] : null;
+    const imgSrc = map.assetId ? ZHUAGUI_MAP_IMAGES[map.assetId] : null;
     if (imgSrc && !imgCache.has(imgSrc)) {
       const img = new Image();
       img.onload = () => draw();

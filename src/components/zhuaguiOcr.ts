@@ -227,8 +227,8 @@ function detectMap(
     }
   }
 
-  // 3. 轻量模糊匹配：提取括号前的 2~6 个汉字
-  const prefixMatch = text.match(/([\u4e00-\u9fa5]{2,6})\s*[(（[【]\s*[0-9OoIlSsB]{1,3}/);
+  // 3. 轻量模糊匹配：提取坐标前的 2~6 个汉字（兼容无括号的“去江南野外102,40处”“去地狱迷宫三层,83,54”）
+  const prefixMatch = text.match(/([\u4e00-\u9fa5]{2,6})\s*[(（[【,，]?\s*[0-9OoIlSsB]{1,3}\s*[,，.·]\s*[0-9OoIlSsB]{1,3}/);
   if (prefixMatch) {
     const token = prefixMatch[1];
     let bestId: ZhuaguiMapId | null = null;
@@ -274,9 +274,19 @@ function detectKind(text: string, mapId: ZhuaguiMapId | null): GhostKind | null 
   return null;
 }
 
+/** 压缩 Windows OCR 在中文字符与标点之间插入的多余空格 */
+function compactOcrText(rawText: string): string {
+  return rawText
+    .replace(/\s+/g, " ")
+    .replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, "$1")
+    .replace(/([\u4e00-\u9fa5])\s+(?=[0-9()（）【】[\],，.·:：])/g, "$1")
+    .replace(/([0-9()（）【】[\],，.·:：])\s+(?=[\u4e00-\u9fa50-9,，.·])/g, "$1")
+    .trim();
+}
+
 /** 解析单段任务栏 OCR 原文，返回结构化结果与置信度 */
 export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): ParsedGhostResult {
-  const cleaned = rawText.replace(/\s+/g, " ").trim();
+  const cleaned = compactOcrText(rawText);
   if (!cleaned) {
     return {
       kind: null,
@@ -317,7 +327,7 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
 
   const kind = detectKind(cleaned, mapRes.mapId);
   const archetype = detectArchetype(cleaned, profile);
-  const roundMatch = cleaned.match(/第?\s*(\d{1,2})\s*[环/]/);
+  const roundMatch = cleaned.match(/第?\s*(\d{1,2})\s*[环/个]/);
   const round = roundMatch ? Math.max(1, Math.min(10, Number(roundMatch[1]))) : null;
 
   // 模糊词判断：带“附近/可能/一带”为未开眼；含“精确/准确/位于”且无模糊词视为已开眼
@@ -352,7 +362,7 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
  * 返回去重后的任务列表（每个 kind 最多保留置信度最高的一条）。
  */
 export function parseGhostOcrTasks(rawText: string, profile: ZhuaguiOcrProfile): ParsedGhostResult[] {
-  const cleaned = rawText.replace(/\r/g, "").trim();
+  const cleaned = compactOcrText(rawText.replace(/\r/g, ""));
   if (!cleaned) return [];
 
   // 按换行或任务标题前瞻切段
@@ -656,14 +666,18 @@ export async function preprocessCropForOcr(
       const g = d[i + 1];
       const b = d[i + 2];
       if (cfg.mode === "yellow_text") {
-        // 突出梦幻西游任务栏常见的亮黄/白字，压暗背景杂色
-        const isBrightText = r > th * 0.85 && g > th * 0.82 && (r + g - b > 60 || b > th * 0.9);
-        const v = isBrightText ? 20 : 245;
+        // 突出梦幻西游任务栏常见的亮黄/白/红/绿文字，压暗背景杂色为白底黑字
+        const isBrightText = r > th * 0.72 && g > th * 0.70 && (r + g - b > 50 || b > th * 0.78);
+        const isRedText = r > th * 0.72 && r - g > 35 && r - b > 35;
+        const isGreenText = g > th * 0.70 && g - r > 30 && g - b > 30;
+        const v = isBrightText || isRedText || isGreenText ? 20 : 245;
         d[i] = v;
         d[i + 1] = v;
         d[i + 2] = v;
       } else {
-        const lum = r * 0.299 + g * 0.587 + b * 0.114;
+        // 任务追踪栏含纯红地名/坐标与纯绿标题，取亮通道最大值避免红字在灰度化后变暗丢失
+        const recLum = r * 0.299 + g * 0.587 + b * 0.114;
+        const lum = Math.max(recLum, r * 0.88, g * 0.85);
         const v = Math.max(0, Math.min(255, Math.round((lum - 128) * c + 128)));
         d[i] = v;
         d[i + 1] = v;

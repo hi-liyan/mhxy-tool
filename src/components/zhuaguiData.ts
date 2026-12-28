@@ -110,13 +110,15 @@ export interface ZhuaguiMapLandmark {
   kind: "exit" | "flag" | "moon";
 }
 
+export type ZhuaguiMapAssetId = CixinMapId | "dm3";
+
 export interface ZhuaguiMapDef {
   id: ZhuaguiMapId;
   name: string;
   width: number;
   height: number;
-  /** 复用现有 cixin 底图的 ID；缺失高清图时为 null，后续可从 175lg.com 补齐 */
-  assetId: CixinMapId | null;
+  /** 复用现有 cixin 底图或抓鬼补充底图的 ID；缺失高清图时为 null */
+  assetId: ZhuaguiMapAssetId | null;
   ghostKinds: readonly GhostKind[];
   /** 导标旗是否可直达 */
   hasFlag: boolean;
@@ -486,7 +488,7 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "地狱迷宫三层",
     width: 128,
     height: 96,
-    assetId: null,
+    assetId: "dm3",
     ghostKinds: ["big"],
     hasFlag: false,
     moonRecommended: true,
@@ -495,7 +497,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     routeHint: "高频难飞迷宫！强烈建议绑定月光宝匣在中心 (65, 55)。",
     landmarks: [{ name: "月光推荐", x: 65, y: 55, kind: "moon" }],
     aliases: ["地狱迷宫", "地迷三层", "地狱三层", "地狱迷言三层"],
-    sourceNote: "高清底图待从 175lg.com 同步",
   },
 };
 
