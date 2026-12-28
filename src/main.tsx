@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { MotionConfig } from "motion/react";
 import App from "./App";
+import { CixinOverlay } from "./components/CixinOverlay";
 import { StoreProvider } from "./store";
 import { UiProvider } from "./components/ui";
 import "./styles.css";
@@ -24,14 +25,20 @@ window.addEventListener(
   true,
 );
 
+const isQuickPad = new URLSearchParams(window.location.search).get("window") === "quick-pad";
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <MotionConfig reducedMotion="user">
-      <StoreProvider>
-        <UiProvider>
-          <App />
-        </UiProvider>
-      </StoreProvider>
+      {isQuickPad ? (
+        <CixinOverlay />
+      ) : (
+        <StoreProvider>
+          <UiProvider>
+            <App />
+          </UiProvider>
+        </StoreProvider>
+      )}
     </MotionConfig>
   </React.StrictMode>,
 );

@@ -1,13 +1,33 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { emitTo, listen } from "@tauri-apps/api/event";
+import { cixin, type CixinWatcherImage } from "../storage";
+import { SegmentedControl, useUi } from "./ui";
 import { BOARD_CELL_DATA, MAP_DEFS, TASK_META, type BoardCellData, type MapId, type TaskKind } from "./cixinData";
 import { CixinMapCanvas, type MapMarker } from "./CixinMapCanvas";
+import {
+  DEFAULT_CIXIN_PREFS,
+  createInitialBoard,
+  recommendMoves,
+  type BoardState,
+  type CellOwner,
+  type CixinPrefs,
+  type StrategyMode,
+} from "./cixinEngine";
+import { recognizeBoardFromSource } from "./cixinVision";
+import {
+  CIXIN_EV,
+  loadSavedCixinDirs,
+  loadSavedCixinPrefs,
+  saveCixinDirs,
+  saveCixinPrefs,
+  type CixinOverlayPayload,
+} from "./cixinSync";
 
 /**
- * 慈心渡鬼（善恶棋盘）攻略：
- * 1. 大号 8×8 善恶棋盘位置图：格内标注地图名称、坐标与任务类型；
- *    默认「按地图」着色，并支持「任务类型」「落子权重」「象限难度」视角切换与图例高亮。
- * 2. 点击任意格子在棋盘右侧用 Canvas 绘制对应梦幻西游地图的近似形状、地貌与坐标点。
- * 3. 棋盘下方排列高频小技巧与数据说明；另一 Tab 提供完整活动流程、任务应对与奖励一览。
+ * 慈心渡鬼（善恶棋盘）攻略与自动识图推荐：
+ * 1. 支持游戏截图目录只读监听 + Ctrl+V 粘贴/拖拽截图，纯本地识别 8×8 黑白棋盘并计算 Top 3 推荐落点；
+ * 2. 点击任意格子可在「查看地图」与「手动纠错（空→白→黑）」间切换，推荐实时重算并同步至置顶悬浮小窗；
+ * 3. 右侧 Canvas 联动绘制对应梦幻西游地图近似地形、坐标点与应对口诀。
  */
 
 const SIZE = 8;
@@ -125,6 +145,12 @@ const QUADRANT_META: Record<
   },
 };
 
+const STRATEGY_OPTIONS: readonly { value: StrategyMode; label: string }[] = [
+  { value: "speed", label: "速刷效率" },
+  { value: "win", label: "稳赢抢角" },
+  { value: "draw", label: "控平局" },
+];
+
 function getPositionType(r: number, c: number): PositionType {
   if ((r === 3 || r === 4) && (c === 3 || c === 4)) return "start";
   const isEdgeR = r === 0 || r === 7;
@@ -172,10 +198,253 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function BoardReference() {
+  const { toast } = useUi();
   const [view, setView] = useState<ViewMode>("map");
-  const [selectedIdx, setSelectedIdx] = useState<number>(0); // 默认选中 A1
+  const [selectedIdx, setSelectedIdx] = useState<number>(0);
   const [activeLegend, setActiveLegend] = useState<string | null>(null);
   const [hoverLegend, setHoverLegend] = useState<string | null>(null);
+
+  // 识图与推荐状态（仅存内存，不写记账文件）
+  const [boardState, setBoardState] = useState<BoardState>(() => createInitialBoard());
+  const [hasRecognized, setHasRecognized] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [strategy, setStrategy] = useState<StrategyMode>("speed");
+  const [prefs, setPrefs] = useState<CixinPrefs>(() => loadSavedCixinPrefs(DEFAULT_CIXIN_PREFS));
+  const [dirInput, setDirInput] = useState<string>(() => loadSavedCixinDirs().join("; "));
+  const [watching, setWatching] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string>("开局参考 · 按 Ctrl+V 粘贴或开启目录监听");
+  const lastBoardHashRef = useRef<string>("");
+
+  const engineResult = useMemo(
+    () => recommendMoves(boardState, strategy, prefs),
+    [boardState, strategy, prefs],
+  );
+
+  const recByIdx = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const r of engineResult.recommendations) m.set(r.idx, r.rank);
+    return m;
+  }, [engineResult.recommendations]);
+
+  // 同步盘面到置顶悬浮小窗
+  const pushOverlay = useCallback(
+    (nextBoard: BoardState, nextStrategy: StrategyMode, nextPrefs: CixinPrefs, nextWatching: boolean, nextStatus?: string) => {
+      if (!cixin.available) return;
+      const payload: CixinOverlayPayload = {
+        board: nextBoard,
+        strategy: nextStrategy,
+        prefs: nextPrefs,
+        watching: nextWatching,
+        result: recommendMoves(nextBoard, nextStrategy, nextPrefs),
+        statusText: nextStatus,
+      };
+      void emitTo("quick-pad", CIXIN_EV.boardUpdated, payload).catch(() => {});
+    },
+    [],
+  );
+
+  useEffect(() => {
+    pushOverlay(boardState, strategy, prefs, watching, statusMsg);
+  }, [boardState, strategy, prefs, watching, statusMsg, pushOverlay]);
+
+  // 识别图片通用入口（支持静默忽略非棋盘图）
+  const processImageSource = useCallback(
+    async (source: Blob | string, silentIfNotBoard: boolean) => {
+      try {
+        const res = await recognizeBoardFromSource(source);
+        if (!res.found || !res.board) {
+          if (!silentIfNotBoard) {
+            toast(res.reason ?? "未检测到善恶棋盘", "err");
+          }
+          return;
+        }
+        const hash = res.board.join("");
+        if (hash === lastBoardHashRef.current) {
+          setStatusMsg("盘面未变化（已复用当前推荐）");
+          return;
+        }
+        lastBoardHashRef.current = hash;
+        setBoardState(res.board);
+        setHasRecognized(true);
+
+        const nextEngine = recommendMoves(res.board, strategy, prefs);
+        if (nextEngine.recommendations.length > 0) {
+          setSelectedIdx(nextEngine.recommendations[0].idx);
+        }
+        const msg = res.reason
+          ? res.reason
+          : `已识别（白 ${nextEngine.counts.white} : 黑 ${nextEngine.counts.black}）`;
+        setStatusMsg(msg);
+      } catch (e) {
+        if (!silentIfNotBoard) {
+          toast(e instanceof Error ? e.message : "识图失败", "err");
+        }
+      }
+    },
+    [prefs, strategy, toast],
+  );
+
+  // 全局粘贴监听（Ctrl+V）
+  useEffect(() => {
+    const onPaste = (ev: ClipboardEvent) => {
+      const items = ev.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            ev.preventDefault();
+            void processImageSource(file, false);
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [processImageSource]);
+
+  // 桌面端：接收目录监听图片、悬浮窗策略切换
+  useEffect(() => {
+    if (!cixin.available) return;
+    const un1 = listen<CixinWatcherImage>(CIXIN_EV.watcherImage, (ev) => {
+      const dataUrl = `data:${ev.payload.mime};base64,${ev.payload.dataBase64}`;
+      void processImageSource(dataUrl, true);
+    });
+    const un2 = listen<StrategyMode>(CIXIN_EV.setStrategy, (ev) => {
+      setStrategy(ev.payload);
+    });
+    const un3 = listen(CIXIN_EV.overlayClosed, () => {
+      // 用户主动关闭悬浮窗时，若无需保持监听可自行停止
+    });
+    return () => {
+      void un1.then((fn) => fn());
+      void un2.then((fn) => fn());
+      void un3.then((fn) => fn());
+    };
+  }, [processImageSource]);
+
+  async function handlePickDir() {
+    try {
+      const picked = await cixin.pickDir();
+      if (!picked) return;
+      const resolved = await cixin.resolveDirs(picked);
+      const next = resolved.join("; ");
+      setDirInput(next);
+      saveCixinDirs(resolved);
+      toast(`已定位截图目录：${resolved.join("、")}`);
+      if (watching) {
+        await cixin.startWatch(resolved);
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "err");
+    }
+  }
+
+  async function handleToggleWatch() {
+    if (!cixin.available) {
+      toast("目录监听仅桌面版可用，浏览器预览请直接 Ctrl+V 粘贴截图", "err");
+      return;
+    }
+    if (watching) {
+      await cixin.stopWatch();
+      setWatching(false);
+      setStatusMsg("已暂停目录监听");
+      return;
+    }
+    const rawList = dirInput
+      .split(/[;；\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (rawList.length === 0) {
+      toast("请先选择或填写梦幻截图目录（screen\\jd 或 screen\\wm）", "err");
+      return;
+    }
+    try {
+      const resolved: string[] = [];
+      for (const p of rawList) {
+        const list = await cixin.resolveDirs(p);
+        for (const item of list) {
+          if (!resolved.includes(item)) resolved.push(item);
+        }
+      }
+      const activeDirs = await cixin.startWatch(resolved);
+      setDirInput(activeDirs.join("; "));
+      saveCixinDirs(activeDirs);
+      setWatching(true);
+      setStatusMsg(`正在只读监听 ${activeDirs.length} 个截图目录`);
+      toast("已开启截图目录监听");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "err");
+    }
+  }
+
+  async function handleOpenOverlay() {
+    try {
+      await cixin.openOverlay();
+      pushOverlay(boardState, strategy, prefs, watching, statusMsg);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "err");
+    }
+  }
+
+  async function handlePasteClick() {
+    if (!navigator.clipboard?.read) {
+      toast("请直接按 Ctrl+V 粘贴截图，或将图片拖入棋盘区域");
+      return;
+    }
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith("image/"));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          await processImageSource(blob, false);
+          return;
+        }
+      }
+      toast("剪贴板中没有图片，请先截图后粘贴", "err");
+    } catch {
+      toast("请直接按 Ctrl+V 粘贴截图，或将图片拖入棋盘区域");
+    }
+  }
+
+  function handleDrop(ev: DragEvent<HTMLDivElement>) {
+    ev.preventDefault();
+    const file = ev.dataTransfer.files?.[0];
+    if (file && file.type.startsWith("image/")) {
+      void processImageSource(file, false);
+    }
+  }
+
+  function handleResetBoard() {
+    const initial = createInitialBoard();
+    lastBoardHashRef.current = "";
+    setBoardState(initial);
+    setHasRecognized(false);
+    setStatusMsg("已重置为开局 4 子");
+  }
+
+  function updatePrefs(patch: Partial<CixinPrefs>) {
+    const next = { ...prefs, ...patch };
+    setPrefs(next);
+    saveCixinPrefs(next);
+  }
+
+  function handleCellClick(cell: CellMeta) {
+    if (!editMode) {
+      setSelectedIdx(cell.idx);
+      return;
+    }
+    const next = boardState.slice();
+    const cur = next[cell.idx];
+    const nextOwner: CellOwner = cur === 0 ? 1 : cur === 1 ? 2 : 0;
+    next[cell.idx] = nextOwner;
+    lastBoardHashRef.current = next.join("");
+    setBoardState(next);
+    setHasRecognized(true);
+    setSelectedIdx(cell.idx);
+  }
 
   const highlightKey = hoverLegend ?? activeLegend;
   const selected = BOARD_CELLS[selectedIdx];
@@ -194,12 +463,7 @@ function BoardReference() {
           className: `map-${id}`,
           count: BOARD_CELLS.filter((cell) => cell.data?.mapId === id).length,
         })),
-        {
-          key: "start",
-          label: "开局中心",
-          className: "pos-start",
-          count: 4,
-        },
+        { key: "start", label: "开局中心", className: "pos-start", count: 4 },
       ];
     }
     if (view === "task") {
@@ -211,12 +475,7 @@ function BoardReference() {
           className: TASK_META[key].className,
           count: BOARD_CELLS.filter((cell) => cell.data?.task === key).length,
         })),
-        {
-          key: "start",
-          label: "开局中心",
-          className: "pos-start",
-          count: 4,
-        },
+        { key: "start", label: "开局中心", className: "pos-start", count: 4 },
       ];
     }
     if (view === "weight") {
@@ -290,7 +549,88 @@ function BoardReference() {
   }
 
   return (
-    <div className="cixin-scroll">
+    <div
+      className="cixin-scroll"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={handleDrop}
+    >
+      <section className="card cixin-vision-bar" data-tauri-drag-region="false">
+        <div className="cixin-vision-row">
+          <div className="cixin-dir-box">
+            <span className={watching ? "cixin-watch-dot on" : "cixin-watch-dot"} title={watching ? "监听中" : "未监听"} />
+            <input
+              type="text"
+              className="input cixin-dir-input"
+              value={dirInput}
+              onChange={(e) => setDirInput(e.target.value)}
+              placeholder="梦幻截图目录（如 D:\梦幻西游\screen\jd）"
+            />
+            <button type="button" className="btn small" onClick={() => void handlePickDir()}>
+              选目录
+            </button>
+            <button
+              type="button"
+              className={watching ? "btn small primary" : "btn small"}
+              onClick={() => void handleToggleWatch()}
+            >
+              {watching ? "停止监听" : "开启监听"}
+            </button>
+          </div>
+          <button type="button" className="btn small" onClick={() => void handlePasteClick()}>
+            粘贴截图 (Ctrl+V)
+          </button>
+          <button type="button" className="btn small" onClick={() => void handleOpenOverlay()}>
+            置顶悬浮窗
+          </button>
+          <button
+            type="button"
+            className={editMode ? "btn small primary" : "btn small"}
+            onClick={() => setEditMode((v) => !v)}
+            title="开启后点击棋格可手动修正 空/白/黑"
+          >
+            {editMode ? "纠错中（点格改子）" : "手动纠错"}
+          </button>
+          <button type="button" className="btn small" onClick={handleResetBoard}>
+            重置开局
+          </button>
+        </div>
+
+        <div className="cixin-prefs-row">
+          <SegmentedControl
+            layoutId="cixin-strategy"
+            options={STRATEGY_OPTIONS}
+            value={strategy}
+            onChange={setStrategy}
+          />
+          <label className="cixin-check">
+            <input
+              type="checkbox"
+              checked={prefs.avoidSlowTasks}
+              onChange={(e) => updatePrefs({ avoidSlowTasks: e.target.checked })}
+            />
+            <span>避开猜拳/种花</span>
+          </label>
+          <label className="cixin-check">
+            <input
+              type="checkbox"
+              checked={prefs.hasWestFlags}
+              onChange={(e) => updatePrefs({ hasWestFlags: e.target.checked })}
+            />
+            <span>有西梁/宝象旗</span>
+          </label>
+          <span className="cixin-score-pill">
+            <span>{statusMsg}</span>
+            <span>
+              白 {engineResult.counts.white} : 黑 {engineResult.counts.black}
+            </span>
+          </span>
+        </div>
+
+        <div className="cixin-safety-note">
+          安全提示：仅作纯视觉参考（退出慈心工具即自动停止监听），请保持全程真人手动点击与跑图，切勿搭配连点器、鼠标宏或同步器使用。
+        </div>
+      </section>
+
       <div className="cixin-layout">
         <section className="card cixin-board-card" data-tauri-drag-region="false">
           <div className="cixin-board-head">
@@ -381,6 +721,8 @@ function BoardReference() {
                   const isDividerRow = cell.row === 3;
                   const markCorner = view === "quadrant" && cell.posType === "corner" ? "mark-corner" : "";
                   const markX = view === "quadrant" && cell.posType === "x-pos" ? "mark-x" : "";
+                  const stone = boardState[cell.idx];
+                  const rank = recByIdx.get(cell.idx);
 
                   return (
                     <button
@@ -391,6 +733,7 @@ function BoardReference() {
                         getCellColorClass(cell),
                         markCorner,
                         markX,
+                        rank === 1 ? "rec-1" : rank === 2 ? "rec-2" : "",
                         isDimmed ? "dim" : "",
                         isSelected ? "selected" : "",
                         isDividerCol ? "div-right" : "",
@@ -398,14 +741,14 @@ function BoardReference() {
                       ]
                         .filter(Boolean)
                         .join(" ")}
-                      onClick={() => setSelectedIdx(cell.idx)}
+                      onClick={() => handleCellClick(cell)}
                       title={
                         cell.data
                           ? `${cell.label} · ${cell.data.scene} (${cell.data.x}, ${cell.data.y}) · ${taskMeta?.label ?? ""} · ${posMeta.label}`
                           : `${cell.label} · 开局中心`
                       }
                     >
-                      {cell.startPiece ? (
+                      {cell.startPiece && !hasRecognized ? (
                         <span className={`cixin-piece ${cell.startPiece}`} />
                       ) : cell.data ? (
                         <span className="cixin-cell-inner">
@@ -421,6 +764,16 @@ function BoardReference() {
                           </span>
                         </span>
                       ) : null}
+
+                      {(hasRecognized || !cell.startPiece) && stone !== 0 && (
+                        <span className="cixin-cell-stone">
+                          <span className={`cixin-piece mini ${stone === 1 ? "white" : "black"}`} />
+                        </span>
+                      )}
+
+                      {rank && (
+                        <span className={`cixin-rec-badge rank-${rank}`}>{rank}</span>
+                      )}
                     </button>
                   );
                 })}
@@ -434,6 +787,29 @@ function BoardReference() {
         </section>
 
         <aside className="card cixin-panel" data-tauri-drag-region="false">
+          {engineResult.recommendations.length > 0 && (
+            <div className="cixin-rec-list">
+              {engineResult.recommendations.map((rec) => (
+                <button
+                  key={rec.idx}
+                  type="button"
+                  className={selectedIdx === rec.idx ? "cixin-rec-item active" : "cixin-rec-item"}
+                  onClick={() => setSelectedIdx(rec.idx)}
+                >
+                  <span className={`cixin-rec-rank rank-${rec.rank}`}>{rec.rank}</span>
+                  <span className="cixin-rec-main">
+                    <span className="cixin-rec-title">
+                      {rec.label} · {rec.scene} ({rec.x},{rec.y})
+                    </span>
+                    <span className="cixin-rec-sub">
+                      翻 {rec.flips} 子 · {rec.reason}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="cixin-detail-head">
             <span className="cixin-coord-badge">{selected.label}</span>
             <div className="cixin-detail-main">
@@ -672,6 +1048,17 @@ const TABS: [TabKey, string][] = [
 
 export function CixinTool() {
   const [tab, setTab] = useState<TabKey>("board");
+
+  // 退出慈心渡鬼工具（组件卸载）时，立即停止目录监听并关闭置顶悬浮窗
+  useEffect(() => {
+    return () => {
+      if (cixin.available) {
+        void cixin.stopWatch();
+        void cixin.closeOverlay();
+      }
+    };
+  }, []);
+
   return (
     <>
       <div className="tabs">

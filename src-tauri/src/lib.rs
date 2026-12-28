@@ -5,6 +5,8 @@ use tauri::{AppHandle, Manager};
 
 mod ai;
 mod cbg;
+#[cfg(desktop)]
+mod cixin_watcher;
 mod data_path;
 #[cfg(desktop)]
 mod desktop;
@@ -199,6 +201,7 @@ pub fn run() {
 
     #[cfg(desktop)]
     let builder = builder
+        .manage(cixin_watcher::WatcherState::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::show_main_window(app);
         }))
@@ -275,6 +278,13 @@ pub fn run() {
             desktop::tray_update,
             desktop::main_show,
             desktop::main_toggle,
+            desktop::cixin_overlay_show,
+            desktop::cixin_overlay_hide,
+            cixin_watcher::cixin_pick_dir,
+            cixin_watcher::cixin_resolve_dirs,
+            cixin_watcher::cixin_watch_start,
+            cixin_watcher::cixin_watch_stop,
+            cixin_watcher::cixin_watch_status,
             updater::get_app_version,
             updater::open_release_page
         ]);

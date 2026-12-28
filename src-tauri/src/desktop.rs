@@ -6,11 +6,12 @@
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    App, AppHandle, Emitter, Manager, Wry,
+    App, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Wry,
 };
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 pub const MAIN: &str = "main";
+pub const QUICK_PAD: &str = "quick-pad";
 const TRAY_ID: &str = "main-tray";
 
 type Res<T> = Result<T, String>;
@@ -60,7 +61,7 @@ pub fn setup(app: &App) -> tauri::Result<()> {
 
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
-        .tooltip("梦幻记账")
+        .tooltip("XuanZhi")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show_main_window(app),
@@ -120,6 +121,38 @@ pub fn main_show(app: AppHandle) {
 #[tauri::command]
 pub fn main_toggle(app: AppHandle) {
     toggle_main_window(&app);
+}
+
+/// 打开置顶不抢焦点的独立悬浮小窗（随手便签）
+#[tauri::command]
+pub fn cixin_overlay_show(app: AppHandle) -> Res<()> {
+    if let Some(win) = app.get_webview_window(QUICK_PAD) {
+        win.show().map_err(err)?;
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(
+        &app,
+        QUICK_PAD,
+        WebviewUrl::App("index.html?window=quick-pad".into()),
+    )
+    .title("随手便签")
+    .inner_size(292.0, 226.0)
+    .resizable(false)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(false)
+    .build()
+    .map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cixin_overlay_hide(app: AppHandle) -> Res<()> {
+    if let Some(win) = app.get_webview_window(QUICK_PAD) {
+        win.close().map_err(err)?;
+    }
+    Ok(())
 }
 
 /// 窗口关闭按钮只隐藏窗口：主窗口隐藏后托盘和快捷键继续工作

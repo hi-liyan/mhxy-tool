@@ -1,0 +1,393 @@
+import { getLegalMoves, type BoardState, type CellOwner } from "./cixinEngine";
+
+export interface BoardRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface VisionResult {
+  found: boolean;
+  board: BoardState | null;
+  rect: BoardRect | null;
+  confidence: number;
+  reason?: string;
+}
+
+function isWarmBoardPixel(r: number, g: number, b: number): boolean {
+  const diff = r - b;
+  return r >= 115 && g >= 85 && b >= 40 && r > g && g > b && diff >= 26 && diff <= 140;
+}
+
+interface CandidateBox {
+  x: number;
+  y: number;
+  s: number;
+  score: number;
+}
+
+/**
+ * 在下采样图像上定位「暖沙黄 1:1 正方形棋盘 + 左侧深藏青说明面板」。
+ */
+function locateBoardCandidates(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number,
+): CandidateBox[] {
+  const warmIntegral = new Int32Array((w + 1) * (h + 1));
+  const lumIntegral = new Int32Array((w + 1) * (h + 1));
+  const blueBiasIntegral = new Int32Array((w + 1) * (h + 1));
+  const stride = w + 1;
+
+  for (let y = 0; y < h; y++) {
+    let rowWarm = 0;
+    let rowLum = 0;
+    let rowBlue = 0;
+    const rowOff = (y + 1) * stride;
+    const prevOff = y * stride;
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      if (isWarmBoardPixel(r, g, b)) rowWarm++;
+      rowLum += Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+      rowBlue += b - r;
+      warmIntegral[rowOff + x + 1] = warmIntegral[prevOff + x + 1] + rowWarm;
+      lumIntegral[rowOff + x + 1] = lumIntegral[prevOff + x + 1] + rowLum;
+      blueBiasIntegral[rowOff + x + 1] = blueBiasIntegral[prevOff + x + 1] + rowBlue;
+    }
+  }
+
+  const rectSum = (arr: Int32Array, x0: number, y0: number, x1: number, y1: number) =>
+    arr[y1 * stride + x1] - arr[y0 * stride + x1] - arr[y1 * stride + x0] + arr[y0 * stride + x0];
+
+  const minS = Math.max(48, Math.round(h * 0.34));
+  const maxS = Math.min(w - 20, Math.round(h * 0.82));
+  const sizeStep = Math.max(4, Math.round(h * 0.03));
+  const candidates: CandidateBox[] = [];
+
+  for (let s = minS; s <= maxS; s += sizeStep) {
+    const posStep = Math.max(4, Math.round(s * 0.06));
+    const leftW = Math.max(12, Math.round(s * 0.32));
+    const leftGap = Math.round(s * 0.06);
+
+    for (let y = 0; y + s <= h; y += posStep) {
+      for (let x = leftW + leftGap; x + s <= w; x += posStep) {
+        const area = s * s;
+        const warmRatio = rectSum(warmIntegral, x, y, x + s, y + s) / area;
+        if (warmRatio < 0.28) continue;
+
+        // 左侧深藏青说明面板交叉验证：低亮度、冷色调、低暖色占比
+        const lx0 = Math.max(0, x - leftGap - leftW);
+        const lx1 = Math.max(lx0 + 1, x - leftGap);
+        const lArea = (lx1 - lx0) * s;
+        const leftWarm = rectSum(warmIntegral, lx0, y, lx1, y + s) / lArea;
+        const leftLum = rectSum(lumIntegral, lx0, y, lx1, y + s) / lArea;
+        const leftBlueBias = rectSum(blueBiasIntegral, lx0, y, lx1, y + s) / lArea;
+
+        if (leftWarm > 0.14 || leftLum > 105 || leftBlueBias < -10) continue;
+
+        const score = warmRatio * 100 + (105 - leftLum) * 0.45 + Math.min(35, leftBlueBias + 10) * 0.5;
+        candidates.push({ x, y, s, score });
+      }
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+
+  // 非极大值抑制，保留最多 3 个不重叠候选框
+  const picked: CandidateBox[] = [];
+  for (const c of candidates) {
+    const overlaps = picked.some(
+      (p) => Math.abs(p.x - c.x) < p.s * 0.5 && Math.abs(p.y - c.y) < p.s * 0.5,
+    );
+    if (!overlaps) {
+      picked.push(c);
+      if (picked.length >= 3) break;
+    }
+  }
+  return picked;
+}
+
+/**
+ * 在原图分辨率下通过 9×9 网格线暗线投影精确定位 8×8 棋盘内框。
+ */
+function refineGridRect(
+  data: Uint8ClampedArray,
+  imgW: number,
+  imgH: number,
+  cand: BoardRect,
+): BoardRect | null {
+  const pad = Math.round(cand.w * 0.08);
+  const rx0 = Math.max(0, cand.x - pad);
+  const ry0 = Math.max(0, cand.y - pad);
+  const rx1 = Math.min(imgW, cand.x + cand.w + pad);
+  const ry1 = Math.min(imgH, cand.y + cand.h + pad);
+  const rw = rx1 - rx0;
+  const rh = ry1 - ry0;
+  if (rw < 80 || rh < 80) return null;
+
+  const lum = (x: number, y: number) => {
+    const i = (y * imgW + x) * 4;
+    return 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+  };
+
+  // 垂直网格线投影：像素比左右 2px 邻域更暗且偏暖棕
+  const vert = new Float32Array(rw);
+  const sampleYStart = Math.round(rh * 0.08);
+  const sampleYEnd = Math.round(rh * 0.92);
+  for (let x = 2; x < rw - 2; x++) {
+    let sum = 0;
+    for (let y = sampleYStart; y < sampleYEnd; y += 2) {
+      const c = lum(rx0 + x, ry0 + y);
+      const avgSide = (lum(rx0 + x - 2, ry0 + y) + lum(rx0 + x + 2, ry0 + y)) * 0.5;
+      const diff = avgSide - c;
+      if (diff > 4) sum += Math.min(40, diff);
+    }
+    vert[x] = sum;
+  }
+
+  // 水平网格线投影
+  const horiz = new Float32Array(rh);
+  const sampleXStart = Math.round(rw * 0.08);
+  const sampleXEnd = Math.round(rw * 0.92);
+  for (let y = 2; y < rh - 2; y++) {
+    let sum = 0;
+    for (let x = sampleXStart; x < sampleXEnd; x += 2) {
+      const c = lum(rx0 + x, ry0 + y);
+      const avgSide = (lum(rx0 + x, ry0 + y - 2) + lum(rx0 + x, ry0 + y + 2)) * 0.5;
+      const diff = avgSide - c;
+      if (diff > 4) sum += Math.min(40, diff);
+    }
+    horiz[y] = sum;
+  }
+
+  const findBest9Lines = (proj: Float32Array, len: number, minSpan: number, maxSpan: number) => {
+    let bestScore = -1;
+    let bestStart = 0;
+    let bestSpan = minSpan;
+
+    for (let span = minSpan; span <= maxSpan; span += 2) {
+      const maxStart = len - span - 1;
+      for (let start = 2; start <= maxStart; start += 2) {
+        let s = 0;
+        for (let k = 0; k <= 8; k++) {
+          const p = Math.round(start + (k * span) / 8);
+          // 取 ±1px 最大值抗抗锯齿偏移
+          s += Math.max(proj[p - 1] ?? 0, proj[p] ?? 0, proj[p + 1] ?? 0);
+        }
+        if (s > bestScore) {
+          bestScore = s;
+          bestStart = start;
+          bestSpan = span;
+        }
+      }
+    }
+    return { start: bestStart, span: bestSpan, score: bestScore };
+  };
+
+  const minBw = Math.round(cand.w * 0.78);
+  const maxBw = Math.min(rw - 4, Math.round(cand.w * 1.06));
+  const bestX = findBest9Lines(vert, rw, minBw, maxBw);
+
+  const minBh = Math.round(bestX.span * 0.94);
+  const maxBh = Math.min(rh - 4, Math.round(bestX.span * 1.06));
+  const bestY = findBest9Lines(horiz, rh, minBh, maxBh);
+
+  if (bestX.score <= 0 || bestY.score <= 0) return null;
+
+  return {
+    x: rx0 + bestX.start,
+    y: ry0 + bestY.start,
+    w: bestX.span,
+    h: bestY.span,
+  };
+}
+
+/**
+ * 抗干扰 64 格分类：内核 + 中环低饱和度像素投票，过滤光亮可落子格、宝箱、粉色图标与「投票 1票」文字。
+ */
+function classify64Cells(
+  data: Uint8ClampedArray,
+  imgW: number,
+  rect: BoardRect,
+): BoardState {
+  const board: BoardState = new Array<CellOwner>(64).fill(0);
+  const cellW = rect.w / 8;
+  const cellH = rect.h / 8;
+  const rad = Math.min(cellW, cellH) * 0.34;
+  const innerRad = rad * 0.48;
+
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const mx = rect.x + (col + 0.5) * cellW;
+      const my = rect.y + (row + 0.5) * cellH;
+      const xStart = Math.max(0, Math.floor(mx - rad));
+      const xEnd = Math.min(imgW - 1, Math.ceil(mx + rad));
+      const yStart = Math.max(0, Math.floor(my - rad));
+      const yEnd = Math.ceil(my + rad);
+
+      let totalPx = 0;
+      let blackPx = 0;
+      let whitePx = 0;
+      let midPx = 0;
+      let midBlackPx = 0;
+      let midWhitePx = 0;
+
+      for (let py = yStart; py <= yEnd; py++) {
+        const dy = py - my;
+        for (let px = xStart; px <= xEnd; px++) {
+          const dx = px - mx;
+          const dist = Math.hypot(dx, dy);
+          if (dist > rad) continue;
+
+          const i = (py * imgW + px) * 4;
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          const l = 0.299 * r + 0.587 * g + 0.114 * b;
+          const maxC = Math.max(r, g, b);
+          const minC = Math.min(r, g, b);
+          const chroma = maxC - minC;
+          const sat = maxC > 0 ? chroma / maxC : 0;
+          const warmDiff = r - b;
+
+          totalPx++;
+          const inMid = dist >= innerRad;
+          if (inMid) midPx++;
+
+          // 黑子像素：低亮度且中性无明显偏色
+          const isBlack = l < 88 && chroma < 36 && Math.abs(warmDiff) < 28;
+          // 白子像素：高亮度且中性无暖黄/红粉偏色（排除光亮可落子格、宝箱、粉色小人）
+          const isWhite = l > 135 && sat < 0.18 && Math.abs(warmDiff) < 26;
+
+          if (isBlack) {
+            blackPx++;
+            if (inMid) midBlackPx++;
+          } else if (isWhite) {
+            whitePx++;
+            if (inMid) midWhitePx++;
+          }
+        }
+      }
+
+      if (totalPx === 0 || midPx === 0) continue;
+      const blackRatio = blackPx / totalPx;
+      const whiteRatio = whitePx / totalPx;
+      const midBlackRatio = midBlackPx / midPx;
+      const midWhiteRatio = midWhitePx / midPx;
+
+      // 必须中环也有高比例，防止中心「投票 1票」黑色小字误判为黑子
+      if (blackRatio >= 0.44 && midBlackRatio >= 0.38) {
+        board[row * 8 + col] = 2;
+      } else if (whiteRatio >= 0.44 && midWhiteRatio >= 0.38) {
+        board[row * 8 + col] = 1;
+      }
+    }
+  }
+  return board;
+}
+
+function isValidBoard(board: BoardState): boolean {
+  // 中心 4 格（D4/E4/D5/E5）必须全部非空
+  const centers = [3 * 8 + 3, 3 * 8 + 4, 4 * 8 + 3, 4 * 8 + 4];
+  if (centers.some((idx) => board[idx] === 0)) return false;
+
+  let white = 0;
+  let black = 0;
+  for (const v of board) {
+    if (v === 1) white++;
+    else if (v === 2) black++;
+  }
+  return white >= 1 && black >= 1;
+}
+
+/**
+ * 从完整 ImageData 中识别善恶棋盘 64 格状态。
+ */
+export function recognizeBoardFromImageData(imgData: ImageData): VisionResult {
+  const { width: imgW, height: imgH, data } = imgData;
+  if (imgW < 200 || imgH < 200) {
+    return { found: false, board: null, rect: null, confidence: 0, reason: "图片尺寸过小" };
+  }
+
+  // 下采样到宽约 480px 做快速粗定位
+  const targetW = Math.min(imgW, 480);
+  const scale = imgW / targetW;
+  const targetH = Math.max(100, Math.round(imgH / scale));
+  const downCanvas = document.createElement("canvas");
+  downCanvas.width = targetW;
+  downCanvas.height = targetH;
+  const downCtx = downCanvas.getContext("2d");
+  if (!downCtx) {
+    return { found: false, board: null, rect: null, confidence: 0, reason: "Canvas 初始化失败" };
+  }
+
+  const srcCanvas = document.createElement("canvas");
+  srcCanvas.width = imgW;
+  srcCanvas.height = imgH;
+  const srcCtx = srcCanvas.getContext("2d");
+  if (!srcCtx) {
+    return { found: false, board: null, rect: null, confidence: 0, reason: "Canvas 初始化失败" };
+  }
+  srcCtx.putImageData(imgData, 0, 0);
+  downCtx.drawImage(srcCanvas, 0, 0, targetW, targetH);
+  const downData = downCtx.getImageData(0, 0, targetW, targetH).data;
+
+  const candidates = locateBoardCandidates(downData, targetW, targetH);
+  for (const cand of candidates) {
+    const roughRect: BoardRect = {
+      x: Math.round(cand.x * scale),
+      y: Math.round(cand.y * scale),
+      w: Math.round(cand.s * scale),
+      h: Math.round(cand.s * scale),
+    };
+    const refined = refineGridRect(data, imgW, imgH, roughRect) ?? roughRect;
+    const board = classify64Cells(data, imgW, refined);
+    if (!isValidBoard(board)) continue;
+
+    const legal = getLegalMoves(board, 1);
+    const hasEmpty = board.some((c) => c === 0);
+    return {
+      found: true,
+      board,
+      rect: refined,
+      confidence: Math.min(1, cand.score / 120),
+      reason: hasEmpty && legal.length === 0 ? "当前白子暂无合法落点（可能轮到黑子或局部被遮挡，可点击棋盘修正）" : undefined,
+    };
+  }
+
+  return {
+    found: false,
+    board: null,
+    rect: null,
+    confidence: 0,
+    reason: "未检测到善恶棋盘",
+  };
+}
+
+/**
+ * 从图片 Blob / DataURL / ObjectURL 解码并识别善恶棋盘。
+ */
+export async function recognizeBoardFromSource(source: Blob | string): Promise<VisionResult> {
+  const url = typeof source === "string" ? source : URL.createObjectURL(source);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("图片解码失败"));
+      el.src = url;
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return { found: false, board: null, rect: null, confidence: 0, reason: "Canvas 初始化失败" };
+    ctx.drawImage(img, 0, 0);
+    return recognizeBoardFromImageData(ctx.getImageData(0, 0, canvas.width, canvas.height));
+  } finally {
+    if (typeof source !== "string") URL.revokeObjectURL(url);
+  }
+}

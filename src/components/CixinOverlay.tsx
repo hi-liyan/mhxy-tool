@@ -1,0 +1,169 @@
+import { useEffect, useMemo, useState } from "react";
+import { emitTo, listen } from "@tauri-apps/api/event";
+import { cixin } from "../storage";
+import {
+  DEFAULT_CIXIN_PREFS,
+  createInitialBoard,
+  recommendMoves,
+  type StrategyMode,
+} from "./cixinEngine";
+import { CIXIN_EV, type CixinOverlayPayload } from "./cixinSync";
+
+const STRATEGY_BTNS: readonly [StrategyMode, string][] = [
+  ["speed", "速刷"],
+  ["win", "稳赢"],
+  ["draw", "平局"],
+];
+
+/**
+ * 独立置顶悬浮小窗（label: "quick-pad" / title: "随手便签"）。
+ * 纯展示、不抢夺游戏焦点，接收主窗口广播的善恶棋盘识别结果并展示极简 8×8 缩略图与 Top 3 推荐。
+ */
+export function CixinOverlay() {
+  const [payload, setPayload] = useState<CixinOverlayPayload>(() => {
+    const board = createInitialBoard();
+    return {
+      board,
+      strategy: "speed",
+      prefs: DEFAULT_CIXIN_PREFS,
+      watching: false,
+      result: recommendMoves(board, "speed", DEFAULT_CIXIN_PREFS),
+      statusText: "等待游戏截图…",
+    };
+  });
+
+  useEffect(() => {
+    if (!cixin.available) return;
+    const unlisten = listen<CixinOverlayPayload>(CIXIN_EV.boardUpdated, (ev) => {
+      setPayload(ev.payload);
+    });
+    return () => {
+      void unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  const recMap = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const r of payload.result.recommendations) {
+      m.set(r.idx, r.rank);
+    }
+    return m;
+  }, [payload.result.recommendations]);
+
+  const top1 = payload.result.recommendations[0] ?? null;
+  const top2 = payload.result.recommendations[1] ?? null;
+  const top3 = payload.result.recommendations[2] ?? null;
+
+  function handleStrategyChange(mode: StrategyMode) {
+    setPayload((prev) => ({
+      ...prev,
+      strategy: mode,
+      result: recommendMoves(prev.board, mode, prev.prefs),
+    }));
+    if (cixin.available) {
+      void emitTo("main", CIXIN_EV.setStrategy, mode);
+    }
+  }
+
+  function handleOpenMain() {
+    void cixin.showMainFromOverlay();
+  }
+
+  function handleClose() {
+    if (cixin.available) {
+      void emitTo("main", CIXIN_EV.overlayClosed, null);
+      void cixin.closeOverlay();
+    }
+  }
+
+  return (
+    <div className="quick-pad-root" data-tauri-drag-region="deep">
+      <div className="quick-pad-head">
+        <span className="quick-pad-title">
+          <span className={payload.watching ? "cixin-watch-dot on" : "cixin-watch-dot"} />
+          <span>{payload.watching ? "监听中" : "已暂停"}</span>
+        </span>
+        <div className="quick-pad-modes" data-tauri-drag-region="false">
+          {STRATEGY_BTNS.map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              className={payload.strategy === k ? "active" : ""}
+              onClick={() => handleStrategyChange(k)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <button type="button" className="quick-pad-btn" data-tauri-drag-region="false" onClick={handleOpenMain} title="打开主窗口">
+          主窗
+        </button>
+        <button type="button" className="quick-pad-btn" data-tauri-drag-region="false" onClick={handleClose} title="隐藏悬浮窗">
+          ×
+        </button>
+      </div>
+
+      <div className="quick-pad-body" data-tauri-drag-region="false">
+        <div className="quick-pad-mini-board" aria-label="8x8 缩略棋盘">
+          {payload.board.map((owner, idx) => {
+            const rank = recMap.get(idx);
+            const cls = [
+              "quick-pad-cell",
+              rank === 1 ? "rec-1" : rank === 2 ? "rec-2" : rank === 3 ? "rec-3" : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
+            return (
+              <div key={idx} className={cls}>
+                {rank ? (
+                  <span>{rank}</span>
+                ) : owner === 1 ? (
+                  <span className="quick-pad-dot white" />
+                ) : owner === 2 ? (
+                  <span className="quick-pad-dot black" />
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="quick-pad-info">
+          {top1 ? (
+            <div className="quick-pad-top">
+              <div className="quick-pad-top-title">
+                ① {top1.label} · {top1.scene}
+              </div>
+              <div className="quick-pad-top-sub">
+                ({top1.x}, {top1.y}) · 翻{top1.flips}子 · {top1.reason}
+              </div>
+            </div>
+          ) : (
+            <div className="quick-pad-top">
+              <div className="quick-pad-top-title">暂无合法落点</div>
+              <div className="quick-pad-top-sub">{payload.statusText ?? "等待新截图"}</div>
+            </div>
+          )}
+
+          {top2 && (
+            <div className="quick-pad-alt">
+              ② {top2.label} {top2.scene}({top2.x},{top2.y})
+            </div>
+          )}
+          {top3 && (
+            <div className="quick-pad-alt">
+              ③ {top3.label} {top3.scene}({top3.x},{top3.y})
+            </div>
+          )}
+
+          <div className="quick-pad-alt">
+            比分：白 {payload.result.counts.white} : 黑 {payload.result.counts.black}
+          </div>
+        </div>
+      </div>
+
+      <div className="quick-pad-foot" data-tauri-drag-region="false">
+        {top1 ? top1.tip : "在游戏内按 PrintScreen 截图，或主窗按 Ctrl+V 识别。"}
+      </div>
+    </div>
+  );
+}

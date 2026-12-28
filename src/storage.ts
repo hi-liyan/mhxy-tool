@@ -725,3 +725,45 @@ export const appUpdater = {
     window.open(url ?? RELEASE_FALLBACK_URL, "_blank", "noopener");
   },
 };
+
+export interface CixinWatcherImage {
+  path: string;
+  mime: string;
+  dataBase64: string;
+}
+
+export const cixin = {
+  available: inTauri,
+  pickDir: async (): Promise<string | null> => {
+    requireTauri("目录选择");
+    return invoke<string | null>("cixin_pick_dir");
+  },
+  resolveDirs: async (inputPath: string): Promise<string[]> => {
+    requireTauri("目录校验");
+    return invoke<string[]>("cixin_resolve_dirs", { inputPath });
+  },
+  startWatch: async (dirs: string[]): Promise<string[]> => {
+    requireTauri("目录监听");
+    return invoke<string[]>("cixin_watch_start", { dirs });
+  },
+  stopWatch: async (): Promise<void> => {
+    if (!inTauri) return;
+    return invoke<void>("cixin_watch_stop");
+  },
+  watchStatus: async (): Promise<{ running: boolean; dirs: string[] }> => {
+    if (!inTauri) return { running: false, dirs: [] };
+    return invoke<{ running: boolean; dirs: string[] }>("cixin_watch_status");
+  },
+  openOverlay: async (): Promise<void> => {
+    requireTauri("悬浮窗");
+    return invoke<void>("cixin_overlay_show");
+  },
+  closeOverlay: async (): Promise<void> => {
+    if (!inTauri) return;
+    return invoke<void>("cixin_overlay_hide");
+  },
+  showMainFromOverlay: async (): Promise<void> => {
+    if (!inTauri) return;
+    return invoke<void>("main_show");
+  },
+};

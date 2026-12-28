@@ -3954,6 +3954,319 @@ nav button.active {
   margin: 0;
   line-height: 1.55;
 }
+
+/* 慈心渡鬼：识图工具栏、推荐落点与悬浮小窗 */
+.cixin-vision-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+.cixin-vision-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cixin-dir-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.cixin-dir-input {
+  flex: 1;
+  min-width: 140px;
+  font-size: 12px;
+  padding: 5px 8px;
+}
+.cixin-watch-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  display: inline-block;
+  flex-shrink: 0;
+}
+.cixin-watch-dot.on {
+  background: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
+}
+.cixin-prefs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+}
+.cixin-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  user-select: none;
+}
+.cixin-score-pill {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+}
+.cixin-safety-note {
+  font-size: 12px;
+  color: var(--red-deep);
+  background: var(--red-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 6px 10px;
+  line-height: 1.45;
+}
+.cixin-cell-stone {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 2;
+}
+.cixin-piece.mini {
+  width: 22px;
+  height: 22px;
+}
+.cixin-rec-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 3;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  color: var(--input);
+  background: var(--red);
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+.cixin-rec-badge.rank-2 {
+  background: var(--gold);
+}
+.cixin-rec-badge.rank-3 {
+  background: var(--muted);
+}
+.cixin-cell.rec-1 {
+  box-shadow: inset 0 0 0 2px var(--red);
+}
+.cixin-cell.rec-2 {
+  box-shadow: inset 0 0 0 2px var(--gold);
+}
+.cixin-rec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cixin-rec-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--input);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.cixin-rec-item:hover,
+.cixin-rec-item.active {
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+.cixin-rec-rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--input);
+  background: var(--red);
+  flex-shrink: 0;
+}
+.cixin-rec-rank.rank-2 {
+  background: var(--gold);
+}
+.cixin-rec-rank.rank-3 {
+  background: var(--muted);
+}
+.cixin-rec-main {
+  flex: 1;
+  min-width: 0;
+}
+.cixin-rec-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.cixin-rec-sub {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 置顶悬浮小窗（quick-pad / 随手便签） */
+.quick-pad-root {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--gold);
+  overflow: hidden;
+  user-select: none;
+}
+.quick-pad-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.quick-pad-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  margin-right: auto;
+}
+.quick-pad-modes {
+  display: inline-flex;
+  gap: 2px;
+}
+.quick-pad-modes button,
+.quick-pad-btn {
+  border: 1px solid var(--line);
+  background: var(--input);
+  color: var(--text);
+  border-radius: 4px;
+  font-size: 11px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.quick-pad-modes button.active {
+  background: var(--red);
+  color: var(--input);
+  border-color: var(--red);
+}
+.quick-pad-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 118px minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px;
+  align-items: center;
+}
+.quick-pad-mini-board {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 1px;
+  background: var(--line-strong);
+  padding: 2px;
+  border-radius: 4px;
+  aspect-ratio: 1;
+}
+.quick-pad-cell {
+  background: var(--panel);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  position: relative;
+}
+.quick-pad-cell.rec-1 {
+  background: var(--red);
+  color: var(--input);
+}
+.quick-pad-cell.rec-2 {
+  background: var(--gold);
+  color: var(--input);
+}
+.quick-pad-cell.rec-3 {
+  background: var(--panel-2);
+  color: var(--red-deep);
+}
+.quick-pad-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.quick-pad-dot.white {
+  background: var(--input);
+  border: 1px solid var(--line-strong);
+}
+.quick-pad-dot.black {
+  background: var(--text);
+}
+.quick-pad-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.quick-pad-top {
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: var(--red-soft);
+  border: 1px solid var(--red);
+}
+.quick-pad-top-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--red-deep);
+}
+.quick-pad-top-sub {
+  font-size: 11px;
+  color: var(--text);
+}
+.quick-pad-alt {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quick-pad-foot {
+  padding: 4px 8px;
+  background: var(--panel-2);
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 @media (max-width: 1160px) {
   .cixin-layout {
     grid-template-columns: minmax(0, 1fr);
