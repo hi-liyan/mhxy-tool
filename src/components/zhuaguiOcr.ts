@@ -510,7 +510,7 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
     const px = Number(fixCoordChars(coordMatch[1], profile.charFixes));
     const py = Number(fixCoordChars(coordMatch[2], profile.charFixes));
     const afterCoord = nearMap.slice((coordMatch.index ?? 0) + coordMatch[0].length);
-    if (/^\s*(?:处|精确)/.test(afterCoord)) {
+    if (/^\s*(?:处(?![理于置])|精确)/.test(afterCoord)) {
       coordPrecision = "exact";
     } else if (/^\s*(?:附近|一带|周围)/.test(afterCoord)) {
       coordPrecision = "range";
@@ -847,7 +847,7 @@ export function preprocessCropForOcr(
   img: HTMLImageElement,
   crop: { x: number; y: number; w: number; h: number },
   cfg: OcrPreprocessConfig,
-): { original: string; signature: string; previewDataUrl: string } {
+): { signature: string; getOriginal: () => string; buildEnhancedPreview: () => string } {
   const sx = Math.max(0, Math.floor(img.naturalWidth * crop.x));
   const sy = Math.max(0, Math.floor(img.naturalHeight * crop.y));
   const sw = Math.max(24, Math.min(img.naturalWidth - sx, Math.floor(img.naturalWidth * crop.w)));
@@ -866,7 +866,6 @@ export function preprocessCropForOcr(
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
 
-  const original = canvas.toDataURL("image/png");
   const imageData = ctx.getImageData(0, 0, dw, dh);
   const d = imageData.data;
 
@@ -884,7 +883,18 @@ export function preprocessCropForOcr(
     }
   }
 
-  if (cfg.mode !== "raw") {
+  let cachedOriginal: string | null = null;
+  const getOriginal = () => {
+    if (cachedOriginal === null) {
+      cachedOriginal = canvas.toDataURL("image/png");
+    }
+    return cachedOriginal;
+  };
+
+  let cachedPreview: string | null = null;
+  const buildEnhancedPreview = () => {
+    if (cfg.mode === "raw") return getOriginal();
+    if (cachedPreview !== null) return cachedPreview;
     const c = cfg.contrast;
     const th = cfg.threshold;
     for (let i = 0; i < d.length; i += 4) {
@@ -911,10 +921,11 @@ export function preprocessCropForOcr(
       }
     }
     ctx.putImageData(imageData, 0, 0);
-  }
+    cachedPreview = canvas.toDataURL("image/png");
+    return cachedPreview;
+  };
 
-  const previewDataUrl = cfg.mode === "raw" ? original : canvas.toDataURL("image/png");
-  return { original, signature: sig, previewDataUrl };
+  return { signature: sig, getOriginal, buildEnhancedPreview };
 }
 
 export interface PendingAliasCandidate {
@@ -1064,12 +1075,13 @@ export function checkFrameHealth(img: HTMLImageElement): { ok: boolean; reason?:
  * bbox 为 `preprocessCropForOcr` 输出图像（`original`）内的像素坐标。
  */
 export function cropCoordSubImage(
-  cropDataUrl: string,
+  cropSource: string | HTMLImageElement,
   bbox: [number, number, number, number],
   imgWidth: number,
   imgHeight: number,
 ): Promise<string> {
-  return decodeFrame(cropDataUrl).then((img) => {
+  const readyImg = typeof cropSource === "string" ? decodeFrame(cropSource) : Promise.resolve(cropSource);
+  return readyImg.then((img) => {
     const lineH = Math.max(12, bbox[3] - bbox[1]);
     const sx = Math.max(0, Math.floor(bbox[0] - lineH * 0.3));
     const sy = Math.max(0, Math.floor(bbox[1] - lineH * 0.45));

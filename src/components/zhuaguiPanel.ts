@@ -91,15 +91,15 @@ export function locatePanel(regions: OcrRegion[], width: number, height: number)
   return best;
 }
 
-export async function scanPanel(img: HTMLImageElement, recognize: (png: string) => Promise<OcrRegion[]>) {
+export async function scanPanel(img: HTMLImageElement, recognize: (imgBase64: string) => Promise<OcrRegion[]>) {
   const canvas = document.createElement("canvas");
-  const scale = Math.min(1, 1800 / img.naturalWidth, 1400 / img.naturalHeight);
+  const scale = Math.min(1, 1280 / img.naturalWidth, 960 / img.naturalHeight);
   canvas.width = Math.round(img.naturalWidth * scale);
   canvas.height = Math.round(img.naturalHeight * scale);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("无法创建任务栏定位画布");
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  const boxes = await recognize(canvas.toDataURL("image/png").split(",")[1]);
+  const boxes = await recognize(canvas.toDataURL("image/jpeg", 0.92).split(",")[1]);
   return locatePanel(boxes, canvas.width, canvas.height);
 }
 

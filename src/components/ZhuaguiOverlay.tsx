@@ -193,6 +193,12 @@ export function ZhuaguiOverlay() {
     }
   }
 
+  function handleTogglePrecision(kind: GhostKind) {
+    if (zhuagui.available) {
+      void emitTo("main", ZHUAGUI_EV.togglePrecision, kind);
+    }
+  }
+
   function handleToggleCapture() {
     if (zhuagui.available) {
       void emitTo("main", ZHUAGUI_EV.toggleCapture, null);
@@ -274,13 +280,16 @@ export function ZhuaguiOverlay() {
                       <span className="zg-pad-pane-meta">
                         {kindText}
                         {task.round !== null ? `·${task.round}环` : ""}
-                        {task.coordPrecision === "unknown"
-                          ? task.coordRefined
-                            ? "·点位待核"
-                            : "·范围待核"
-                          : ""}
                       </span>
                     </span>
+                    <button
+                      type="button"
+                      className={`zg-dark-arch ${task.coordRefined ? "tone-accent" : ""}`}
+                      onClick={() => handleTogglePrecision(task.kind)}
+                      title="点击切换「精确点位 / ±50 范围」"
+                    >
+                      {task.coordRefined ? "点位" : "±50"}
+                    </button>
                     <button
                       type="button"
                       className={`zg-dark-arch tone-${arch.tone}`}

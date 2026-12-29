@@ -19,6 +19,8 @@ export const ZHUAGUI_EV = {
   markDone: "zhuagui-mark-done",
   /** zhuagui-pad → 主窗口：快捷切换主怪造型 */
   setArchetype: "zhuagui-set-archetype",
+  /** zhuagui-pad → 主窗口：快捷切换点位 / ±50 范围 */
+  togglePrecision: "zhuagui-toggle-precision",
   /** zhuagui-pad → 主窗口：请求启停实时共享或监听 */
   toggleCapture: "zhuagui-toggle-capture",
   /** zhuagui-pad → 主窗口：悬浮窗关闭 */

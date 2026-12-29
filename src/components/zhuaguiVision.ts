@@ -149,11 +149,11 @@ export function locateCombatBossCropRect(
 
 /** 裁出指定区域为 PNG DataURL（用于 MobileNetV3 Embedding 或 AI 辨认战斗主怪） */
 export async function cropRectToPngDataUrl(
-  fullFrameDataUrl: string,
+  fullFrameSource: string | HTMLImageElement,
   rect: { x: number; y: number; w: number; h: number },
   targetSize = 256,
 ): Promise<string> {
-  const img = await decodeFrame(fullFrameDataUrl);
+  const img = typeof fullFrameSource === "string" ? await decodeFrame(fullFrameSource) : fullFrameSource;
   const sx = Math.max(0, Math.floor(img.naturalWidth * rect.x));
   const sy = Math.max(0, Math.floor(img.naturalHeight * rect.y));
   const sw = Math.max(32, Math.min(img.naturalWidth - sx, Math.floor(img.naturalWidth * rect.w)));

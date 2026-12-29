@@ -133,6 +133,12 @@ mod paddle {
         }
     }
 
+    fn default_intra_threads() -> usize {
+        std::thread::available_parallelism()
+            .map(|n| (n.get() / 2).clamp(2, 6))
+            .unwrap_or(2)
+    }
+
     fn build_ocr(
         det_path: &Path,
         rec_path: &Path,
@@ -140,7 +146,7 @@ mod paddle {
         session_cfg: OrtSessionConfig,
     ) -> Result<OAROCR, String> {
         OAROCRBuilder::new(det_path, rec_path, dict_path)
-            // 使用本地绝对路径时显式沿用 PP-OCRv6 的检测参数。
+            // 使用本地绝对路径时显式沿用 PP-OCRv6 的检测参数，并将长边限制在 1280 以兼顾速度与小字清晰度。
             .text_detection_config(TextDetectionConfig {
                 score_threshold: 0.3,
                 box_threshold: 0.6,
@@ -148,7 +154,7 @@ mod paddle {
                 max_candidates: 3000,
                 limit_side_len: Some(64),
                 limit_type: Some(LimitType::Min),
-                max_side_len: Some(4000),
+                max_side_len: Some(1280),
             })
             .ort_session(session_cfg)
             .build()
@@ -172,6 +178,7 @@ mod paddle {
             ));
         }
 
+        let threads = default_intra_threads();
         if key.use_gpu && env_state.has_directml_api {
             let dml_cfg = OrtSessionConfig::default()
                 .with_execution_providers(vec![
@@ -182,7 +189,7 @@ mod paddle {
                 ])
                 .with_parallel_execution(false)
                 .with_memory_pattern(false)
-                .with_intra_threads(2)
+                .with_intra_threads(threads)
                 .with_inter_threads(1);
             if let Ok(engine) = build_ocr(&det_path, &rec_path, &dict_path, dml_cfg) {
                 let backend = match key.gpu_adapter_index {
@@ -198,7 +205,8 @@ mod paddle {
         }
 
         let cpu_cfg = OrtSessionConfig::default()
-            .with_intra_threads(2)
+            .with_memory_pattern(true)
+            .with_intra_threads(threads)
             .with_inter_threads(1);
         let engine = build_ocr(&det_path, &rec_path, &dict_path, cpu_cfg)?;
         let backend = if key.use_gpu && !env_state.has_directml_api {
@@ -282,8 +290,9 @@ mod paddle {
             return Err("任务栏截图过大".into());
         }
         let bytes = STANDARD.decode(encoded).map_err(|_| "任务栏截图编码无效")?;
-        let mut reader =
-            image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .map_err(|e| format!("识别任务栏截图格式失败：{e}"))?;
         let mut limits = image::Limits::default();
         limits.max_image_width = Some(1800);
         limits.max_image_height = Some(1400);
