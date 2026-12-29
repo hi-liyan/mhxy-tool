@@ -110,15 +110,11 @@ export interface ZhuaguiMapLandmark {
   kind: "exit" | "flag" | "moon";
 }
 
-export type ZhuaguiMapAssetId = CixinMapId | "dm3" | "pt" | "wzg" | "tg";
-
 export interface ZhuaguiMapDef {
   id: ZhuaguiMapId;
   name: string;
   width: number;
   height: number;
-  /** 复用现有 cixin 底图或抓鬼补充底图的 ID；缺失高清图时为 null */
-  assetId: ZhuaguiMapAssetId | null;
   ghostKinds: readonly GhostKind[];
   /** 导标旗是否可直达 */
   hasFlag: boolean;
@@ -132,13 +128,10 @@ export interface ZhuaguiMapDef {
   routeHint: string;
   landmarks: readonly ZhuaguiMapLandmark[];
   aliases: readonly string[];
-  sourceNote?: string;
 }
 
 /**
  * 抓鬼常用地图池。
- * 已有 12 张高清底图直接复用 src/components/maps/；
- * 其余场景暂用坐标网格示意，待后续从 https://175lg.com/ 补齐底图。
  */
 export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
   al: {
@@ -146,7 +139,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "傲来国",
     width: 224,
     height: 151,
-    assetId: "al",
     ghostKinds: ["small"],
     hasFlag: true,
     moonRecommended: false,
@@ -165,7 +157,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "长寿村",
     width: 160,
     height: 210,
-    assetId: "cs",
     ghostKinds: ["small"],
     hasFlag: true,
     moonRecommended: false,
@@ -184,7 +175,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "长寿郊外",
     width: 192,
     height: 176,
-    assetId: "csjw",
     ghostKinds: ["small"],
     hasFlag: false,
     moonRecommended: false,
@@ -202,7 +192,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "建邺城",
     width: 288,
     height: 144,
-    assetId: "jy",
     ghostKinds: ["small"],
     hasFlag: false,
     moonRecommended: false,
@@ -220,7 +209,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "江南野外",
     width: 160,
     height: 120,
-    assetId: "jnyw",
     ghostKinds: ["small"],
     hasFlag: false,
     moonRecommended: false,
@@ -238,7 +226,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "东海湾",
     width: 120,
     height: 120,
-    assetId: "dhw",
     ghostKinds: ["small"],
     hasFlag: false,
     moonRecommended: false,
@@ -256,7 +243,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "大唐国境",
     width: 352,
     height: 336,
-    assetId: "gj",
     ghostKinds: ["small"],
     hasFlag: false,
     moonRecommended: false,
@@ -275,7 +261,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "大唐境外",
     width: 640,
     height: 120,
-    assetId: "jw",
     ghostKinds: ["small", "big"],
     hasFlag: false,
     moonRecommended: true,
@@ -294,7 +279,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "西梁女国",
     width: 164,
     height: 124,
-    assetId: "xl",
     ghostKinds: ["small"],
     hasFlag: false,
     moonRecommended: false,
@@ -309,7 +293,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "宝象国",
     width: 160,
     height: 120,
-    assetId: "bx",
     ghostKinds: ["small"],
     hasFlag: false,
     moonRecommended: false,
@@ -324,7 +307,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "朱紫国",
     width: 192,
     height: 120,
-    assetId: "zz",
     ghostKinds: ["small"],
     hasFlag: false,
     moonRecommended: false,
@@ -339,7 +321,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "花果山",
     width: 160,
     height: 120,
-    assetId: "hgs",
     ghostKinds: ["small", "big"],
     hasFlag: false,
     moonRecommended: false,
@@ -354,7 +335,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "普陀山",
     width: 100,
     height: 80,
-    assetId: "pt",
     ghostKinds: ["small"],
     hasFlag: false,
     moonRecommended: false,
@@ -369,7 +349,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "五庄观",
     width: 100,
     height: 75,
-    assetId: "wzg",
     ghostKinds: ["small"],
     hasFlag: false,
     moonRecommended: false,
@@ -384,7 +363,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "女儿村",
     width: 130,
     height: 144,
-    assetId: null,
     ghostKinds: ["small"],
     hasFlag: false,
     moonRecommended: false,
@@ -393,14 +371,12 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     routeHint: "傲来国左上进入；与傲来小鬼同方向时顺路抓。",
     landmarks: [{ name: "傲来国口", x: 112, y: 22, kind: "exit" }],
     aliases: ["女儿"],
-    sourceNote: "高清底图待从 175lg.com 同步",
   },
   tg: {
     id: "tg",
     name: "天宫",
     width: 240,
     height: 180,
-    assetId: "tg",
     ghostKinds: ["big"],
     hasFlag: false,
     moonRecommended: true,
@@ -418,7 +394,6 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     name: "北俱芦洲",
     width: 228,
     height: 171,
-    assetId: null,
     ghostKinds: ["big"],
     hasFlag: false,
     moonRecommended: false,
@@ -430,14 +405,12 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
       { name: "女娲入口", x: 196, y: 148, kind: "exit" },
     ],
     aliases: ["北俱", "北惧芦洲", "北俱卢洲"],
-    sourceNote: "高清底图待从 175lg.com 同步",
   },
   qls: {
     id: "qls",
     name: "麒麟山",
     width: 192,
     height: 144,
-    assetId: null,
     ghostKinds: ["big"],
     hasFlag: false,
     moonRecommended: false,
@@ -446,14 +419,12 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     routeHint: "朱紫国左上出口直达，地形高低起伏。",
     landmarks: [{ name: "朱紫国口", x: 174, y: 22, kind: "exit" }],
     aliases: ["麒麟"],
-    sourceNote: "高清底图待从 175lg.com 同步",
   },
   nwsj: {
     id: "nwsj",
     name: "女娲神迹",
     width: 160,
     height: 120,
-    assetId: null,
     ghostKinds: ["big"],
     hasFlag: false,
     moonRecommended: true,
@@ -462,14 +433,12 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     routeHint: "需从北俱芦洲传送女娲进入，路远建议月光或直接开眼。",
     landmarks: [{ name: "北俱传送", x: 22, y: 22, kind: "exit" }],
     aliases: ["女娲", "女蛙神迹"],
-    sourceNote: "高清底图待从 175lg.com 同步",
   },
   hd1: {
     id: "hd1",
     name: "海底迷宫一层",
     width: 128,
     height: 96,
-    assetId: null,
     ghostKinds: ["big"],
     hasFlag: false,
     moonRecommended: false,
@@ -478,14 +447,12 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     routeHint: "迷宫不可飞行，地形绕路，建议开眼避免瞎转。",
     landmarks: [{ name: "入口", x: 18, y: 18, kind: "exit" }],
     aliases: ["海底迷宫", "海迷一层", "海底一层"],
-    sourceNote: "高清底图待从 175lg.com 同步",
   },
   dm3: {
     id: "dm3",
     name: "地狱迷宫三层",
     width: 128,
     height: 96,
-    assetId: "dm3",
     ghostKinds: ["big"],
     hasFlag: false,
     moonRecommended: true,

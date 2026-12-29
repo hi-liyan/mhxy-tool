@@ -1,14 +1,26 @@
 import { useEffect, useRef } from "react";
 import { MAP_IMAGES } from "./cixinMaps";
-import dm3Img from "./maps/dm3.png";
+// 175LG 工具箱 https://cdn.175lg.com/map/ 下的 bj、d3、h1、ne、nw、qls、tg。
+// 上游扩展名为 .png，按实际 JPEG 编码保存，未重新压缩。
+import bjlzImg from "./maps/bjlz.jpg";
+import dm3Img from "./maps/dm3.jpg";
+import hd1Img from "./maps/hd1.jpg";
+import necImg from "./maps/nec.jpg";
+import nwsjImg from "./maps/nwsj.jpg";
+import qlsImg from "./maps/qls.jpg";
 import ptImg from "./maps/pt.png";
-import tgImg from "./maps/tg.png";
+import tgImg from "./maps/tg.jpg";
 import wzgImg from "./maps/wzg.png";
-import { computeSearchBox, type ZhuaguiMapAssetId, type ZhuaguiMapDef } from "./zhuaguiData";
+import { computeSearchBox, type ZhuaguiMapId, type ZhuaguiMapDef } from "./zhuaguiData";
 
-const ZHUAGUI_MAP_IMAGES: Record<ZhuaguiMapAssetId, string> = {
+const ZHUAGUI_MAP_IMAGES: Record<ZhuaguiMapId, string> = {
   ...MAP_IMAGES,
+  bjlz: bjlzImg,
   dm3: dm3Img,
+  hd1: hd1Img,
+  nec: necImg,
+  nwsj: nwsjImg,
+  qls: qlsImg,
   pt: ptImg,
   wzg: wzgImg,
   tg: tgImg,
@@ -53,7 +65,7 @@ function pickStep(maxVal: number): number {
 
 /**
  * 抓鬼专用宣纸地图画布。
- * 复用现有 12 张 cixin 底图，缺失底图以干净的坐标网格示意；
+ * 与慈心渡鬼共用 12 张底图，图片加载期间显示坐标网格。
  * 支持未开眼 ±50 裁边搜索框与已开眼精确图钉切换。
  */
 export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMapCanvasProps) {
@@ -64,6 +76,14 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
     const wrap = wrapRef.current;
     const canvas = canvasRef.current;
     if (!wrap || !canvas) return;
+
+    const imgSrc = ZHUAGUI_MAP_IMAGES[map.id];
+    let img = imgCache.get(imgSrc);
+    if (!img) {
+      img = new Image();
+      img.src = imgSrc;
+      imgCache.set(imgSrc, img);
+    }
 
     const draw = () => {
       const cssW = Math.max(200, Math.floor(wrap.clientWidth));
@@ -99,9 +119,7 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
         ];
       };
 
-      const imgSrc = map.assetId ? ZHUAGUI_MAP_IMAGES[map.assetId] : null;
-      const cachedImg = imgSrc ? imgCache.get(imgSrc) : undefined;
-      const hasRealMap = Boolean(cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0);
+      const hasRealMap = img.complete && img.naturalWidth > 0;
 
       ctx.fillStyle = hasRealMap ? PALETTE.bgReal : PALETTE.bgGrid;
       ctx.fillRect(padL, padT, innerW, innerH);
@@ -111,8 +129,8 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
       ctx.rect(padL, padT, innerW, innerH);
       ctx.clip();
 
-      if (hasRealMap && cachedImg) {
-        ctx.drawImage(cachedImg, padL, padT, innerW, innerH);
+      if (hasRealMap) {
+        ctx.drawImage(img, padL, padT, innerW, innerH);
       }
 
       // 网格线
@@ -242,18 +260,15 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
       ctx.fillText(String(map.height), padL - 4, padT + 4);
     };
 
-    const imgSrc = map.assetId ? ZHUAGUI_MAP_IMAGES[map.assetId] : null;
-    if (imgSrc && !imgCache.has(imgSrc)) {
-      const img = new Image();
-      img.onload = () => draw();
-      img.src = imgSrc;
-      imgCache.set(imgSrc, img);
-    }
+    img.addEventListener("load", draw);
 
     draw();
     const ro = new ResizeObserver(draw);
     ro.observe(wrap);
-    return () => ro.disconnect();
+    return () => {
+      img.removeEventListener("load", draw);
+      ro.disconnect();
+    };
   }, [map, x, y, mode, compact]);
 
   return (
