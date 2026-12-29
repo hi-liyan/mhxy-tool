@@ -1,4 +1,5 @@
 // 抓鬼任务区域预处理、结构化解析与本地纠错。识别调度见 zhuaguiPipeline.ts。
+import { pinyin } from "pinyin-pro";
 import {
   GHOST_ARCHETYPE_LIST,
   ZHUAGUI_MAPS,
@@ -26,6 +27,17 @@ export interface OcrPreprocessConfig {
   state?: CalibrationState;
 }
 
+export type PanelOrigin = "auto" | "ai_ground" | "ai_verified" | "manual";
+
+export interface PanelMemoryEntry {
+  rect: { x: number; y: number; w: number; h: number };
+  origin: PanelOrigin;
+  hits: number;
+  fails: number;
+  updatedAt: number;
+  preprocess?: Partial<OcrPreprocessConfig>;
+}
+
 export interface ZhuaguiOcrProfile {
   version: 1;
   mapAliases: Record<string, ZhuaguiMapId>;
@@ -33,6 +45,7 @@ export interface ZhuaguiOcrProfile {
   ghostAliases: Record<string, GhostArchetypeId>;
   charFixes: Record<string, string>;
   preprocess: OcrPreprocessConfig;
+  panels: Record<string, PanelMemoryEntry>;
   learnedCount: number;
   verifiedCount: number;
   flaggedCount: number;
@@ -94,6 +107,7 @@ export const DEFAULT_OCR_PROFILE: ZhuaguiOcrProfile = {
     contrast: 1.35,
     state: "default",
   },
+  panels: {},
   learnedCount: 0,
   verifiedCount: 0,
   flaggedCount: 0,
@@ -177,6 +191,44 @@ export function normalizeOcrProfile(raw: unknown): ZhuaguiOcrProfile {
         ? pre.state
         : "default",
   };
+  const panels: Record<string, PanelMemoryEntry> = {};
+  const now = Date.now();
+  const PANEL_TTL_MS = 30 * 86400000;
+  if (p.panels && typeof p.panels === "object") {
+    for (const [k, v] of Object.entries(p.panels)) {
+      if (!k || !v || typeof v !== "object") continue;
+      const r = v.rect;
+      if (
+        !r ||
+        ![r.x, r.y, r.w, r.h].every(Number.isFinite) ||
+        r.x < 0 ||
+        r.y < 0 ||
+        r.w < 0.08 ||
+        r.w > 0.56 ||
+        r.h < 0.08 ||
+        r.h > 0.72 ||
+        r.x + r.w > 1.000001 ||
+        r.y + r.h > 1.000001 ||
+        r.w * r.h > 0.28
+      ) {
+        continue;
+      }
+      const updatedAt = typeof v.updatedAt === "number" && Number.isFinite(v.updatedAt) ? v.updatedAt : now;
+      if (updatedAt > now || now - updatedAt >= PANEL_TTL_MS) continue;
+      const origin: PanelOrigin =
+        v.origin === "auto" || v.origin === "ai_ground" || v.origin === "ai_verified" || v.origin === "manual"
+          ? v.origin
+          : "auto";
+      panels[k] = {
+        rect: { x: r.x, y: r.y, w: r.w, h: r.h },
+        origin,
+        hits: typeof v.hits === "number" && Number.isFinite(v.hits) ? v.hits : 0,
+        fails: typeof v.fails === "number" && Number.isFinite(v.fails) ? v.fails : 0,
+        updatedAt,
+        preprocess: v.preprocess && typeof v.preprocess === "object" ? v.preprocess : undefined,
+      };
+    }
+  }
   return {
     version: 1,
     mapAliases,
@@ -184,6 +236,7 @@ export function normalizeOcrProfile(raw: unknown): ZhuaguiOcrProfile {
     ghostAliases,
     charFixes,
     preprocess,
+    panels,
     learnedCount: typeof p.learnedCount === "number" ? p.learnedCount : 0,
     verifiedCount: typeof p.verifiedCount === "number" ? p.verifiedCount : 0,
     flaggedCount: typeof p.flaggedCount === "number" ? p.flaggedCount : 0,
@@ -235,6 +288,23 @@ export function matchMapNameInText(text: string, strict = false): ZhuaguiMapId |
   return null;
 }
 
+function toPinyinKey(text: string): string {
+  try {
+    return pinyin(text, { toneType: "none", type: "array" }).join("").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+const MAP_PINYIN_CACHE = new Map<ZhuaguiMapId, string>();
+function getMapPinyin(mapId: ZhuaguiMapId, name: string): string {
+  const cached = MAP_PINYIN_CACHE.get(mapId);
+  if (cached !== undefined) return cached;
+  const key = toPinyinKey(name);
+  MAP_PINYIN_CACHE.set(mapId, key);
+  return key;
+}
+
 function detectMap(
   text: string,
   profile: ZhuaguiOcrProfile,
@@ -278,6 +348,16 @@ function detectMap(
     }
     if (bestId) {
       return { mapId: bestId, rawToken: token, score: 0.72 };
+    }
+    // 拼音同音兜底（如“傲莱国” → “傲来国”），仅在紧邻坐标时启用且给出较低评分
+    for (const m of candidates) {
+      if (token.length < m.name.length) continue;
+      const slice = token.slice(-m.name.length);
+      const slicePy = toPinyinKey(slice);
+      const targetPy = getMapPinyin(m.id, m.name);
+      if (slicePy && targetPy && slicePy === targetPy) {
+        return { mapId: m.id, rawToken: slice, score: 0.78 };
+      }
     }
   }
 
@@ -578,13 +658,28 @@ export function learnFromCorrection(
   if (token && opts.source === "ai" && next.mapAliasMeta[token]?.state === "verified") return profile;
   if (token && token.length >= 2 && token.length <= 6 && token !== targetMap.name && !targetMap.aliases.includes(token)) {
     const nextState: CalibrationState = opts.source === "ai" ? "ai_candidate" : "verified";
-    if (next.mapAliases[token] !== opts.correctedMapId || next.mapAliasMeta[token]?.state === "flagged") {
+    const prevMeta = next.mapAliasMeta[token];
+    if (next.mapAliases[token] !== opts.correctedMapId || prevMeta?.state === "flagged") {
       next.mapAliases[token] = opts.correctedMapId;
-      const prevMeta = next.mapAliasMeta[token];
       next.mapAliasMeta[token] = {
         state: nextState,
-        hits: prevMeta?.hits ?? 0,
+        hits: 1,
         fails: prevMeta?.fails ?? 0,
+        updatedAt: Date.now(),
+      };
+      changed = true;
+    } else if (opts.source === "ai" && prevMeta?.state === "ai_candidate") {
+      next.mapAliasMeta[token] = {
+        ...prevMeta,
+        hits: prevMeta.hits + 1,
+        updatedAt: Date.now(),
+      };
+      changed = true;
+    } else if (opts.source !== "ai" && prevMeta?.state === "ai_candidate") {
+      next.mapAliasMeta[token] = {
+        ...prevMeta,
+        state: "verified",
+        hits: prevMeta.hits + 1,
         updatedAt: Date.now(),
       };
       changed = true;
@@ -758,6 +853,196 @@ export function preprocessCropForOcr(
 
   const previewDataUrl = cfg.mode === "raw" ? original : canvas.toDataURL("image/png");
   return { original, signature: sig, previewDataUrl };
+}
+
+export interface PendingAliasCandidate {
+  token: string;
+  mapId: ZhuaguiMapId;
+  hits: number;
+  updatedAt: number;
+}
+
+export function getPendingAliasCandidates(profile: ZhuaguiOcrProfile): PendingAliasCandidate[] {
+  return Object.entries(profile.mapAliases)
+    .filter(([token]) => profile.mapAliasMeta[token]?.state === "ai_candidate")
+    .map(([token, mapId]) => ({
+      token,
+      mapId,
+      hits: profile.mapAliasMeta[token]?.hits ?? 1,
+      updatedAt: profile.mapAliasMeta[token]?.updatedAt ?? 0,
+    }))
+    .sort((a, b) => b.hits - a.hits || b.updatedAt - a.updatedAt);
+}
+
+export function confirmAliasCandidate(profile: ZhuaguiOcrProfile, token: string): ZhuaguiOcrProfile {
+  const clean = token.trim();
+  const prev = profile.mapAliasMeta[clean];
+  if (!clean || !profile.mapAliases[clean] || !prev) return profile;
+  return {
+    ...profile,
+    mapAliasMeta: {
+      ...profile.mapAliasMeta,
+      [clean]: { ...prev, state: "verified", hits: Math.max(1, prev.hits), updatedAt: Date.now() },
+    },
+    verifiedCount: profile.verifiedCount + 1,
+    updatedAt: Date.now(),
+  };
+}
+
+export function dismissAliasCandidate(profile: ZhuaguiOcrProfile, token: string): ZhuaguiOcrProfile {
+  const clean = token.trim();
+  if (!clean || !(clean in profile.mapAliases)) return profile;
+  const mapAliases = { ...profile.mapAliases };
+  const mapAliasMeta = { ...profile.mapAliasMeta };
+  delete mapAliases[clean];
+  delete mapAliasMeta[clean];
+  return { ...profile, mapAliases, mapAliasMeta, updatedAt: Date.now() };
+}
+
+const PANEL_MEMORY_MAX = 16;
+const PANEL_MEMORY_TTL_MS = 30 * 86400000;
+
+export function getPanelMemory(profile: ZhuaguiOcrProfile, key: string): PanelMemoryEntry | undefined {
+  const entry = profile.panels[key];
+  if (!entry) return undefined;
+  const now = Date.now();
+  if (entry.updatedAt > now || now - entry.updatedAt >= PANEL_MEMORY_TTL_MS) return undefined;
+  return entry;
+}
+
+export function upsertPanelMemory(
+  profile: ZhuaguiOcrProfile,
+  key: string,
+  rect: { x: number; y: number; w: number; h: number },
+  origin: PanelOrigin,
+  preprocess?: Partial<OcrPreprocessConfig>,
+): ZhuaguiOcrProfile {
+  const now = Date.now();
+  const prev = profile.panels[key];
+  const entries = Object.entries({
+    ...profile.panels,
+    [key]: {
+      rect: { x: rect.x, y: rect.y, w: rect.w, h: rect.h },
+      origin,
+      hits: prev ? prev.hits + 1 : 1,
+      fails: 0,
+      updatedAt: now,
+      preprocess: preprocess ?? prev?.preprocess,
+    },
+  })
+    .filter(([, v]) => now - v.updatedAt < PANEL_MEMORY_TTL_MS)
+    .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+    .slice(0, PANEL_MEMORY_MAX);
+  return {
+    ...profile,
+    panels: Object.fromEntries(entries),
+    updatedAt: now,
+  };
+}
+
+export function removePanelMemory(profile: ZhuaguiOcrProfile, key: string): ZhuaguiOcrProfile {
+  if (!(key in profile.panels)) return profile;
+  const panels = { ...profile.panels };
+  delete panels[key];
+  return { ...profile, panels, updatedAt: Date.now() };
+}
+
+export function recordPanelHealth(profile: ZhuaguiOcrProfile, key: string, ok: boolean): ZhuaguiOcrProfile {
+  const prev = profile.panels[key];
+  if (!prev) return profile;
+  return {
+    ...profile,
+    panels: {
+      ...profile.panels,
+      [key]: {
+        ...prev,
+        hits: ok ? prev.hits + 1 : prev.hits,
+        fails: ok ? 0 : prev.fails + 1,
+        updatedAt: ok ? Date.now() : prev.updatedAt,
+      },
+    },
+    updatedAt: Date.now(),
+  };
+}
+
+export function checkFrameHealth(img: HTMLImageElement): { ok: boolean; reason?: string } {
+  const w = 16;
+  const h = 16;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return { ok: true };
+  ctx.drawImage(img, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const n = w * h;
+  let sum = 0;
+  const lums = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    const lum = d[o] * 0.299 + d[o + 1] * 0.587 + d[o + 2] * 0.114;
+    lums[i] = lum;
+    sum += lum;
+  }
+  const mean = sum / n;
+  let varSum = 0;
+  for (let i = 0; i < n; i++) {
+    const diff = lums[i] - mean;
+    varSum += diff * diff;
+  }
+  const variance = varSum / n;
+  if (mean < 6) return { ok: false, reason: "画面黑屏（可能已最小化或场景未渲染）" };
+  if (mean > 249 && variance < 4) return { ok: false, reason: "画面纯白，等待游戏画面恢复" };
+  if (variance < 2) return { ok: false, reason: "画面为纯色，等待游戏画面恢复" };
+  return { ok: true };
+}
+
+/**
+ * 将已定位但缺失/粘连坐标的地图行右侧局部放大 3x 并做亮字提取，供二次精读。
+ * bbox 为 `preprocessCropForOcr` 输出图像（`original`）内的像素坐标。
+ */
+export function cropCoordSubImage(
+  cropDataUrl: string,
+  bbox: [number, number, number, number],
+  imgWidth: number,
+  imgHeight: number,
+): Promise<string> {
+  return decodeFrame(cropDataUrl).then((img) => {
+    const lineH = Math.max(12, bbox[3] - bbox[1]);
+    const sx = Math.max(0, Math.floor(bbox[0] - lineH * 0.3));
+    const sy = Math.max(0, Math.floor(bbox[1] - lineH * 0.45));
+    const sw = Math.max(48, Math.min(imgWidth - sx, Math.floor(imgWidth - sx)));
+    const sh = Math.max(24, Math.min(imgHeight - sy, Math.floor(lineH * 2.1)));
+    const scale = Math.min(3, 1200 / sw, 360 / sh);
+    const dw = Math.max(1, Math.round(sw * scale));
+    const dh = Math.max(1, Math.round(sh * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = dw;
+    canvas.height = dh;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) throw new Error("无法创建局部放大画布");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+
+    const imageData = ctx.getImageData(0, 0, dw, dh);
+    const d = imageData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+      const isBrightText = r > 120 && g > 115 && (r + g - b > 45 || b > 130);
+      const isRedText = r > 120 && r - g > 30 && r - b > 30;
+      const isGreenText = g > 115 && g - r > 28 && g - b > 28;
+      const v = isBrightText || isRedText || isGreenText ? 18 : 246;
+      d[i] = v;
+      d[i + 1] = v;
+      d[i + 2] = v;
+    }
+    ctx.putImageData(imageData, 0, 0);
+    return canvas.toDataURL("image/png");
+  });
 }
 
 export function signatureDiffRatio(prev: string, curr: string): number {

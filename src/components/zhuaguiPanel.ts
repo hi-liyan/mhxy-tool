@@ -139,6 +139,59 @@ function entries(): Entry[] {
   }
 }
 
+export function expandPanel(rect: PanelRect, padX = 0.06, padY = 0.07): PanelRect {
+  const cx = rect.x + rect.w / 2;
+  const cy = rect.y + rect.h / 2;
+  let w = Math.min(0.56, rect.w + padX * 2);
+  let h = Math.min(0.72, rect.h + padY * 2);
+  // 面积超限时按原框中心等比缩放，避免裁掉右下角
+  if (w * h > 0.28) {
+    const k = Math.sqrt(0.275 / (w * h));
+    w = Math.max(0.08, w * k);
+    h = Math.max(0.08, h * k);
+  }
+  const candidate: PanelRect = {
+    x: Math.max(0, Math.min(cx - w / 2, 1 - w)),
+    y: Math.max(0, Math.min(cy - h / 2, 1 - h)),
+    w,
+    h,
+  };
+  return validPanel(candidate) ? candidate : rect;
+}
+
+export function parseAiLocateResponse(reply: string): PanelRect | null {
+  try {
+    const stripped = reply
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/, "")
+      .trim();
+    const start = stripped.indexOf("{");
+    const end = stripped.lastIndexOf("}");
+    if (start < 0 || end <= start) return null;
+    const json = JSON.parse(stripped.slice(start, end + 1)) as {
+      found?: unknown;
+      bbox?: unknown;
+    };
+    if (json.found !== true || !Array.isArray(json.bbox) || json.bbox.length !== 4) return null;
+    const [x1, y1, x2, y2] = json.bbox.map(Number);
+    if (![x1, y1, x2, y2].every(Number.isFinite) || x2 <= x1 || y2 <= y1) return null;
+    const rect: PanelRect = {
+      x: Math.max(0, x1),
+      y: Math.max(0, y1),
+      w: Math.min(1 - Math.max(0, x1), x2 - Math.max(0, x1)),
+      h: Math.min(1 - Math.max(0, y1), y2 - Math.max(0, y1)),
+    };
+    return validPanel(rect) ? rect : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readPanelEntries(): { key: string; rect: PanelRect; at: number }[] {
+  return entries();
+}
+
 export function readPanel(key: string) {
   return entries().find((e) => e.key === key)?.rect;
 }

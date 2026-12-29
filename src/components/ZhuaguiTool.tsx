@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cixin, zhuagui, type CixinCaptureSource } from "../storage";
 import {
   ObsWsClient,
@@ -23,6 +23,7 @@ import {
 } from "./zhuaguiData";
 import { ZhuaguiMapCanvas } from "./ZhuaguiMapCanvas";
 import type { OcrPreprocessConfig } from "./zhuaguiOcr";
+import { validPanel } from "./zhuaguiPanel";
 import { formatDuration } from "./zhuaguiSync";
 import { useZhuagui } from "./ZhuaguiProvider";
 
@@ -35,6 +36,11 @@ export function ZhuaguiTool() {
   const [moonOpen, setMoonOpen] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
+  const [boxSelectOpen, setBoxSelectOpen] = useState(false);
+  const [boxSnapshot, setBoxSnapshot] = useState<string | null>(null);
+  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
+  const [dragRect, setDragRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const boxImgRef = useRef<HTMLImageElement | null>(null);
   const [logFilter, setLogFilter] = useState<"all" | "small" | "big">("all");
 
   // 共享源选择器
@@ -159,6 +165,26 @@ export function ZhuaguiTool() {
         </button>
         <span className="zg-status-line">{zg.statusText}</span>
       </div>
+
+      {/* AI 候选纠错规则轻量确认条 */}
+      {zg.pendingAliases.length > 0 && (
+        <div className="card zg-panel">
+          <div className="zg-panel-head">
+            <span className="small">
+              AI 发现待确认地图纠错：{zg.pendingAliases[0].token} →{" "}
+              <b>{ZHUAGUI_MAPS[zg.pendingAliases[0].mapId].name}</b>（出现 {zg.pendingAliases[0].hits} 次）
+            </span>
+            <div className="zg-task-btns">
+              <button type="button" className="btn sm primary" onClick={() => zg.confirmAlias(zg.pendingAliases[0].token)}>
+                确认固化
+              </button>
+              <button type="button" className="btn sm" onClick={() => zg.dismissAlias(zg.pendingAliases[0].token)}>
+                忽略
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 主体两栏 */}
       <div className="zg-grid">
@@ -481,6 +507,15 @@ export function ZhuaguiTool() {
                   />
                   自动发送裁剪图给 AI 复核
                 </label>
+                <label className="zg-check">
+                  <input
+                    type="checkbox"
+                    checked={zg.prefs.locatePanelWithAi}
+                    disabled={!zg.prefs.autoLocate}
+                    onChange={(e) => zg.updatePrefs((p) => ({ ...p, locatePanelWithAi: e.target.checked }))}
+                  />
+                  本地找不到时允许发送低分辨率全图给 AI 定位
+                </label>
               </div>
               <div className="zg-chip-group">
                 <button
@@ -490,6 +525,29 @@ export function ZhuaguiTool() {
                   onClick={zg.requestRelocate}
                 >
                   重新定位
+                </button>
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={!zg.hasLastFullFrame}
+                  onClick={() => {
+                    const snap = zg.getLastFullFrame();
+                    if (!snap) return;
+                    setBoxSnapshot(snap);
+                    setDragRect(null);
+                    setDragStart(null);
+                    setBoxSelectOpen(true);
+                  }}
+                >
+                  在当前画面框选
+                </button>
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={zg.aiBusy || !zg.prefs.autoLocate || !zg.hasLastFullFrame}
+                  onClick={() => void zg.locateCurrentPanelWithAi(true)}
+                >
+                  AI 全图定位
                 </button>
                 <button
                   type="button"
@@ -713,6 +771,97 @@ export function ZhuaguiTool() {
                 )}
               </div>
             </section>
+          </div>
+        </Modal>
+      )}
+
+      {/* 一次性拖拽框选任务栏弹窗 */}
+      {boxSelectOpen && boxSnapshot && (
+        <Modal
+          title="拖拽框选抓鬼任务栏（保存后自动复用）"
+          onClose={() => {
+            setBoxSelectOpen(false);
+            setBoxSnapshot(null);
+          }}
+        >
+          <div className="zg-diag-body">
+            <div className="muted small">在下方游戏画面上按住鼠标左键拖出包含「任务标题、地图和坐标」的矩形。</div>
+            <div
+              data-tauri-drag-region="false"
+              style={{ position: "relative", userSelect: "none", cursor: "crosshair", maxWidth: "100%", overflow: "hidden" }}
+              onMouseDown={(e) => {
+                const el = boxImgRef.current;
+                if (!el) return;
+                const r = el.getBoundingClientRect();
+                const x = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+                const y = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+                setDragStart({ x, y });
+                setDragRect({ x, y, w: 0, h: 0 });
+              }}
+              onMouseMove={(e) => {
+                if (!dragStart) return;
+                const el = boxImgRef.current;
+                if (!el) return;
+                const r = el.getBoundingClientRect();
+                const cx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+                const cy = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+                setDragRect({
+                  x: Math.min(dragStart.x, cx),
+                  y: Math.min(dragStart.y, cy),
+                  w: Math.abs(cx - dragStart.x),
+                  h: Math.abs(cy - dragStart.y),
+                });
+              }}
+              onMouseUp={() => setDragStart(null)}
+              onMouseLeave={() => setDragStart(null)}
+            >
+              <img
+                ref={boxImgRef}
+                src={boxSnapshot}
+                alt="游戏全图"
+                draggable={false}
+                style={{ display: "block", width: "100%", height: "auto" }}
+              />
+              {dragRect && dragRect.w > 0.01 && dragRect.h > 0.01 && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${dragRect.x * 100}%`,
+                    top: `${dragRect.y * 100}%`,
+                    width: `${dragRect.w * 100}%`,
+                    height: `${dragRect.h * 100}%`,
+                    border: "2px solid var(--red)",
+                    background: "color-mix(in srgb, var(--red) 15%, transparent)",
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+            </div>
+            <div className="zg-form-actions">
+              <span className="muted small">
+                {(() => {
+                  if (!dragRect) return "尚未框选";
+                  const r = dragRect;
+                  if (validPanel(r)) {
+                    return `X ${Math.round(r.x * 100)}% · Y ${Math.round(r.y * 100)}% · 宽 ${Math.round(r.w * 100)}% · 高 ${Math.round(r.h * 100)}%`;
+                  }
+                  return `范围超出限制（面积 ${Math.round(dragRect.w * dragRect.h * 100)}%，需 ≤ 28% 且宽高均在合理范围内）`;
+                })()}
+              </span>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={!dragRect || !validPanel(dragRect)}
+                onClick={() => {
+                  if (!dragRect || !validPanel(dragRect)) return;
+                  zg.saveManualPanelRect(dragRect);
+                  setBoxSelectOpen(false);
+                  setBoxSnapshot(null);
+                }}
+              >
+                保存为当前来源位置
+              </button>
+            </div>
           </div>
         </Modal>
       )}

@@ -922,4 +922,8 @@ export const zhuagui = {
     requireTauri("AI 任务栏校准");
     return invoke<string>("zhuagui_ai_calibrate", { imageDataUrl, ocrText: "", verifyPanel: true });
   },
+  locatePanel: async (imageDataUrl: string): Promise<string> => {
+    requireTauri("AI 全图定位任务栏");
+    return invoke<string>("zhuagui_ai_calibrate", { imageDataUrl, ocrText: "", locatePanel: true });
+  },
 };

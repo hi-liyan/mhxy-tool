@@ -295,3 +295,69 @@ test("PanelSession 按数值比较 rect，且自动定位复用 OCR 错字表且
   assert.ok(validPanel(typoRect));
   assert.equal(locatePanel([region("高鬼魂", 40, 100), region("野外(10,20)", 40, 130)], 1000, 600), null);
 });
+
+const {
+  confirmAliasCandidate,
+  dismissAliasCandidate,
+  getPanelMemory,
+  getPendingAliasCandidates,
+  recordPanelHealth,
+  removePanelMemory,
+  upsertPanelMemory,
+} = await import("../src/components/zhuaguiOcr.ts");
+const { expandPanel, parseAiLocateResponse } = await import("../src/components/zhuaguiPanel.ts");
+
+test("P0 拼音同音兜底与 Tier 2 自动扩框限制", () => {
+  const [pyTask] = parse("钟馗 傲莱国(88,66)");
+  assert.equal(pyTask.mapId, "al");
+  assert.equal(pyTask.x, 88);
+  assert.equal(pyTask.y, 66);
+
+  const expanded = expandPanel({ x: 0.72, y: 0.16, w: 0.27, h: 0.34 });
+  assert.ok(validPanel(expanded));
+  assert.ok(expanded.x <= 0.72 && expanded.y <= 0.16);
+  const clamped = expandPanel({ x: 0.9, y: 0.8, w: 0.1, h: 0.2 });
+  assert.ok(validPanel(clamped));
+  assert.ok(clamped.x + clamped.w <= 1.000001 && clamped.y + clamped.h <= 1.000001);
+});
+
+test("P1 AI 全图定位解析校验与 ai_candidate 候选确认闭环", () => {
+  const good = parseAiLocateResponse('```json\n{"found":true,"bbox":[0.7,0.15,0.95,0.5],"reason":"右上任务栏"}\n```');
+  assert.ok(validPanel(good));
+  assert.ok(Math.abs(good.w - 0.25) < 1e-6);
+  assert.equal(parseAiLocateResponse('{"found":false,"bbox":[0.7,0.15,0.95,0.5]}'), null);
+  assert.equal(parseAiLocateResponse('{"found":true,"bbox":[0,0,1,1]}'), null);
+  assert.equal(parseAiLocateResponse('{"found":true,"bbox":[0.8,0.5,0.7,0.6]}'), null);
+  assert.equal(parseAiLocateResponse("无法识别"), null);
+
+  let p = learnFromCorrection(profile, { rawMapToken: "蓬莱仙境", correctedMapId: "al", source: "ai" });
+  p = learnFromCorrection(p, { rawMapToken: "蓬莱仙境", correctedMapId: "al", source: "ai" });
+  const pending = getPendingAliasCandidates(p);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].hits, 2);
+  // 未确认前 detectMap 必须不采纳 ai_candidate
+  assert.equal(parseGhostOcrTasks("钟馗 蓬莱仙境(20,30)", p)[0]?.mapId ?? null, null);
+  const confirmed = confirmAliasCandidate(p, "蓬莱仙境");
+  assert.equal(getPendingAliasCandidates(confirmed).length, 0);
+  assert.equal(confirmed.mapAliasMeta["蓬莱仙境"].state, "verified");
+  assert.equal(parseGhostOcrTasks("钟馗 蓬莱仙境(20,30)", confirmed)[0].mapId, "al");
+
+  const dismissed = dismissAliasCandidate(p, "蓬莱仙境");
+  assert.equal(getPendingAliasCandidates(dismissed).length, 0);
+  assert.equal(dismissed.mapAliases["蓬莱仙境"], undefined);
+});
+
+test("P2 panels 位置记忆与旧版 profile 兼容性", () => {
+  const legacy = normalizeOcrProfile({ version: 1, mapAliases: {}, learnedCount: 0 });
+  assert.deepEqual(legacy.panels, {});
+
+  let p = upsertPanelMemory(legacy, "src:1920x1080", { x: 0.72, y: 0.16, w: 0.25, h: 0.3 }, "manual");
+  assert.equal(getPanelMemory(p, "src:1920x1080")?.origin, "manual");
+  p = recordPanelHealth(p, "src:1920x1080", false);
+  p = recordPanelHealth(p, "src:1920x1080", false);
+  assert.equal(getPanelMemory(p, "src:1920x1080")?.fails, 2);
+  p = recordPanelHealth(p, "src:1920x1080", true);
+  assert.equal(getPanelMemory(p, "src:1920x1080")?.fails, 0);
+  p = removePanelMemory(p, "src:1920x1080");
+  assert.equal(getPanelMemory(p, "src:1920x1080"), undefined);
+});

@@ -51,6 +51,8 @@ export interface ZhuaguiPrefs {
   aiAssistEnabled: boolean;
   autoLocate: boolean;
   verifyPanelWithAi: boolean;
+  /** 是否允许在本地全图搜框连续失败时发送低分辨率全图给 AI 定位任务栏 */
+  locatePanelWithAi: boolean;
   /** 是否在低置信度/标记不准时保存裁剪小图样本 */
   autoSaveSamples: boolean;
   /** 截图目录（可与慈心渡鬼共用） */
@@ -64,6 +66,7 @@ export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
   aiAssistEnabled: false,
   autoLocate: true,
   verifyPanelWithAi: false,
+  locatePanelWithAi: false,
   autoSaveSamples: true,
   watchDirs: [],
   cropRect: { x: 0.72, y: 0.16, w: 0.27, h: 0.34 },
@@ -159,6 +162,7 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
       aiAssistEnabled: typeof p.aiAssistEnabled === "boolean" ? p.aiAssistEnabled : false,
       autoLocate: p.autoLocate !== false,
       verifyPanelWithAi: p.verifyPanelWithAi === true,
+      locatePanelWithAi: p.locatePanelWithAi === true,
       autoSaveSamples: typeof p.autoSaveSamples === "boolean" ? p.autoSaveSamples : true,
       watchDirs,
       cropRect,

@@ -14,6 +14,7 @@ import {
   zhuagui,
   type CixinCaptureSource,
   type CixinWatcherImage,
+  type OcrRegion,
   type ZhuaguiSamplesStats,
 } from "../storage";
 import {
@@ -24,7 +25,7 @@ import {
   releaseWatcher,
   type WatcherOwner,
 } from "./cixinSync";
-import { ObsWsClient } from "./obsClient";
+import { ObsWsClient, loadObsConfig } from "./obsClient";
 import { useUi } from "./ui";
 import {
   GHOST_ARCHETYPES,
@@ -41,29 +42,44 @@ import { complete, mergePasses, readRows, TaskTracker, taskKey } from "./zhuagui
 import {
   agrees,
   comparable,
+  expandPanel,
   panelKey,
   PanelSession,
+  parseAiLocateResponse,
   readPanel,
+  readPanelEntries,
   scanPanel,
   validPanel,
   writePanel,
   type PanelEvidence,
+  type PanelRect,
 } from "./zhuaguiPanel";
 import {
   DEFAULT_OCR_PROFILE,
   applyAiCalibrationToProfile,
+  checkFrameHealth,
+  confirmAliasCandidate,
+  cropCoordSubImage,
   decodeFrame,
+  dismissAliasCandidate,
+  getPanelMemory,
+  getPendingAliasCandidates,
   learnFromCorrection,
   markRuleFlagged,
   markRuleVerified,
+  matchMapNameInText,
   normalizeOcrProfile,
   parseAiCalibrationResponse,
   parseGhostOcrTasks,
   parseGhostOcrText,
   preprocessCropForOcr,
+  recordPanelHealth,
+  removePanelMemory,
   shouldInvokeAiCalibration,
+  upsertPanelMemory,
   type OcrPreprocessConfig,
   type ParsedGhostResult,
+  type PendingAliasCandidate,
   type ZhuaguiOcrProfile,
 } from "./zhuaguiOcr";
 import {
@@ -115,6 +131,9 @@ export interface ZhuaguiContextValue {
   aiBusy: boolean;
   hasPanelEvidence: boolean;
   hasSavedPanel: boolean;
+  hasLastFullFrame: boolean;
+  getLastFullFrame: () => string | null;
+  pendingAliases: PendingAliasCandidate[];
   obsConnected: boolean;
   obsClientRef: React.MutableRefObject<ObsWsClient | null>;
   setObsConnected: (v: boolean) => void;
@@ -138,6 +157,10 @@ export interface ZhuaguiContextValue {
   runOcrOnDataUrl: (dataUrl: string, fromLive: boolean, source?: string) => Promise<void>;
   runAiCalibration: (previewDataUrl: string, rawText: string, manual: boolean) => Promise<void>;
   reviewCurrentPanel: (manual: boolean) => Promise<void>;
+  locateCurrentPanelWithAi: (manual: boolean) => Promise<void>;
+  saveManualPanelRect: (rect: PanelRect) => void;
+  confirmAlias: (token: string) => void;
+  dismissAlias: (token: string) => void;
   requestRelocate: () => void;
   forgetPanelLocation: () => void;
   updatePreprocess: (patch: Partial<OcrPreprocessConfig>) => void;
@@ -175,6 +198,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const [obsConnected, setObsConnected] = useState(false);
   const [hasPanelEvidence, setHasPanelEvidence] = useState(false);
   const [hasSavedPanel, setHasSavedPanel] = useState(false);
+  const [hasLastFullFrame, setHasLastFullFrame] = useState(false);
 
   const shareTimerRef = useRef<number | null>(null);
   const activeSourceRef = useRef<CixinCaptureSource | null>(null);
@@ -183,6 +207,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const lastObsSceneRef = useRef<string | null>(null);
   const lastCaptureKindRef = useRef<"window" | "obs" | "watch" | null>(null);
   const obsClientRef = useRef<ObsWsClient | null>(null);
+  const obsReconnectAttemptsRef = useRef(0);
+  const lastAiLocateAtRef = useRef(0);
+  const lastFullFrameRef = useRef<string | null>(null);
+  const runOcrRef = useRef<((dataUrl: string, fromLive: boolean, source?: string) => Promise<void>) | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const panelRef = useRef(new PanelSession());
@@ -268,8 +296,21 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
 
       try {
         const rawProf = await zhuagui.loadOcrProfile();
-        if (alive && rawProf) {
-          setOcrProfile(normalizeOcrProfile(JSON.parse(rawProf)));
+        let loaded = rawProf ? normalizeOcrProfile(JSON.parse(rawProf)) : normalizeOcrProfile(null);
+        // 兼容迁移：将旧版 localStorage 位置缓存并入 zhuagui_ocr_profile.json
+        let migrated = false;
+        for (const entry of readPanelEntries()) {
+          if (!loaded.panels[entry.key]) {
+            loaded = upsertPanelMemory(loaded, entry.key, entry.rect, "ai_verified");
+            migrated = true;
+          }
+        }
+        if (alive) {
+          setOcrProfile(loaded);
+          ocrProfileRef.current = loaded;
+        }
+        if (migrated) {
+          void zhuagui.saveOcrProfile(JSON.stringify(loaded, null, 2)).catch(() => {});
         }
       } catch (e) {
         if (alive) toast(`读取 OCR 经验文件失败：${String(e)}`, "err");
@@ -355,6 +396,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const stats = useMemo(() => computeZhuaguiStats(logEntries), [logEntries]);
   const tips = useMemo(() => computeEfficiencyTips(logEntries, prefs.moonMaps), [logEntries, prefs.moonMaps]);
   const ranked = useMemo(() => rankGhostTasks(smallGhost, bigGhost, prefs.moonMaps), [smallGhost, bigGhost, prefs.moonMaps]);
+  const pendingAliases = useMemo(() => getPendingAliasCandidates(ocrProfile), [ocrProfile]);
 
   const pushOverlay = useCallback(
     (override?: Partial<ZhuaguiOverlayPayload>) => {
@@ -587,6 +629,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         panel.verified = true;
         panel.rect = evidence.rect;
         setHasSavedPanel(true);
+        const nextProf = upsertPanelMemory(ocrProfileRef.current, evidence.key, evidence.rect, "ai_verified");
+        void persistProfile(nextProf);
         setPanelStatus("AI 与本地识别一致，已记住任务栏位置");
       } catch (e) {
         if (current()) setPanelStatus(`AI 位置校准失败，继续本地识别：${String(e)}`);
@@ -596,7 +640,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         setAiBusy(false);
       }
     },
-    [confirm, toast],
+    [confirm, persistProfile, toast],
   );
 
   const reviewCurrentPanel = useCallback(
@@ -609,6 +653,92 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       await reviewPanel(evidence, manual);
     },
     [reviewPanel, toast],
+  );
+
+  const locateCurrentPanelWithAi = useCallback(
+    async (manual: boolean) => {
+      if (!zhuagui.available) {
+        if (manual) toast("AI 全图定位仅桌面端可用", "err");
+        return;
+      }
+      const frame = lastFullFrameRef.current;
+      if (!frame) {
+        if (manual) toast("请先捕获一帧游戏画面后再定位", "err");
+        return;
+      }
+      if (aiBusyRef.current) {
+        if (manual) toast("AI 正在处理中，请稍候", "err");
+        return;
+      }
+      const panel = panelRef.current;
+      const key = panel.key;
+      const generation = panel.generation;
+      if (manual) {
+        const ok = await confirm({
+          title: "AI 全图定位任务栏",
+          message:
+            "将当前游戏画面的低分辨率缩略图（最大宽 1280px）发送给已配置的 AI 以定位抓鬼任务栏。返回范围会先交由本地 OCR 核对，确认读出任务后才保存。",
+          okText: "发送并定位",
+        });
+        if (
+          !ok ||
+          aiBusyRef.current ||
+          panelRef.current !== panel ||
+          panel.key !== key ||
+          panel.generation !== generation ||
+          lastFullFrameRef.current !== frame
+        ) {
+          return;
+        }
+      } else if (!prefsRef.current.locatePanelWithAi || Date.now() - lastAiLocateAtRef.current < 60000) {
+        return;
+      }
+      aiBusyRef.current = true;
+      lastAiLocateAtRef.current = Date.now();
+      setAiBusy(true);
+      setPanelStatus("AI 正在全图定位任务栏…");
+      try {
+        const img = await decodeFrame(frame);
+        const scale = Math.min(1, 1280 / img.naturalWidth);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("无法创建缩放画布");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const lowResJpeg = canvas.toDataURL("image/jpeg", 0.78);
+        const reply = await zhuagui.locatePanel(lowResJpeg);
+        if (panelRef.current !== panel || panel.key !== key || panel.generation !== generation) return;
+        const rect = parseAiLocateResponse(reply);
+        if (!rect) {
+          setPanelStatus("AI 未能在全图中找到有效任务栏");
+          emitEvent("ai_locate", { ok: false, manual });
+          if (manual) toast("AI 未能定位到抓鬼任务栏，可尝试手动框选", "err");
+          return;
+        }
+        panel.generation++;
+        panel.evidence = undefined;
+        panel.rect = rect;
+        panel.verified = false;
+        panel.misses = 0;
+        panel.rescan = false;
+        setHasPanelEvidence(false);
+        setPanelStatus("AI 已给出候选位置，等待本地 OCR 核对");
+        emitEvent("ai_locate", { ok: true, manual, rect });
+        if (manual) {
+          toast("AI 已给出候选任务栏框，正在用本地 OCR 复核");
+          void runOcrRef.current?.(frame, false, "AI 定位复核");
+        }
+      } catch (e) {
+        setPanelStatus(`AI 全图定位失败：${String(e)}`);
+        emitEvent("ai_locate", { ok: false, manual, error: String(e) });
+        if (manual) toast(`AI 定位失败：${String(e)}`, "err");
+      } finally {
+        aiBusyRef.current = false;
+        setAiBusy(false);
+      }
+    },
+    [confirm, emitEvent, toast],
   );
 
   const runOcrOnDataUrl = useCallback(
@@ -630,6 +760,14 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       const started = Date.now();
       try {
         const img = await decodeFrame(dataUrl);
+        lastFullFrameRef.current = dataUrl;
+        setHasLastFullFrame(true);
+        const health = checkFrameHealth(img);
+        if (!health.ok) {
+          setStatusText(health.reason ?? "画面异常，等待恢复");
+          setPanelStatus("等待有效画面");
+          return;
+        }
         const native = activeSourceRef.current;
         const sourceId = fromLive ? (native ? native.kind + ":" + native.title : "obs:" + activeObsSceneRef.current) : source;
         const key = await panelKey(sourceId, img);
@@ -638,9 +776,21 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const panel = panelRef.current;
         if (key !== panel.key) {
           panel.begin(key, curPrefs.autoLocate);
+          // 优先读取统一落盘在 zhuagui_ocr_profile.json 中的位置记忆
+          const mem = curPrefs.autoLocate ? getPanelMemory(ocrProfileRef.current, key) : undefined;
+          if (mem && validPanel(mem.rect)) {
+            panel.rect = mem.rect;
+            panel.verified = mem.origin === "manual" || mem.origin === "ai_verified";
+          }
           setHasPanelEvidence(false);
-          setHasSavedPanel(readPanel(key) !== undefined);
+          setHasSavedPanel(Boolean(mem) || readPanel(key) !== undefined);
           setPanelStatus(!curPrefs.autoLocate ? "手动裁剪" : panel.verified ? "正在复查已保存的位置" : "本地搜索任务栏");
+        }
+        // Tier 2: 已保存/已定位框连续 2 次失败时先自动扩框，避免立刻触发全图扫描
+        let expandedTemp: PanelRect | null = null;
+        if (curPrefs.autoLocate && panel.rect && panel.misses === 2 && !panel.rescan) {
+          expandedTemp = expandPanel(panel.rect);
+          setPanelStatus("未读全任务，自动扩框重试（Tier 2）");
         }
         if (curPrefs.autoLocate && (!panel.rect || panel.misses >= 3 || panel.rescan) && (!fromLive || started >= panel.nextScan)) {
           panel.nextScan = started + 8000;
@@ -649,21 +799,34 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           panel.generation++;
           panel.evidence = undefined;
           setHasPanelEvidence(false);
-          panel.rect = found ?? undefined;
-          panel.verified = false;
-          panel.rescan = false;
-          panel.misses = 0;
-          setPanelStatus(found ? "已自动定位任务栏，正在核对" : "未定位到任务栏，暂用手动范围");
+          if (found) {
+            panel.rect = found;
+            panel.verified = false;
+            panel.rescan = false;
+            panel.misses = 0;
+            setPanelStatus("已自动定位任务栏，正在核对");
+          } else {
+            panel.rect = undefined;
+            panel.verified = false;
+            panel.rescan = false;
+            panel.misses = 0;
+            setPanelStatus(curPrefs.locatePanelWithAi ? "本地未定位，尝试 AI 全图定位" : "未定位到任务栏，暂用手动范围");
+            if (curPrefs.locatePanelWithAi && fromLive) {
+              void locateCurrentPanelWithAi(false);
+            }
+          }
         }
-        const rect = panel.rect ?? curPrefs.cropRect;
+        const rect = expandedTemp ?? panel.rect ?? curPrefs.cropRect;
         const { original, signature, previewDataUrl } = preprocessCropForOcr(img, rect, profile.preprocess);
         if (stale() || (fromLive && panel.evidence && session.skip(signature, started))) return;
         let engine = "PP-OCRv6 Small";
         let hasBoxes = false;
+        let lastRegions: OcrRegion[] = [];
         const pass = async (png: string) => {
           const payload = png.slice(png.indexOf(",") + 1);
           try {
             const regions = await zhuagui.recognize(payload);
+            lastRegions = regions;
             hasBoxes ||= regions.length >= 2;
             return readRows(regions.filter((r) => r.confidence >= 0.45));
           } catch (error) {
@@ -674,6 +837,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         };
         let text = await pass(original);
         if (stale()) return;
+        const originalRegions = lastRegions;
         let multiTasks = parseGhostOcrTasks(text, profile);
         const needsHelp = (t: ParsedGhostResult) => !complete(t) || shouldInvokeAiCalibration(t, profile);
         if (original !== previewDataUrl && (!multiTasks.length || multiTasks.some(needsHelp))) {
@@ -683,6 +847,34 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           if (!text || more.filter(complete).length > multiTasks.filter(complete).length) text = enhanced;
           multiTasks = mergePasses(multiTasks, more);
         }
+        // P1: 若已识别出地图但缺失坐标，对地图行局部放大 3x 并做亮字提取精读
+        if (engine === "PP-OCRv6 Small" && originalRegions.length > 0 && multiTasks.some((t) => t.mapId && (t.x === null || t.y === null))) {
+          const cropImg = await decodeFrame(original).catch(() => null);
+          if (cropImg && !stale()) {
+            for (let i = 0; i < multiTasks.length; i++) {
+              const t = multiTasks[i];
+              if (!t.mapId || (t.x !== null && t.y !== null)) continue;
+              const region = originalRegions.find((r) => matchMapNameInText(r.text, false) === t.mapId);
+              if (!region) continue;
+              try {
+                const subPng = await cropCoordSubImage(original, region.bbox, cropImg.naturalWidth, cropImg.naturalHeight);
+                const subPayload = subPng.slice(subPng.indexOf(",") + 1);
+                // 局部重读独立调用，不污染主流程的 engine 状态
+                const subRegions = await zhuagui.recognize(subPayload).catch(() => null);
+                if (stale()) return;
+                if (!subRegions) continue;
+                const subText = readRows(subRegions.filter((r) => r.confidence >= 0.45));
+                const subTasks = parseGhostOcrTasks((t.kind === "big" ? "鬼王 " : t.kind === "small" ? "钟馗 " : "") + subText, profile);
+                const patched = subTasks.find((s) => s.mapId === t.mapId && s.x !== null && s.y !== null);
+                if (patched && complete(patched)) {
+                  multiTasks = multiTasks.map((item, idx) => (idx === i ? { ...item, x: patched.x, y: patched.y, confidence: Math.max(item.confidence, patched.confidence) } : item));
+                }
+              } catch {
+                // 局部重读失败不影响主流程
+              }
+            }
+          }
+        }
         const primary = multiTasks[0] ?? parseGhostOcrText(text, profile);
         const needAi = !multiTasks.length || multiTasks.some(needsHelp);
         const ocrMs = Date.now() - started;
@@ -690,6 +882,19 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const evidence = { key, rect, tasks: engine === "PP-OCRv6 Small" ? multiTasks : [], preview: original };
         const stable = panel.observe(evidence, fromLive);
         setHasPanelEvidence(true);
+        if (panel.rect && ocrProfileRef.current.panels[key]) {
+          const healthy = multiTasks.some(complete);
+          if (healthy && expandedTemp) {
+            panel.rect = expandedTemp;
+            panel.misses = 0;
+          }
+          const updatedProf = recordPanelHealth(ocrProfileRef.current, key, healthy);
+          const entry = updatedProf.panels[key];
+          if (entry && entry.fails >= 5 && curPrefs.autoLocate) {
+            panel.rescan = true;
+          }
+          ocrProfileRef.current = updatedProf;
+        }
         if (panel.misses >= 3 && curPrefs.autoLocate) {
           setPanelStatus("未读到完整任务，将重新定位");
         } else if (stable && panel.verified) {
@@ -758,13 +963,15 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         if (queued) void recognize(queued.dataUrl, false, queued.source);
       }
     },
-    [applyParsedTask, emitEvent, reviewPanel, runAiCalibration, saveCropSample],
+    [applyParsedTask, emitEvent, locateCurrentPanelWithAi, reviewPanel, runAiCalibration, saveCropSample],
   );
+  runOcrRef.current = runOcrOnDataUrl;
 
   // 实时共享与 OBS：生命周期归属 ZhuaguiProvider，切回工具箱/切换工具不中断
   const stopShare = useCallback(
     (silent = false) => {
       captureSession.current++;
+      obsReconnectAttemptsRef.current = 0;
       resetRecognitionState(false);
       if (shareTimerRef.current !== null) {
         window.clearTimeout(shareTimerRef.current);
@@ -789,18 +996,50 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     async function capture() {
       const epoch = captureSession.current;
       const session = tracker.current;
+      let customScheduled = false;
       try {
         const obsScene = activeObsSceneRef.current;
         const obsClient = obsClientRef.current;
         if (obsScene && obsClient) {
           if (!obsClient.isOpen) {
-            stopShare(true);
-            setObsConnected(false);
-            setStatusText("OBS WebSocket 已断开。");
-            toast("OBS WebSocket 已断开", "err");
-            return;
+            const attempt = obsReconnectAttemptsRef.current + 1;
+            const delays = [1000, 2000, 5000, 10000, 10000];
+            if (attempt <= delays.length) {
+              obsReconnectAttemptsRef.current = attempt;
+              setObsConnected(false);
+              setStatusText(`OBS 连接断开，正在第 ${attempt}/${delays.length} 次重连…`);
+              const cfg = loadObsConfig();
+              try {
+                const nextClient = await ObsWsClient.connect(cfg.url, cfg.password, 3500);
+                if (epoch !== captureSession.current) {
+                  nextClient.close();
+                  return;
+                }
+                obsClientRef.current = nextClient;
+                obsReconnectAttemptsRef.current = 0;
+                setObsConnected(true);
+                setStatusText(`OBS 已重连：${obsScene}`);
+              } catch {
+                if (epoch === captureSession.current) {
+                  customScheduled = true;
+                  shareTimerRef.current = window.setTimeout(() => void capture(), delays[attempt - 1]);
+                }
+                return;
+              }
+            } else {
+              obsReconnectAttemptsRef.current = 0;
+              stopShare(true);
+              setObsConnected(false);
+              setStatusText("OBS WebSocket 重连失败，请检查 OBS 后重新连接。");
+              toast("OBS WebSocket 已断开", "err");
+              return;
+            }
+          } else {
+            obsReconnectAttemptsRef.current = 0;
           }
-          const dataUrl = await obsClient.getSourceScreenshot(obsScene);
+          const activeClient = obsClientRef.current;
+          if (!activeClient?.isOpen) return;
+          const dataUrl = await activeClient.getSourceScreenshot(obsScene);
           if (session !== tracker.current) return;
           await runOcrOnDataUrl(dataUrl, true);
           return;
@@ -828,7 +1067,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         setStatusText(`截图失败，正在重试：${String(error)}`);
         emitEvent("capture_error", { error: String(error) });
       } finally {
-        if (epoch === captureSession.current) {
+        if (epoch === captureSession.current && !customScheduled) {
           shareTimerRef.current = window.setTimeout(() => void capture(), tracker.current.delay);
         }
       }
@@ -1074,21 +1313,74 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     setPanelStatus("下一帧重新定位");
   }, [resetRecognitionState]);
 
+  const saveManualPanelRect = useCallback(
+    (rect: PanelRect) => {
+      if (!validPanel(rect)) {
+        toast("框选范围无效（面积需不超过画面 28%，且宽高在合理范围内）", "err");
+        return;
+      }
+      const panel = panelRef.current;
+      if (panel.key) {
+        writePanel(panel.key, rect);
+        const nextProf = upsertPanelMemory(ocrProfileRef.current, panel.key, rect, "manual");
+        void persistProfile(nextProf);
+        panel.rect = rect;
+        panel.verified = true;
+        panel.misses = 0;
+        panel.rescan = false;
+        panel.generation++;
+        panel.evidence = undefined;
+        setHasSavedPanel(true);
+        setHasPanelEvidence(false);
+        setPanelStatus("已保存手动框选位置");
+      } else {
+        setPrefs((p) => ({ ...p, cropRect: rect }));
+      }
+      toast("已保存任务栏框选位置");
+      if (lastFullFrameRef.current) {
+        void runOcrOnDataUrl(lastFullFrameRef.current, false, "手动框选复核");
+      }
+    },
+    [persistProfile, runOcrOnDataUrl, toast],
+  );
+
+  const confirmAlias = useCallback(
+    (token: string) => {
+      const next = confirmAliasCandidate(ocrProfileRef.current, token);
+      if (next !== ocrProfileRef.current) {
+        void persistProfile(next);
+        toast(`已固化规则：${token} → ${ZHUAGUI_MAPS[next.mapAliases[token]].name}`);
+      }
+    },
+    [persistProfile, toast],
+  );
+
+  const dismissAlias = useCallback(
+    (token: string) => {
+      const next = dismissAliasCandidate(ocrProfileRef.current, token);
+      if (next !== ocrProfileRef.current) {
+        void persistProfile(next);
+        toast(`已忽略候选规则：${token}`);
+      }
+    },
+    [persistProfile, toast],
+  );
+
   const forgetPanelLocation = useCallback(() => {
     const key = panelRef.current.key;
-    if (!key || readPanel(key) === undefined) {
+    const hasLocal = key ? readPanel(key) !== undefined : false;
+    const hasMem = key ? getPanelMemory(ocrProfileRef.current, key) !== undefined : false;
+    if (!key || (!hasLocal && !hasMem)) {
       setHasSavedPanel(false);
       toast("当前来源尚未保存过位置记忆", "err");
       return;
     }
-    if (!writePanel(key)) {
-      toast("清除位置失败", "err");
-      return;
-    }
+    if (hasLocal) writePanel(key);
+    if (hasMem) void persistProfile(removePanelMemory(ocrProfileRef.current, key));
     resetRecognitionState(false);
     setPanelStatus("已清除该来源和分辨率的位置");
     toast("已清除该来源的任务栏位置记忆");
-  }, [resetRecognitionState, toast]);
+  }, [persistProfile, resetRecognitionState, toast]);
 
   const updatePreprocess = useCallback(
     (patch: Partial<OcrPreprocessConfig>) => {
@@ -1185,6 +1477,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const getLastFullFrame = useCallback(() => lastFullFrameRef.current, []);
+
   const value = useMemo<ZhuaguiContextValue>(
     () => ({
       prefs,
@@ -1207,6 +1501,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       aiBusy,
       hasPanelEvidence,
       hasSavedPanel,
+      hasLastFullFrame,
+      getLastFullFrame,
+      pendingAliases,
       obsConnected,
       obsClientRef,
       setObsConnected,
@@ -1222,6 +1519,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       runOcrOnDataUrl,
       runAiCalibration: (preview, raw, manual) => runAiCalibration(preview, raw, manual),
       reviewCurrentPanel,
+      locateCurrentPanelWithAi,
+      saveManualPanelRect,
+      confirmAlias,
+      dismissAlias,
       requestRelocate,
       forgetPanelLocation,
       updatePreprocess,
@@ -1252,6 +1553,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       aiBusy,
       hasPanelEvidence,
       hasSavedPanel,
+      hasLastFullFrame,
+      getLastFullFrame,
+      pendingAliases,
       obsConnected,
       toggleOverlay,
       startNativeCapture,
@@ -1265,6 +1569,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       runOcrOnDataUrl,
       runAiCalibration,
       reviewCurrentPanel,
+      locateCurrentPanelWithAi,
+      saveManualPanelRect,
+      confirmAlias,
+      dismissAlias,
       requestRelocate,
       forgetPanelLocation,
       updatePreprocess,
