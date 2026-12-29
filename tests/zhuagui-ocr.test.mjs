@@ -468,21 +468,27 @@ test("自动结算状态机：遮挡不误结、双鬼独立、新鬼顶替与�
   }, 0);
 
   const settle = new AutoSettleTracker();
-  // 被遮挡（panelVisible=false）时不推进消失计数
-  for (let i = 0; i < 4; i++) {
-    assert.deepEqual(
-      settle.observe({ activeSmall, activeBig, parsedTasks: [], panelVisible: false, fromLive: true, now: 20000 + i * 1500 }),
-      [],
-    );
-  }
-  // 任务栏可见但只剩大鬼：前 2 帧或不足 3.5s 不结算，第 3 帧满 3.5s 只结算小鬼
-  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 25000 }), []);
-  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 27000 }), []);
-  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 29000 }), ["small"]);
+  // 复现回归：遮挡前连续 2 次缺失，随后被遮挡（panelVisible=false），恢复后仅缺失 1 次不得误结算
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 15000 }), []);
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 19000 }), []);
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [], panelVisible: false, fromLive: true, now: 20500 }), []);
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 22000 }), []);
+  // 恢复后仍需重新累积满 3 帧且跨度 >= 3.5s 才结算
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 24000 }), []);
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 26000 }), ["small"]);
 
-  // 新鬼顶替：7 -> 8 环合法顶替结算；7 -> 3 环（切五开窗口）不结算
+  // 观察间隔过长（> 8s）也必须重置缺失计数，不能把历史漏读拼接起来
+  settle.reset();
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 30000 }), []);
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 32000 }), []);
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 41000 }), []);
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 43000 }), []);
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 45000 }), ["small"]);
+
+  // 新鬼顶替：7 -> 8 环合法顶替结算；7 -> 3 环（切五开窗口）不结算；新任务环数缺失（null）时不误结算
   assert.equal(shouldSettleOnReplace(activeSmall, { mapId: "jw", x: 620, y: 17, round: 8, ghostTitle: "巳时二刻浇虚鬼", ghostName: "浇虚鬼" }, 20000), true);
   assert.equal(shouldSettleOnReplace(activeSmall, { mapId: "jw", x: 620, y: 17, round: 3, ghostTitle: "巳时二刻浇虚鬼", ghostName: "浇虚鬼" }, 20000), false);
+  assert.equal(shouldSettleOnReplace(activeSmall, { mapId: "jw", x: 620, y: 17, round: null, ghostTitle: "巳时二刻浇虚鬼", ghostName: "浇虚鬼" }, 20000), false);
 });
 
 test("方案 B 战斗态识别：名号脚标锚定主怪排除小怪、ONNX 模板库双门控与纠偏", () => {

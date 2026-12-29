@@ -596,9 +596,10 @@ export function summarizeSessionUnits(session: CombatStatsSessionFile): OverlayU
             (a.archetype === "yegui" && cmpVal <= refMax * 0.78));
         if (isLow && !lowResWarning) {
           const dropPct = Math.round((1 - cmpVal / refMax) * 100);
-          lowResWarning = `打${a.name}均伤 ${cmpVal}（低 ${dropPct}%，疑高抗性）`;
+          lowResWarning = `基于 ${a.samples} 次样本：打${a.name}均伤 ${cmpVal}（较最高均伤 ${refMax} 低 ${dropPct}%，疑高抗·受技能/点选/暴击影响）`;
         } else if (!lowResWarning && a.archetype === "kulou" && a.missRatePct >= 30 && a.missCount >= 2) {
-          lowResWarning = `打${a.name}闪避 ${a.missRatePct}%（高物闪）`;
+          const attempts = a.samples + a.missCount;
+          lowResWarning = `基于 ${attempts} 次出手样本：打${a.name}闪避 ${a.missRatePct}%（${a.missCount}/${attempts}）`;
         }
         return {
           ...a,
@@ -1078,6 +1079,41 @@ export class CombatRoundTracker {
       journalEntries: journal,
     };
   }
+}
+
+export function recordRejectedCombatHits(
+  session: CombatStatsSessionFile,
+  reasons: readonly RejectReason[],
+): CombatStatsSessionFile {
+  if (reasons.length === 0) return session;
+  const nextReasons: Partial<Record<RejectReason, number>> = { ...session.rejectReasons };
+  for (const r of reasons) {
+    nextReasons[r] = (nextReasons[r] ?? 0) + 1;
+  }
+  return {
+    ...session,
+    rejectedCount: session.rejectedCount + reasons.length,
+    rejectReasons: nextReasons,
+  };
+}
+
+export function recoverInterruptedCombatSession(
+  session: CombatStatsSessionFile,
+  now = Date.now(),
+): CombatStatsSessionFile {
+  let changed = false;
+  const battles = session.battles.map((b) => {
+    if (b.status !== "in_progress") return b;
+    changed = true;
+    const endedAt = b.endedAt ?? (b.rounds[b.rounds.length - 1]?.lastSeenAt || now);
+    return {
+      ...b,
+      endedAt,
+      durationSec: Math.max(1, Math.round((endedAt - b.startedAt) / 1000)),
+      status: "aborted" as const,
+    };
+  });
+  return changed ? { ...session, battles } : session;
 }
 
 export function upsertBattleInSession(

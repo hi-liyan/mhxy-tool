@@ -7,7 +7,12 @@
  * - 任何低置信度、间隔不足、重名、冲突或离群值均原样返回 RejectReason，供 zhuagui_events.jsonl 落盘。
  */
 
+import type { Account, Pet } from "../types";
+import type { CombatProfilesStore } from "./zhuaguiCombatProfile";
+
 export type DamageType = "physical" | "magic" | "fixed" | "unknown";
+
+export type CombatHitKindLiteral = "primary" | "splash" | "combo" | "unknown";
 
 export type RejectReason =
   | "low_conf"
@@ -354,6 +359,7 @@ export interface ParsedCombatHit {
   displayName: string;
   role: "char" | "pet";
   damageType: DamageType;
+  hitKind: CombatHitKindLiteral;
   damage?: number;
   isCrit: boolean;
   isMiss: boolean;
@@ -375,6 +381,112 @@ export interface CombatExtractResult {
   rejected: RejectedCombatHit[];
 }
 
+const MAGIC_SECTS = new Set(["龙宫", "魔王寨", "神木林", "化生寺", "女魃墓"]);
+const FIXED_SECTS = new Set(["普陀山", "阴曹地府", "无底洞", "女儿村", "盘丝洞"]);
+const PHYSICAL_SECTS = new Set(["大唐官府", "狮驼岭", "凌波城", "花果山", "天宫", "五庄观"]);
+
+function inferUnitDamageType(sectOrSpecies?: string, skills?: readonly string[]): DamageType {
+  const s = (sectOrSpecies ?? "").trim();
+  if (MAGIC_SECTS.has(s)) return "magic";
+  if (FIXED_SECTS.has(s)) return "fixed";
+  if (PHYSICAL_SECTS.has(s)) return "physical";
+  const joined = (skills ?? []).join(" ");
+  if (/须弥|泰山|奔雷|地狱烈火|水漫|龙卷|飞砂|落叶|秒/.test(joined)) return "magic";
+  if (/连击|必杀|善恶|力劈|壁垒|横扫|浪涌|鹰击/.test(joined)) return "physical";
+  if (/阎罗令|紧箍咒|日光华|夺魄令/.test(joined)) return "fixed";
+  return "unknown";
+}
+
+/**
+ * 从 M4 战斗阵容档案与账号/召唤兽档案构建去重后的单位识别花名册。
+ */
+export function buildCombatUnitRoster(
+  profiles: CombatProfilesStore,
+  accounts: readonly Account[],
+  pets: readonly Pet[],
+): UnitProfile[] {
+  const roster = new Map<string, UnitProfile>();
+  const aliasesByTarget = new Map<string, string[]>();
+  for (const [alias, canonical] of Object.entries(profiles.nameAliases)) {
+    const c = canonical.trim();
+    const a = alias.trim();
+    if (!c || !a) continue;
+    const list = aliasesByTarget.get(c) ?? [];
+    list.push(a);
+    aliasesByTarget.set(c, list);
+  }
+
+  for (const slot of Object.values(profiles.slots)) {
+    const unitId = slot.boundAccountId ?? slot.boundPetId ?? slot.slotKey;
+    const aliases = [
+      ...(aliasesByTarget.get(slot.displayName) ?? []),
+      ...slot.primarySkills,
+    ].filter(Boolean);
+    roster.set(unitId, {
+      unitId,
+      displayName: slot.displayName,
+      role: slot.role,
+      damageType:
+        slot.damageType !== "unknown"
+          ? slot.damageType
+          : inferUnitDamageType(slot.sect ?? slot.species, slot.primarySkills),
+      ...(aliases.length > 0 ? { aliases } : {}),
+    });
+  }
+
+  for (const a of accounts) {
+    if (roster.has(a.id)) continue;
+    const displayName = a.profile?.basic.nickname?.trim() || a.name.trim();
+    if (!displayName) continue;
+    const extraAlias = a.name.trim() !== displayName ? [a.name.trim()] : [];
+    roster.set(a.id, {
+      unitId: a.id,
+      displayName,
+      role: "char",
+      damageType: inferUnitDamageType(a.profile?.basic.sect),
+      ...(extraAlias.length > 0 ? { aliases: extraAlias } : {}),
+    });
+  }
+
+  for (const p of pets) {
+    if (roster.has(p.id)) continue;
+    const displayName = p.name.trim();
+    if (!displayName) continue;
+    const skills = [...p.profile.skills.specialSkills, ...p.profile.skills.regularSkills];
+    roster.set(p.id, {
+      unitId: p.id,
+      displayName,
+      role: "pet",
+      damageType: inferUnitDamageType(p.profile.basic.species, skills),
+    });
+  }
+
+  return [...roster.values()];
+}
+
+function isIncomingOrNonDamageLine(line: string, units: readonly UnitProfile[]): boolean {
+  if (/剩余回[合含]|^第?\s*\d{1,3}\s*回[合含]|任务追踪|气血|恢复|治疗|加血|回复|法力|魔法|经验|金钱|损失/.test(line)) {
+    return true;
+  }
+  if (/受到|被击/.test(line)) return true;
+  const vsMatch = line.match(/(.+?)(?:对|攻击)\s*([^\s造成]+)\s*(?:造成|打出|发动)?/);
+  if (vsMatch) {
+    const actorPart = vsMatch[1];
+    const targetPart = vsMatch[2];
+    const targetIsOurs = units.some((u) => targetPart.includes(u.displayName.trim()));
+    const actorIsOurs = units.some((u) => actorPart.includes(u.displayName.trim()));
+    if (targetIsOurs && !actorIsOurs) return true;
+  }
+  return false;
+}
+
+function detectHitKindFromLine(line: string): CombatHitKindLiteral {
+  if (/连击|追击|二次/.test(line)) return "combo";
+  if (/副秒|溅射|波及/.test(line)) return "splash";
+  if (/点选|主目标/.test(line)) return "primary";
+  return "unknown";
+}
+
 function diceSimilarity(a: string, b: string): number {
   if (!a || !b) return 0;
   if (a === b) return 1;
@@ -390,16 +502,19 @@ function diceSimilarity(a: string, b: string): number {
 /**
  * 从战斗画面 OCR 文本中按「精确率优先 + 4道防串台硬防线」提取单位伤害。
  * 宁可拒识记入 rejected（供 zhuagui_events.jsonl 落盘），绝不把 A 的伤害混给 B。
+ * 同一单位在同一回合/帧内的多目标（点选+副秒）或多段连击均保留提取，不被一对一锁吞掉。
  */
 export function extractCombatHitsFromOcrText(
   rawText: string,
   units: readonly UnitProfile[],
-  alreadyAssignedIds = new Set<string>(),
+  _reservedAssignedIds?: Set<string>,
 ): CombatExtractResult {
   const cleaned = rawText.replace(/\r/g, "").trim();
   const roundMatch = cleaned.match(/第?\s*(\d{1,2})\s*回合/);
   const round = roundMatch ? Number(roundMatch[1]) : null;
-  const isCombatFrame = Boolean(round !== null || /暴击|必杀|法爆|闪避|躲避|Miss|伤害|造成/.test(cleaned));
+  const isCombatFrame = Boolean(
+    round !== null || /剩余回[合含]|暴击|必杀|法爆|闪避|躲避|Miss|伤害|造成/.test(cleaned),
+  );
 
   if (!cleaned || units.length === 0 || !isCombatFrame) {
     return { isCombatFrame, round, accepted: [], rejected: [] };
@@ -419,14 +534,18 @@ export function extractCombatHitsFromOcrText(
 
   const accepted: ParsedCombatHit[] = [];
   const rejected: RejectedCombatHit[] = [];
+  const emptyAssigned = new Set<string>();
 
   for (const line of lines) {
+    if (isIncomingOrNonDamageLine(line, units)) continue;
+
     const isMiss = /闪避|躲避|Miss|未命中/i.test(line);
     const dmgMatch = line.match(/(-?\d{2,6})/);
     const dmg = dmgMatch ? Math.abs(Number(dmgMatch[1])) : undefined;
     if (!isMiss && (!dmg || dmg < 50 || dmg > 300_000)) continue;
 
     const isCrit = /暴击|必杀|法爆/.test(line);
+    const hitKind = detectHitKindFromLine(line);
     const observedType: DamageType = /法术|法爆|群秒|须弥/.test(line)
       ? "magic"
       : /固伤|固定/.test(line)
@@ -460,7 +579,7 @@ export function extractCombatHitsFromOcrText(
 
     const res = assignUnitStrict({
       candidates,
-      alreadyAssignedIds,
+      alreadyAssignedIds: emptyAssigned,
       expectedDamageType: topUnit?.damageType,
       observedDamageType: observedType,
       duplicateNameDetected: dupDetected,
@@ -469,12 +588,12 @@ export function extractCombatHitsFromOcrText(
     if (res.accepted && res.unitId) {
       const matched = units.find((u) => u.unitId === res.unitId);
       if (matched) {
-        alreadyAssignedIds.add(matched.unitId);
         accepted.push({
           unitId: matched.unitId,
           displayName: matched.displayName,
           role: matched.role,
           damageType: matched.damageType,
+          hitKind,
           damage: dmg,
           isCrit,
           isMiss,
@@ -493,6 +612,92 @@ export function extractCombatHitsFromOcrText(
   }
 
   return { isCombatFrame, round, accepted, rejected };
+}
+
+/**
+ * 跨帧战斗飘字去重器：
+ * 单次攻击跨多帧驻留画面时只计一次，同帧内的多目标/多段相同数值通过出现序号保留。
+ */
+export class CombatHitDeduplicator {
+  private seenHits = new Map<string, number>();
+  private seenRejects = new Map<string, number>();
+  private lastBattleId = "";
+  private readonly ttlMs: number;
+
+  constructor(ttlMs = 4_000) {
+    this.ttlMs = ttlMs;
+  }
+
+  reset() {
+    this.seenHits.clear();
+    this.seenRejects.clear();
+    this.lastBattleId = "";
+  }
+
+  private prune(now: number, battleId: string) {
+    if (battleId !== this.lastBattleId) {
+      this.seenHits.clear();
+      this.seenRejects.clear();
+      this.lastBattleId = battleId;
+      return;
+    }
+    for (const [k, lastAt] of this.seenHits) {
+      if (now - lastAt > this.ttlMs) this.seenHits.delete(k);
+    }
+    for (const [k, lastAt] of this.seenRejects) {
+      if (now - lastAt > this.ttlMs) this.seenRejects.delete(k);
+    }
+  }
+
+  filterAccepted(
+    battleId: string,
+    round: number,
+    hits: readonly ParsedCombatHit[],
+    now = Date.now(),
+  ): ParsedCombatHit[] {
+    this.prune(now, battleId);
+    const frameOcc = new Map<string, number>();
+    const fresh: ParsedCombatHit[] = [];
+    for (const h of hits) {
+      const base = `${battleId}|${round}|${h.unitId}|${h.isMiss ? "miss" : h.damage ?? 0}|${h.isCrit ? 1 : 0}`;
+      const occ = frameOcc.get(base) ?? 0;
+      frameOcc.set(base, occ + 1);
+      const key = `${base}#${occ}`;
+      const prevAt = this.seenHits.get(key);
+      if (prevAt !== undefined && now - prevAt <= this.ttlMs) {
+        this.seenHits.set(key, now);
+        continue;
+      }
+      this.seenHits.set(key, now);
+      fresh.push(h);
+    }
+    return fresh;
+  }
+
+  filterRejected(
+    battleId: string,
+    round: number,
+    rejected: readonly RejectedCombatHit[],
+    now = Date.now(),
+  ): RejectedCombatHit[] {
+    this.prune(now, battleId);
+    const frameOcc = new Map<string, number>();
+    const fresh: RejectedCombatHit[] = [];
+    for (const r of rejected) {
+      const base = `${battleId}|${round}|${r.reason}|${r.rawLine}`;
+      const occ = frameOcc.get(base) ?? 0;
+      frameOcc.set(base, occ + 1);
+      const key = `${base}#${occ}`;
+      const prevAt = this.seenRejects.get(key);
+      if (prevAt !== undefined && now - prevAt <= this.ttlMs) {
+        this.seenRejects.set(key, now);
+        continue;
+      }
+      this.seenRejects.set(key, now);
+      fresh.push(r);
+    }
+    return fresh;
+  }
 }
 
 /**

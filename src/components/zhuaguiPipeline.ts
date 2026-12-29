@@ -114,6 +114,12 @@ export class TaskTracker {
     this.resolved = true;
   }
 
+  clearPending() {
+    this.pending.clear();
+    this.stableSignature = "";
+    this.misses = 0;
+  }
+
   delay = 1500;
 
   skip(signature: string, now: number) {
@@ -162,6 +168,7 @@ export const AUTO_SETTLE_MIN_VANISH_ALIVE_MS = 10_000;
 export const AUTO_SETTLE_MIN_REPLACE_ALIVE_MS = 15_000;
 export const AUTO_SETTLE_VANISH_FRAMES = 3;
 export const AUTO_SETTLE_VANISH_MS = 3_500;
+export const AUTO_SETTLE_MAX_GAP_MS = 8_000;
 
 export function shouldSettleOnReplace(
   prev: ActiveGhostTask | null,
@@ -185,11 +192,14 @@ export function shouldSettleOnReplace(
   if (prev.round !== null && incoming.round !== null) {
     return incoming.round === prev.round + 1 || (prev.round === 10 && incoming.round === 1);
   }
+  if (prev.round !== null && incoming.round === null) {
+    return false;
+  }
   return true;
 }
 
 export class AutoSettleTracker {
-  private missing = new Map<GhostKind, { streak: number; firstAt: number }>();
+  private missing = new Map<GhostKind, { key: string; streak: number; firstAt: number; lastAt: number }>();
 
   reset(kind?: GhostKind) {
     if (kind) this.missing.delete(kind);
@@ -205,6 +215,11 @@ export class AutoSettleTracker {
     now: number;
   }): GhostKind[] {
     if (!opts.fromLive) return [];
+    // 任务栏被遮挡或无法确认时重置缺失计数，避免遮挡前后的漏读拼凑触发误结算
+    if (!opts.panelVisible) {
+      this.missing.clear();
+      return [];
+    }
     const activeByKind: Record<GhostKind, ActiveGhostTask | null> = {
       small: opts.activeSmall,
       big: opts.activeBig,
@@ -221,14 +236,18 @@ export class AutoSettleTracker {
         this.missing.delete(kind);
         continue;
       }
-      // 画面完全被遮挡（如 Tab 大地图盖住任务栏）时不计数，等待画面恢复
-      if (!opts.panelVisible) continue;
-      if (opts.now - active.acceptedAt < AUTO_SETTLE_MIN_VANISH_ALIVE_MS) continue;
+      if (opts.now - active.acceptedAt < AUTO_SETTLE_MIN_VANISH_ALIVE_MS) {
+        this.missing.delete(kind);
+        continue;
+      }
 
+      const instanceKey = `${active.kind}|${active.mapId}|${active.x}|${active.y}|${active.acceptedAt}`;
       const cur = this.missing.get(kind);
-      const streak = cur ? cur.streak + 1 : 1;
-      const firstAt = cur ? cur.firstAt : opts.now;
-      this.missing.set(kind, { streak, firstAt });
+      const gapExceeded = cur ? opts.now - cur.lastAt > AUTO_SETTLE_MAX_GAP_MS : false;
+      const resetStreak = !cur || cur.key !== instanceKey || gapExceeded;
+      const streak = resetStreak ? 1 : cur.streak + 1;
+      const firstAt = resetStreak ? opts.now : cur.firstAt;
+      this.missing.set(kind, { key: instanceKey, streak, firstAt, lastAt: opts.now });
       if (streak >= AUTO_SETTLE_VANISH_FRAMES && opts.now - firstAt >= AUTO_SETTLE_VANISH_MS) {
         this.missing.delete(kind);
         settled.push(kind);

@@ -137,12 +137,20 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
   }
 
   function handleApplyManual() {
+    const map = ZHUAGUI_MAPS[formMapId];
+    const parsedX = Number(formX);
+    const parsedY = Number(formY);
+    const parsedRound = Number(formRound);
+    if (!Number.isFinite(parsedX) || !Number.isFinite(parsedY) || formX.trim() === "" || formY.trim() === "") {
+      toast("请输入有效的整数坐标", "err");
+      return;
+    }
     zg.applyManualTask({
       kind: formKind,
       mapId: formMapId,
-      x: Number(formX) || 0,
-      y: Number(formY) || 0,
-      round: Number(formRound) || 1,
+      x: Math.max(0, Math.min(map.width, Math.round(parsedX))),
+      y: Math.max(0, Math.min(map.height, Math.round(parsedY))),
+      round: Number.isFinite(parsedRound) ? Math.max(1, Math.min(10, Math.round(parsedRound))) : 1,
       archetype: formArch,
     });
   }
@@ -196,6 +204,20 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
         </button>
         <span className="zg-status-line">{zg.statusText}</span>
       </div>
+
+      {/* 日志保存失败提示与重试条 */}
+      {zg.logSaveError && (
+        <div className="card zg-panel">
+          <div className="zg-panel-head">
+            <span className="small" style={{ color: "var(--red-dark)" }}>
+              ⚠ 抓鬼日志尚未写入磁盘（仅保存在当前内存）：{zg.logSaveError}
+            </span>
+            <button type="button" className="btn sm primary" onClick={() => void zg.retrySaveLog()}>
+              重试保存
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 运行时耗时保护告警条 */}
       {zg.perfWarning && (
@@ -408,11 +430,23 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                     </label>
                     <label>
                       X
-                      <input type="number" min={0} max={640} value={formX} onChange={(e) => setFormX(e.target.value)} />
+                      <input
+                        type="number"
+                        min={0}
+                        max={ZHUAGUI_MAPS[formMapId].width}
+                        value={formX}
+                        onChange={(e) => setFormX(e.target.value)}
+                      />
                     </label>
                     <label>
                       Y
-                      <input type="number" min={0} max={360} value={formY} onChange={(e) => setFormY(e.target.value)} />
+                      <input
+                        type="number"
+                        min={0}
+                        max={ZHUAGUI_MAPS[formMapId].height}
+                        value={formY}
+                        onChange={(e) => setFormY(e.target.value)}
+                      />
                     </label>
                     <label>
                       环数
@@ -769,7 +803,23 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
           {/* 单位伤害与怪物抗性分析（仅在阶段存在伤害数值事件时展开） */}
           {viewedCombatUnits.length > 0 && (
             <div className="card zg-panel">
-              <h3>单位伤害统计与怪物抗性分析</h3>
+              <div className="zg-panel-head">
+                <h3>单位伤害统计与怪物抗性分析</h3>
+                <span className="muted small">
+                  {viewedCombatSession.events.some((e) => e.simulated) ? "沙盒预览 · " : "实时采集 · "}
+                  已采 {viewedCombatSession.events.length} 跳
+                  {viewedCombatSession.rejectedCount > 0
+                    ? ` · 拒识 ${viewedCombatSession.rejectedCount} 次（覆盖率 ${Math.round(
+                        (viewedCombatSession.events.length /
+                          (viewedCombatSession.events.length + viewedCombatSession.rejectedCount)) *
+                          100,
+                      )}%）`
+                    : ""}
+                </span>
+              </div>
+              <div className="muted small" style={{ marginBottom: 8 }}>
+                抗性提示仅基于当前样本均伤差异作统计推断，受技能、点选/副秒、暴击与样本量影响，不代表已测得的怪物精确抗性。
+              </div>
               <div className="zg-diag-body" style={{ maxHeight: "none", overflow: "visible" }}>
                 {viewedCombatUnits.map((u) => (
                   <section key={u.unitId} className="zg-diag-sec">

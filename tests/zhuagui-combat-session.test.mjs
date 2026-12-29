@@ -12,6 +12,12 @@ registerHooks({
 });
 
 const {
+  CombatHitDeduplicator,
+  buildCombatUnitRoster,
+  extractCombatHitsFromOcrText,
+} = await import("../src/components/zhuaguiCombat.ts");
+
+const {
   CombatRoundTracker,
   buildOverlayCombatStatsSummary,
   createEmptyCombatSession,
@@ -19,6 +25,8 @@ const {
   generateDemoCombatEvents,
   normalizeCombatSessionFile,
   parseCombatHudSnapshot,
+  recordRejectedCombatHits,
+  recoverInterruptedCombatSession,
   summarizeBattleRounds,
   summarizeSessionUnits,
   upsertBattleInSession,
@@ -252,4 +260,118 @@ test("generateDemoCombatBattles 生成完整一回合与多回合对照数据", 
   assert.ok(rounds.multiRoundBattles >= 4);
   assert.ok(rounds.oneRoundMonsters.some((m) => m.archetype === "niutou"));
   assert.ok(rounds.multiRoundMonsters.some((m) => m.archetype === "jiangshi"));
+});
+
+test("extractCombatHitsFromOcrText 支持同单位多目标/连击、排除受击文本、拒识纯数字并跨帧去重", () => {
+  const roster = buildCombatUnitRoster(
+    {
+      version: 1,
+      slots: {
+        "char:1": {
+          slotKey: "char:1",
+          role: "char",
+          slotIndex: 1,
+          boundAccountId: "acc-1",
+          displayName: "龙宫主力",
+          sect: "龙宫",
+          primarySkills: ["龙卷雨击"],
+          damageType: "magic",
+          confidence: 0.95,
+          source: "ai",
+          updatedAt: 1000,
+        },
+      },
+      nameAliases: { 龙宫老哥: "龙宫主力" },
+      skillAliases: {},
+      updatedAt: 1000,
+    },
+    [{ id: "acc-1", name: "龙宫主力" }],
+    [
+      {
+        id: "pet-1",
+        name: "全力童子",
+        profile: {
+          basic: { species: "毗舍童子", category: "攻宠" },
+          skills: { specialSkills: [], regularSkills: ["连击", "必杀"] },
+        },
+      },
+    ],
+  );
+  assert.equal(roster.length, 2);
+
+  const ocrText = [
+    "剩余回合: 99",
+    "第1回合",
+    "龙宫主力 龙卷雨击 点选 造成 3600 伤害",
+    "龙宫主力 龙卷雨击 副秒 造成 2700 法爆",
+    "全力童子 连击 2100",
+    "龙宫主力受到伤害 850",
+    "鬼将 对 龙宫主力 造成 1200",
+    "4250",
+  ].join("\n");
+
+  const res = extractCombatHitsFromOcrText(ocrText, roster);
+  assert.equal(res.isCombatFrame, true);
+  assert.equal(res.round, 1);
+  // 同一单位的多目标（点选 + 副秒）+ 连击均不被吞掉；受击文本不误计；纯数字进入 rejected
+  assert.equal(res.accepted.length, 3);
+  assert.equal(res.accepted[0].hitKind, "primary");
+  assert.equal(res.accepted[1].hitKind, "splash");
+  assert.equal(res.accepted[1].isCrit, true);
+  assert.equal(res.accepted[2].unitId, "pet-1");
+  assert.equal(res.accepted[2].hitKind, "combo");
+  assert.equal(res.rejected.length, 1);
+  assert.equal(res.rejected[0].reason, "low_conf");
+  assert.equal(res.rejected[0].rawLine, "4250");
+
+  // 跨帧去重：连续帧看到相同输出只计一次
+  const dedup = new CombatHitDeduplicator(4000);
+  const firstFrame = dedup.filterAccepted("bt_1", 1, res.accepted, 1000);
+  const secondFrame = dedup.filterAccepted("bt_1", 1, res.accepted, 2200);
+  assert.equal(firstFrame.length, 3);
+  assert.equal(secondFrame.length, 0);
+  // 切换场次后重新计数
+  const nextBattleFrame = dedup.filterAccepted("bt_2", 1, res.accepted, 3000);
+  assert.equal(nextBattleFrame.length, 3);
+});
+
+test("recordRejectedCombatHits 与 recoverInterruptedCombatSession 正确记录拒识并恢复中断场次", () => {
+  let session = createEmptyCombatSession(1000);
+  session.battles.push({
+    battleId: "bt_active",
+    sessionId: session.sessionId,
+    kind: "small",
+    taskRound: 4,
+    archetype: "mamian",
+    startedAt: 2000,
+    endedAt: null,
+    durationSec: 1,
+    totalRounds: 2,
+    roundBucket: "multi_round",
+    status: "in_progress",
+    rounds: [
+      {
+        round: 1,
+        startedAt: 2000,
+        lastSeenAt: 8000,
+        durationSec: 6,
+        hudRemaining: 99,
+        archetypeSnapshot: "mamian",
+        damageEventCount: 0,
+        totalDamage: 0,
+        critCount: 0,
+        missCount: 0,
+        unitHits: [],
+      },
+    ],
+  });
+  session = recordRejectedCombatHits(session, ["low_conf", "ambiguous_margin", "low_conf"]);
+  assert.equal(session.rejectedCount, 3);
+  assert.equal(session.rejectReasons.low_conf, 2);
+  assert.equal(session.rejectReasons.ambiguous_margin, 1);
+
+  const recovered = recoverInterruptedCombatSession(session, 15000);
+  assert.equal(recovered.battles[0].status, "aborted");
+  assert.equal(recovered.battles[0].endedAt, 8000);
+  assert.equal(recovered.battles[0].durationSec, 6);
 });

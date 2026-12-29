@@ -62,6 +62,11 @@ import {
   type MonsterTemplateStore,
 } from "./zhuaguiVision";
 import {
+  CombatHitDeduplicator,
+  buildCombatUnitRoster,
+  extractCombatHitsFromOcrText,
+} from "./zhuaguiCombat";
+import {
   EMPTY_COMBAT_PROFILES,
   buildRosterContextForAi,
   mergeCombatPartyFromAi,
@@ -76,6 +81,8 @@ import {
   generateDemoCombatBattles,
   generateDemoCombatEvents,
   normalizeCombatSessionFile,
+  recordRejectedCombatHits,
+  recoverInterruptedCombatSession,
   summarizeBattleRounds,
   upsertBattleInSession,
   type CombatDamageEvent,
@@ -166,6 +173,8 @@ export interface ZhuaguiContextValue {
   bigGhost: ActiveGhostTask | null;
   ranked: RankedGhostTask[];
   logEntries: ZhuaguiLogEntry[];
+  logSaveError: string | null;
+  retrySaveLog: () => Promise<boolean>;
   stats: ZhuaguiStats;
   ocrProfile: ZhuaguiOcrProfile;
   samplesStats: ZhuaguiSamplesStats;
@@ -272,6 +281,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const [bigGhost, setBigGhost] = useState<ActiveGhostTask | null>(null);
   const [logEntries, setLogEntries] = useState<ZhuaguiLogEntry[]>([]);
   const [logReady, setLogReady] = useState(false);
+  const [logSaveError, setLogSaveError] = useState<string | null>(null);
   const [ocrProfile, setOcrProfile] = useState<ZhuaguiOcrProfile>(DEFAULT_OCR_PROFILE);
   const [samplesStats, setSamplesStats] = useState<ZhuaguiSamplesStats>({ count: 0, totalBytes: 0, dir: "" });
   const [monsterTemplates, setMonsterTemplates] = useState<MonsterTemplateStore>(EMPTY_MONSTER_TEMPLATES);
@@ -328,7 +338,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   combatSessionRef.current = combatSession;
   const roundTrackerRef = useRef<CombatRoundTracker>(new CombatRoundTracker(combatSession.sessionId));
   roundTrackerRef.current.setSessionId(combatSession.sessionId);
+  const combatHitDeduplicatorRef = useRef(new CombatHitDeduplicator());
   const lastHudObserveAtRef = useRef(0);
+  const lastCombatDamageAtRef = useRef(0);
   const combatSaveTimerRef = useRef<number | null>(null);
   const hardwareRef = useRef<SystemHardwareInfo | null>(null);
   hardwareRef.current = hardwareInfo;
@@ -373,6 +385,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const resetRecognitionState = useCallback((clearPreview = false) => {
     tracker.current = new TaskTracker();
     autoSettleTracker.current.reset();
+    combatHitDeduplicatorRef.current.reset();
     panelRef.current = new PanelSession();
     setHasPanelEvidence(false);
     setHasSavedPanel(false);
@@ -478,6 +491,25 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       try {
         const sessions = await zhuagui.listCombatSessions();
         if (alive) setCombatSessionList(sessions);
+        // 异常中断恢复：若存在上次未归档的 active 阶段且含战果或伤害，自动载入并收口残留进行中场次
+        const latestActive = sessions.find((s) => s.status === "active");
+        if (alive && latestActive && (latestActive.battleCount > 0 || latestActive.eventCount > 0)) {
+          try {
+            const rawSession = await zhuagui.loadCombatSession(latestActive.sessionId);
+            const normalized = normalizeCombatSessionFile(JSON.parse(rawSession));
+            const recovered = recoverInterruptedCombatSession(normalized);
+            if (alive) {
+              roundTrackerRef.current.setSessionId(recovered.sessionId);
+              combatSessionRef.current = recovered;
+              setCombatSession(recovered);
+              if (recovered !== normalized) {
+                void zhuagui.saveCombatSession(recovered.sessionId, JSON.stringify(recovered, null, 2)).catch(() => {});
+              }
+            }
+          } catch {
+            // 恢复失败时继续使用新建空白阶段，避免阻断主界面启动
+          }
+        }
       } catch {
         // 忽略历史统计阶段列表读取异常
       }
@@ -527,20 +559,36 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     (entries: ZhuaguiLogEntry[]): Promise<boolean> => {
       logEntriesRef.current = entries;
       setLogEntries(entries);
-      if (!logReady) return Promise.resolve(false);
-      const task = logWriteQueueRef.current.then(async () => {
-        try {
-          const file: ZhuaguiLogFile = { version: 1, entries: logEntriesRef.current };
-          await zhuagui.saveLog(JSON.stringify(file));
-        } catch (e) {
-          toast(`保存抓鬼日志失败：${String(e)}`, "err");
-        }
-      });
-      logWriteQueueRef.current = task;
-      return task.then(() => true);
+      if (!logReady) {
+        setLogSaveError("抓鬼日志尚未完成加载，当前变更暂未写入磁盘。");
+        return Promise.resolve(false);
+      }
+      const task = logWriteQueueRef.current
+        .catch(() => undefined)
+        .then(async (): Promise<boolean> => {
+          try {
+            const file: ZhuaguiLogFile = { version: 1, entries: logEntriesRef.current };
+            await zhuagui.saveLog(JSON.stringify(file));
+            setLogSaveError(null);
+            return true;
+          } catch (e) {
+            const msg = String(e);
+            setLogSaveError(msg);
+            toast(`保存抓鬼日志失败：${msg}`, "err");
+            return false;
+          }
+        });
+      logWriteQueueRef.current = task.then(() => undefined);
+      return task;
     },
     [logReady, toast],
   );
+
+  const retrySaveLog = useCallback(async () => {
+    const ok = await persistLog(logEntriesRef.current);
+    if (ok) toast("抓鬼日志已重新保存");
+    return ok;
+  }, [persistLog, toast]);
 
   const persistProfile = useCallback(
     async (next: ZhuaguiOcrProfile) => {
@@ -1134,7 +1182,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       const nextLogs = [entry, ...logEntriesRef.current].slice(0, 2000);
       void persistLog(nextLogs).then((persisted) => {
         if (!persisted) {
-          toast(`日志尚未就绪，仅本次展示未落盘：${ZHUAGUI_MAPS[current.mapId].name}`, "err");
+          if (!logReady) {
+            toast(`日志尚未就绪，仅本次展示未落盘：${ZHUAGUI_MAPS[current.mapId].name}`, "err");
+          }
         } else if (mode === "manual") {
           toast(`已记录：${ZHUAGUI_MAPS[current.mapId].name}（${formatDuration(durationSec)}）`);
         } else {
@@ -1145,7 +1195,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         `${mode === "manual" ? "已记录" : "已自动结算"} ${kind === "small" ? "小鬼" : "大鬼"} · ${ZHUAGUI_MAPS[current.mapId].name}`,
       );
     },
-    [applyRoundOutcome, emitEvent, persistLog, toast],
+    [applyRoundOutcome, emitEvent, logReady, persistLog, toast],
   );
 
   const markDone = useCallback(
@@ -1160,7 +1210,6 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     if (!notice) return;
     setLastAutoSettled(null);
     const filtered = logEntriesRef.current.filter((e) => e.id !== notice.entry.id);
-    void persistLog(filtered);
     if (notice.restorableTask) {
       const t = notice.restorableTask;
       const ref = t.kind === "small" ? smallRef : bigRef;
@@ -1172,7 +1221,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         autoSettleTracker.current.reset(t.kind);
       }
     }
-    toast("已撤销本次自动结算");
+    void persistLog(filtered).then((persisted) => {
+      if (persisted) toast("已撤销本次自动结算");
+    });
   }, [lastAutoSettled, persistLog, toast]);
 
   const applyParsedTask = useCallback(
@@ -1474,20 +1525,117 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     [applyRoundOutcome, getOcrOpts],
   );
 
-  const runCombatBossDetection = useCallback(
-    async (fullFrameUrl: string, manual: boolean, preHudText?: string) => {
-      if (!zhuagui.available || combatBusyRef.current) return;
+  const observeCombatDamageFromFrame = useCallback(
+    async (
+      fullFrameUrl: string,
+      fromLive: boolean,
+      liveHud: { hudText: string; outcome: RoundObserveOutcome } | null,
+      preCombatText?: string,
+    ) => {
+      if (!zhuagui.available || !fromLive || !prefsRef.current.combatStatsEnabled || !liveHud?.outcome.inCombat) {
+        return;
+      }
       const now = Date.now();
-      if (!manual && templatesRef.current.entries.length === 0 && !prefsRef.current.aiAssistEnabled) return;
-      if (!manual && now - lastCombatCheckAtRef.current < 1800) return;
+      if (preCombatText === undefined && now - lastCombatDamageAtRef.current < 900) return;
+      const roster = buildCombatUnitRoster(
+        combatProfilesRef.current,
+        dbRef.current.accounts,
+        dbRef.current.pets,
+      );
+      if (roster.length === 0) return;
+
+      lastCombatDamageAtRef.current = now;
+      try {
+        let combatText = preCombatText;
+        if (combatText === undefined) {
+          const battleAreaRect = { x: 0, y: 0.08, w: 0.92, h: 0.78 };
+          const areaPng = await cropRectToPngDataUrl(fullFrameUrl, battleAreaRect, 960);
+          const areaRegions = await zhuagui
+            .recognize(areaPng.slice(areaPng.indexOf(",") + 1), getOcrOpts())
+            .catch(() => []);
+          combatText = readRows(areaRegions.filter((r) => r.confidence >= 0.4));
+        }
+        if (!combatText.trim()) return;
+
+        const extractRes = extractCombatHitsFromOcrText(combatText, roster);
+        const activeBattle = liveHud.outcome.activeBattle ?? roundTrackerRef.current.getActiveBattle();
+        const battleId = activeBattle?.battleId ?? "";
+        const round = extractRes.round ?? activeBattle?.totalRounds ?? 1;
+        const fallbackTask = smallRef.current ?? bigRef.current;
+        const targetKind = activeBattle?.kind ?? fallbackTask?.kind ?? "small";
+        const targetArchetype = activeBattle?.archetype ?? fallbackTask?.archetype ?? "unknown";
+        const targetTitle = activeBattle?.ghostTitle ?? fallbackTask?.ghostTitle;
+
+        const freshAccepted = combatHitDeduplicatorRef.current.filterAccepted(
+          battleId,
+          round,
+          extractRes.accepted,
+          now,
+        );
+        for (const hit of freshAccepted) {
+          recordObservedCombatEvent({
+            battleId: activeBattle?.battleId,
+            round,
+            unitId: hit.unitId,
+            displayName: hit.displayName,
+            role: hit.role,
+            damageType: hit.damageType,
+            hitKind: hit.hitKind,
+            targetKind,
+            targetArchetype,
+            ...(targetTitle ? { targetTitle } : {}),
+            damage: hit.isMiss ? 0 : (hit.damage ?? 0),
+            isCrit: hit.isCrit,
+            isMiss: hit.isMiss,
+            simulated: false,
+          });
+        }
+
+        const freshRejected = combatHitDeduplicatorRef.current.filterRejected(
+          battleId,
+          round,
+          extractRes.rejected,
+          now,
+        );
+        if (freshRejected.length > 0) {
+          setCombatSession((prev) => {
+            const next = recordRejectedCombatHits(
+              prev,
+              freshRejected.map((r) => r.reason),
+            );
+            combatSessionRef.current = next;
+            scheduleCombatSessionSave(next);
+            return next;
+          });
+          emitEvent("combat_hit_rejected", {
+            battleId,
+            round,
+            count: freshRejected.length,
+            samples: freshRejected.slice(0, 5),
+          });
+        }
+      } catch {
+        // 单帧战斗伤害提取失败不影响主抓鬼识别流程
+      }
+    },
+    [emitEvent, getOcrOpts, recordObservedCombatEvent, scheduleCombatSessionSave],
+  );
+
+  const runCombatBossDetection = useCallback(
+    async (fullFrameUrl: string, manual: boolean, preHudText?: string): Promise<string | undefined> => {
+      if (!zhuagui.available || combatBusyRef.current) return undefined;
+      const now = Date.now();
+      if (!manual && templatesRef.current.entries.length === 0 && !prefsRef.current.aiAssistEnabled) return undefined;
+      if (!manual && now - lastCombatCheckAtRef.current < 1800) return undefined;
       // 优先辨认尚未确定造型的任务（先小鬼后大鬼，与正常抓鬼节奏一致）
       const candidates = [smallRef.current, bigRef.current].filter(
         (t): t is ActiveGhostTask => t !== null && (manual || t.archetype === "unknown"),
       );
-      if (candidates.length === 0) return;
+      if (candidates.length === 0) return undefined;
       combatBusyRef.current = true;
       lastCombatCheckAtRef.current = now;
       if (manual) setCombatBusy(true);
+      let enemyTextForReuse: string | undefined;
       try {
         // 1. 左上角战斗 HUD 检测（优先复用当前帧已观测的 HUD 文本，避免重复 OCR）
         let hudText = preHudText;
@@ -1500,7 +1648,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         }
         if (!isCombatHudText(hudText)) {
           if (manual) toast("当前画面未检测到战斗指令栏（需处于战斗中）", "err");
-          return;
+          return undefined;
         }
 
         // 2. 在敌方半区利用任务名号（如浇虚鬼/胎卵鬼王）精准定位主怪脚标并排除小怪
@@ -1510,6 +1658,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const enemyRegions = await zhuagui
           .recognize(enemyPng.slice(enemyPng.indexOf(",") + 1), getOcrOpts())
           .catch(() => []);
+        enemyTextForReuse = readRows(enemyRegions.filter((r) => r.confidence >= 0.4));
 
         let target: ActiveGhostTask | undefined;
         let bossLocate: ReturnType<typeof locateCombatBossCropRect> | null = null;
@@ -1578,7 +1727,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             `本地视觉识怪：${GHOST_ARCHETYPES[localMatch.archetype].name}（相似度 ${Math.round(localMatch.score * 100)}%）`,
           );
           if (manual) toast(`本地已识别主怪：${GHOST_ARCHETYPES[localMatch.archetype].name}`);
-          return;
+          return enemyTextForReuse;
         }
 
         lastCombatSampleRef.current = {
@@ -1637,8 +1786,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         };
         if (manual) await runAiBoss();
         else void runAiBoss();
+        return enemyTextForReuse;
       } catch (e) {
         if (manual) toast(`战斗识怪失败：${String(e)}`, "err");
+        return enemyTextForReuse;
       } finally {
         combatBusyRef.current = false;
         if (manual) setCombatBusy(false);
@@ -1797,6 +1948,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         setHasLastFullFrame(true);
         const health = checkFrameHealth(img);
         if (!health.ok) {
+          autoSettleTracker.current.reset();
           setStatusText(health.reason ?? "画面异常，等待恢复");
           setPanelStatus("等待有效画面");
           return;
@@ -1809,6 +1961,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const panel = panelRef.current;
         const panelChangedThisFrame = key !== panel.key;
         if (panelChangedThisFrame) {
+          autoSettleTracker.current.reset();
+          tracker.current.clearPending();
           panel.begin(key, curPrefs.autoLocate);
           // 优先读取统一落盘在 zhuagui_ocr_profile.json 中的位置记忆
           const mem = curPrefs.autoLocate ? getPanelMemory(ocrProfileRef.current, key) : undefined;
@@ -1856,13 +2010,17 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         if (stale()) return;
         if (fromLive && panel.evidence && session.skip(signature, started)) {
           const liveHud = await observeCombatHudFromFrame(dataUrl, true);
+          let bossEnemyText: string | undefined;
           if (
             liveHud?.outcome.inCombat &&
             curPrefs.combatAutoRecognize &&
             ((smallRef.current && smallRef.current.archetype === "unknown") ||
               (bigRef.current && bigRef.current.archetype === "unknown"))
           ) {
-            await runCombatBossDetection(dataUrl, false, liveHud.hudText);
+            bossEnemyText = await runCombatBossDetection(dataUrl, false, liveHud.hudText);
+          }
+          if (liveHud?.outcome.inCombat && curPrefs.combatStatsEnabled) {
+            await observeCombatDamageFromFrame(dataUrl, true, liveHud, bossEnemyText);
           }
           return;
         }
@@ -1970,12 +2128,16 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const updated = ready.filter((t) => applyParsedTask(t, "ocr"));
         if (updated.length) emitEvent("task_applied", { taskCount: updated.length });
         // 自动结算路径 A：仅在同一捕获来源、任务追踪栏结构明确可见时判定缺失，避免 Tab 地图/切号误结
-        if (fromLive && curPrefs.autoSettle && !panelChangedThisFrame && (smallRef.current || bigRef.current)) {
+        if (!curPrefs.autoSettle) {
+          autoSettleTracker.current.reset();
+        } else if (fromLive && !panelChangedThisFrame && (smallRef.current || bigRef.current)) {
           const highConfText = readRows(originalRegions.filter((r) => r.confidence >= 0.55));
           const panelVisible =
             usedLocalOcr &&
             (multiTasks.some(complete) ||
-              /任务追踪|捉鬼|抓鬼|钟馗|黑无常|千年厉鬼|师门|副本/.test(highConfText));
+              (!panel.rescan &&
+                panel.misses < 2 &&
+                /任务追踪|捉鬼|抓鬼|钟馗|黑无常|千年厉鬼|师门|副本/.test(highConfText)));
           const vanished = autoSettleTracker.current.observe({
             activeSmall: smallRef.current,
             activeBig: bigRef.current,
@@ -1991,13 +2153,17 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         // 回合统计（轻量检测左上角战斗 HUD；每回合切换/结束立即落盘）
         const liveHud = await observeCombatHudFromFrame(dataUrl, fromLive);
         // 战斗态自动识怪（方案 B）：串行等待本地检测完成，避免与下一帧主 OCR 争夺 ocr::BUSY
+        let bossEnemyText: string | undefined;
         if (
           fromLive &&
           curPrefs.combatAutoRecognize &&
           ((smallRef.current && smallRef.current.archetype === "unknown") ||
             (bigRef.current && bigRef.current.archetype === "unknown"))
         ) {
-          await runCombatBossDetection(dataUrl, false, liveHud?.hudText);
+          bossEnemyText = await runCombatBossDetection(dataUrl, false, liveHud?.hudText);
+        }
+        if (fromLive && liveHud?.outcome.inCombat && curPrefs.combatStatsEnabled) {
+          await observeCombatDamageFromFrame(dataUrl, true, liveHud, bossEnemyText);
         }
         // 慢线云 AI 战斗阵容冷启动建档（仅在开启授权且尚未建立槽位档案时异步旁路执行，绝不阻塞快线）
         if (
@@ -2065,6 +2231,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       emitEvent,
       getOcrOpts,
       locateCurrentPanelWithAi,
+      observeCombatDamageFromFrame,
       observeCombatHudFromFrame,
       profileCombatPartyWithAi,
       recordOcrLatency,
@@ -2183,6 +2350,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         }
       } catch (error) {
         if (session !== tracker.current) return;
+        autoSettleTracker.current.reset();
         session.observe([], "", true, Date.now());
         setStatusText(`截图失败，正在重试：${String(error)}`);
         emitEvent("capture_error", { error: String(error) });
@@ -2275,9 +2443,21 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     };
   }, [markDone, pushOverlay, setGhostArchetype, startNativeCapture, startObsCapture, stopShare]);
 
-  // 仅在整个应用真正退出卸载时清理资源并释放推理模型
+  // 仅在整个应用真正退出卸载时清理资源、落盘战斗阶段并释放推理模型
   useEffect(() => {
+    const flushCombatOnExit = () => {
+      if (combatSaveTimerRef.current !== null) {
+        window.clearTimeout(combatSaveTimerRef.current);
+        combatSaveTimerRef.current = null;
+      }
+      const cur = combatSessionRef.current;
+      if (cur.events.length > 0 || cur.battles.length > 0 || cur.rejectedCount > 0) {
+        void zhuagui.saveCombatSession(cur.sessionId, JSON.stringify(cur, null, 2)).catch(() => {});
+      }
+    };
+    window.addEventListener("beforeunload", flushCombatOnExit);
     return () => {
+      window.removeEventListener("beforeunload", flushCombatOnExit);
       captureSession.current++;
       cancelIdleUnload();
       if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
@@ -2286,6 +2466,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       }
       obsClientRef.current?.close();
       obsClientRef.current = null;
+      flushCombatOnExit();
       void zhuagui.unloadModels().catch(() => {});
     };
   }, [cancelIdleUnload]);
@@ -2493,8 +2674,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       message: `确认清空全部 ${logEntriesRef.current.length} 条抓鬼记录吗？清空后无法恢复。`,
     });
     if (!ok) return;
-    await persistLog([]);
-    toast("已清空抓鬼日志");
+    const saved = await persistLog([]);
+    if (saved) toast("已清空抓鬼日志");
   }, [confirm, persistLog, toast]);
 
   const exportCsv = useCallback(() => {
@@ -2546,6 +2727,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       bigGhost,
       ranked,
       logEntries,
+      logSaveError,
+      retrySaveLog,
       stats,
       ocrProfile,
       samplesStats,
@@ -2634,6 +2817,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       bigGhost,
       ranked,
       logEntries,
+      logSaveError,
+      retrySaveLog,
       stats,
       ocrProfile,
       samplesStats,
