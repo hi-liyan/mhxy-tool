@@ -231,6 +231,8 @@ export interface ZhuaguiStats {
   bigCount: number;
   hourCount: number;
   avgDurationSec: number;
+  validDurationCount: number;
+  excludedLongDurationCount: number;
   recordedRoundBattles: number;
   oneRoundCount: number;
   multiRoundCount: number;
@@ -246,6 +248,7 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
   let hourCount = 0;
   let durSum = 0;
   let durCnt = 0;
+  let excludedLongDurationCount = 0;
   let recordedRoundBattles = 0;
   let oneRoundCount = 0;
   let multiRoundCount = 0;
@@ -258,10 +261,14 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
   for (const e of entries) {
     if (e.kind === "small") smallCount += 1;
     else bigCount += 1;
-    if (e.ts >= oneHourAgo) hourCount += 1;
-    if (e.durationSec && e.durationSec > 0 && e.durationSec < 3600) {
-      durSum += e.durationSec;
-      durCnt += 1;
+    if (e.ts >= oneHourAgo && e.ts <= nowMs) hourCount += 1;
+    if (e.durationSec && e.durationSec > 0) {
+      if (e.durationSec < 3600) {
+        durSum += e.durationSec;
+        durCnt += 1;
+      } else {
+        excludedLongDurationCount += 1;
+      }
     }
     if (typeof e.battleRounds === "number" && Number.isFinite(e.battleRounds) && e.battleRounds >= 1) {
       const r = Math.round(e.battleRounds);
@@ -304,6 +311,8 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
     bigCount,
     hourCount,
     avgDurationSec: durCnt > 0 ? Math.round(durSum / durCnt) : 0,
+    validDurationCount: durCnt,
+    excludedLongDurationCount,
     recordedRoundBattles,
     oneRoundCount,
     multiRoundCount,

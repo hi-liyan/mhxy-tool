@@ -555,3 +555,50 @@ test("方案 B 战斗态识别：名号脚标锚定主怪排除小怪、ONNX 模
   assert.equal(parseCombatBossAiResponse('{"archetype":"xixuegui","confidence":0.92}').archetype, "xixuegui");
   assert.equal(parseCombatBossAiResponse('{"archetype":"unknown","confidence":0}'), null);
 });
+
+test("名号冲突需两帧一致才确认、同坐标不同环/名号不被抑制、点位回退初期坐标恢复范围框", () => {
+  const tracker = new TaskTracker();
+  const base = parse("钟馗 傲来国(38,122)")[0];
+  // 两帧同坐标但名号不同 -> 暂不确认，直到连续两帧名号一致
+  assert.equal(tracker.observe([{ ...base, ghostName: "胎卵鬼", round: 1 }], "s1", true, 1000).ready.length, 0);
+  assert.equal(tracker.observe([{ ...base, ghostName: "浇虚鬼", round: 1 }], "s2", true, 1500).waiting, true);
+  const confirmed = tracker.observe([{ ...base, ghostName: "浇虚鬼", round: 1 }], "s3", true, 2000);
+  assert.equal(confirmed.ready.length, 1);
+  assert.equal(confirmed.ready[0].ghostName, "浇虚鬼");
+
+  // 已抓后 5 分钟内同坐标若出现新环数/新名号，不得被旧抑制吞掉
+  tracker.dismiss("small|al|38|122", 2000, { round: 1, ghostName: "浇虚鬼" });
+  assert.equal(tracker.isDismissed("small|al|38|122", 2000 + 300_000, { round: 1, ghostName: "浇虚鬼" }), true);
+  assert.equal(tracker.isDismissed("small|al|38|122", 2000 + 300_000, { round: 2, ghostName: "温斯鬼" }), false);
+
+  // 坐标变化切精确点位，但若 OCR 稳定恢复回 initialX/initialY 则自动恢复 ±50 范围框
+  const init = mergeGhostTaskUpdate(null, {
+    kind: "small",
+    mapId: "al",
+    x: 38,
+    y: 122,
+    round: 1,
+    archetype: "unknown",
+    source: "ocr",
+  }, 1000);
+  const shifted = mergeGhostTaskUpdate(init, {
+    kind: "small",
+    mapId: "al",
+    x: 39,
+    y: 122,
+    round: 1,
+    archetype: "unknown",
+    source: "ocr",
+  }, 2000);
+  assert.equal(shifted.coordRefined, true);
+  const reverted = mergeGhostTaskUpdate(shifted, {
+    kind: "small",
+    mapId: "al",
+    x: 38,
+    y: 122,
+    round: 1,
+    archetype: "unknown",
+    source: "ocr",
+  }, 3000);
+  assert.equal(reverted.coordRefined, false);
+});

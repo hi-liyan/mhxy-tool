@@ -175,6 +175,8 @@ export interface ZhuaguiContextValue {
   logEntries: ZhuaguiLogEntry[];
   logSaveError: string | null;
   retrySaveLog: () => Promise<boolean>;
+  combatSaveError: string | null;
+  retrySaveCombatSession: () => Promise<boolean>;
   stats: ZhuaguiStats;
   ocrProfile: ZhuaguiOcrProfile;
   samplesStats: ZhuaguiSamplesStats;
@@ -221,6 +223,7 @@ export interface ZhuaguiContextValue {
   markDone: (kind: GhostKind) => void;
   undoAutoSettle: () => void;
   setGhostArchetype: (kind: GhostKind, archetype: GhostArchetypeId) => void;
+  toggleCoordRefined: (kind: GhostKind) => void;
   applyManualTask: (input: {
     kind: GhostKind;
     mapId: ZhuaguiMapId;
@@ -282,6 +285,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const [logEntries, setLogEntries] = useState<ZhuaguiLogEntry[]>([]);
   const [logReady, setLogReady] = useState(false);
   const [logSaveError, setLogSaveError] = useState<string | null>(null);
+  const [combatSaveError, setCombatSaveError] = useState<string | null>(null);
+  const [statsNowMs, setStatsNowMs] = useState(() => Date.now());
   const [ocrProfile, setOcrProfile] = useState<ZhuaguiOcrProfile>(DEFAULT_OCR_PROFILE);
   const [samplesStats, setSamplesStats] = useState<ZhuaguiSamplesStats>({ count: 0, totalBytes: 0, dir: "" });
   const [monsterTemplates, setMonsterTemplates] = useState<MonsterTemplateStore>(EMPTY_MONSTER_TEMPLATES);
@@ -367,6 +372,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const sampleSeqRef = useRef(0);
   const sessionIdRef = useRef(`zg-${Date.now()}`);
   const logWriteQueueRef = useRef(Promise.resolve());
+  const combatWriteQueueRef = useRef(Promise.resolve());
 
   const logEntriesRef = useRef(logEntries);
   logEntriesRef.current = logEntries;
@@ -428,13 +434,47 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const rawLog = await zhuagui.loadLog();
         if (alive && rawLog) {
           const parsed = JSON.parse(rawLog) as Partial<ZhuaguiLogFile>;
-          if (Array.isArray(parsed.entries)) {
-            setLogEntries(parsed.entries);
+          if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) {
+            setLogSaveError("抓鬼日志文件结构异常（缺少 entries 数组），已保护原文件不予覆盖");
+            toast("读取抓鬼日志结构异常，已停止自动写入以免覆盖原文件", "err");
+          } else {
+            const pendingInMemory = logEntriesRef.current;
+            let merged = parsed.entries;
+            if (pendingInMemory.length > 0) {
+              const seen = new Set(pendingInMemory.map((e) => e.id));
+              merged = [...pendingInMemory, ...parsed.entries.filter((e) => !seen.has(e.id))].slice(0, 2000);
+              void zhuagui
+                .saveLog(JSON.stringify({ version: 1, entries: merged }))
+                .then(() => {
+                  if (alive) setLogSaveError(null);
+                })
+                .catch((err) => {
+                  if (alive) setLogSaveError(String(err));
+                });
+            }
+            logEntriesRef.current = merged;
+            setLogEntries(merged);
+            setLogReady(true);
+          }
+        } else if (alive) {
+          setLogReady(true);
+          const pendingInMemory = logEntriesRef.current;
+          if (pendingInMemory.length > 0) {
+            void zhuagui
+              .saveLog(JSON.stringify({ version: 1, entries: pendingInMemory }))
+              .then(() => {
+                if (alive) setLogSaveError(null);
+              })
+              .catch((err) => {
+                if (alive) setLogSaveError(String(err));
+              });
           }
         }
-        if (alive) setLogReady(true);
       } catch (e) {
-        if (alive) toast(`读取抓鬼日志失败（未覆盖原文件）：${String(e)}`, "err");
+        if (alive) {
+          setLogSaveError(`读取抓鬼日志失败（未覆盖原文件）：${String(e)}`);
+          toast(`读取抓鬼日志失败（未覆盖原文件）：${String(e)}`, "err");
+        }
       }
 
       try {
@@ -506,12 +546,17 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
                 void zhuagui.saveCombatSession(recovered.sessionId, JSON.stringify(recovered, null, 2)).catch(() => {});
               }
             }
-          } catch {
-            // 恢复失败时继续使用新建空白阶段，避免阻断主界面启动
+          } catch (recoverErr) {
+            if (alive) {
+              setCombatSaveError(`恢复未归档战斗阶段失败：${String(recoverErr)}`);
+              toast(`恢复上次战斗阶段失败（当前使用空白阶段，原文件未删除）：${String(recoverErr)}`, "err");
+            }
           }
         }
-      } catch {
-        // 忽略历史统计阶段列表读取异常
+      } catch (listErr) {
+        if (alive) {
+          toast(`读取历史统计阶段列表失败：${String(listErr)}`, "err");
+        }
       }
 
       try {
@@ -838,7 +883,12 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const stats = useMemo(() => computeZhuaguiStats(logEntries), [logEntries]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setStatsNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const stats = useMemo(() => computeZhuaguiStats(logEntries, statsNowMs), [logEntries, statsNowMs]);
   const ranked = useMemo(() => rankGhostTasks(smallGhost, bigGhost, prefs.moonMaps), [smallGhost, bigGhost, prefs.moonMaps]);
   const pendingAliases = useMemo(() => getPendingAliasCandidates(ocrProfile), [ocrProfile]);
   const combatStatsSummary = useMemo(
@@ -866,17 +916,38 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const persistCombatSessionNow = useCallback(
-    async (session: CombatStatsSessionFile) => {
-      if (session.events.length === 0 && session.battles.length === 0 && session.rejectedCount === 0) return;
-      try {
-        await zhuagui.saveCombatSession(session.sessionId, JSON.stringify(session, null, 2));
-        await refreshCombatSessionList();
-      } catch (e) {
-        toast(`保存战斗伤害阶段档案失败：${String(e)}`, "err");
+    (session: CombatStatsSessionFile): Promise<boolean> => {
+      if (session.events.length === 0 && session.battles.length === 0 && session.rejectedCount === 0) {
+        return Promise.resolve(true);
       }
+      const snapshotJson = JSON.stringify(session, null, 2);
+      const snapshotId = session.sessionId;
+      const task = combatWriteQueueRef.current
+        .catch(() => undefined)
+        .then(async (): Promise<boolean> => {
+          try {
+            await zhuagui.saveCombatSession(snapshotId, snapshotJson);
+            setCombatSaveError(null);
+            await refreshCombatSessionList();
+            return true;
+          } catch (e) {
+            const msg = String(e);
+            setCombatSaveError(msg);
+            toast(`保存战斗伤害阶段档案失败：${msg}`, "err");
+            return false;
+          }
+        });
+      combatWriteQueueRef.current = task.then(() => undefined);
+      return task;
     },
     [refreshCombatSessionList, toast],
   );
+
+  const retrySaveCombatSession = useCallback(async () => {
+    const ok = await persistCombatSessionNow(combatSessionRef.current);
+    if (ok) toast("战斗统计阶段档案已重新保存");
+    return ok;
+  }, [persistCombatSessionNow, toast]);
 
   const scheduleCombatSessionSave = useCallback(
     (session: CombatStatsSessionFile) => {
@@ -902,7 +973,11 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const serialized: string[] = [];
         for (const entry of outcome.journalEntries) {
           serialized.push(JSON.stringify(entry));
-          void zhuagui.appendCombatRound(entry as unknown as Record<string, unknown>).catch(() => {});
+          void zhuagui
+            .appendCombatRound(entry as unknown as Record<string, unknown>)
+            .catch((e) => {
+              setCombatSaveError(`写入回合流水失败：${String(e)}`);
+            });
         }
         setCombatRoundJournal((prev) => [...serialized.reverse(), ...prev].slice(0, 120));
       }
@@ -992,12 +1067,17 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           endedAt: Date.now(),
           status: "archived",
         };
-        await persistCombatSessionNow(archived);
+        const archivedOk = await persistCombatSessionNow(archived);
+        if (!archivedOk) {
+          toast("旧阶段归档失败，已保留当前阶段以便重试", "err");
+          return;
+        }
       }
       const fresh = createEmptyCombatSession();
       roundTrackerRef.current.setSessionId(fresh.sessionId);
       combatSessionRef.current = fresh;
       setCombatSession(fresh);
+      setCombatSaveError(null);
       toast("已开启新的战斗伤害统计阶段");
     },
     [applyRoundOutcome, persistCombatSessionNow, toast],
@@ -1118,7 +1198,26 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         toast(`已切换主怪：${GHOST_ARCHETYPES[archetype].name}`);
       }
     },
-    [persistTemplates, toast],
+    [persistTemplates, scheduleCombatSessionSave, toast],
+  );
+
+  const toggleCoordRefined = useCallback(
+    (kind: GhostKind) => {
+      const ref = kind === "small" ? smallRef : bigRef;
+      const prev = ref.current;
+      if (!prev) return;
+      const next: ActiveGhostTask = {
+        ...prev,
+        coordRefined: !prev.coordRefined,
+        ...(prev.coordRefined ? { initialX: prev.x, initialY: prev.y } : {}),
+        source: "manual",
+      };
+      ref.current = next;
+      if (kind === "small") setSmallGhost(next);
+      else setBigGhost(next);
+      toast(next.coordRefined ? "已标记为精确点位" : "已恢复为 ±50 搜索范围");
+    },
+    [toast],
   );
 
   const settleTask = useCallback(
@@ -1167,7 +1266,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       }
       if (mode !== "auto_replaced") {
         tracker.current.revision++;
-        tracker.current.dismiss(taskKey(current));
+        tracker.current.dismiss(taskKey(current), now, {
+          round: current.round,
+          ghostName: current.ghostName,
+        });
         ref.current = null;
         if (kind === "small") setSmallGhost(null);
         else setBigGhost(null);
@@ -1230,10 +1332,18 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     (parsed: ParsedGhostResult, source: "ocr" | "ai", manual = false) => {
       const { kind, mapId, x, y } = parsed;
       if (!kind || !mapId || x === null || y === null || !complete(parsed)) return false;
-      if (!manual && tracker.current.isDismissed(taskKey(parsed))) return false;
+      const now = Date.now();
+      if (
+        !manual &&
+        tracker.current.isDismissed(taskKey(parsed), now, {
+          round: parsed.round,
+          ghostName: parsed.ghostName,
+        })
+      ) {
+        return false;
+      }
       const ref = kind === "small" ? smallRef : bigRef;
       const prev = ref.current;
-      const now = Date.now();
       if (!manual && prefsRef.current.autoSettle && shouldSettleOnReplace(prev, parsed, now)) {
         settleTask(kind, "auto_replaced", prev!);
       }
@@ -1675,6 +1785,14 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           target = candidates[0];
           bossLocate = locateCombatBossCropRect(enemyRegions, enemyImg.naturalWidth, enemyImg.naturalHeight, target.ghostName);
         }
+        if (bossLocate.anchored) {
+          const synced = roundTrackerRef.current.syncTask(target);
+          if (synced) {
+            const nextSession = upsertBattleInSession(combatSessionRef.current, synced);
+            combatSessionRef.current = nextSession;
+            setCombatSession(nextSession);
+          }
+        }
 
         const activeRef = target.kind === "small" ? smallRef : bigRef;
         const stillSameTask = () =>
@@ -1684,7 +1802,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
               activeRef.current.acceptedAt === target.acceptedAt &&
               (manual || activeRef.current.archetype === "unknown"),
           );
-        if (!stillSameTask()) return;
+        if (!stillSameTask()) return enemyTextForReuse;
 
         // 将敌方半区归一化框映射回全图比例
         const fullBossRect = {
@@ -2685,6 +2803,11 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       return;
     }
     const header = "时间,类型,环数,地图,坐标X,坐标Y,名号,主怪,战斗回合,耗时(秒),来源,结算";
+    const escapeCsvCell = (val: string | number | undefined | null): string => {
+      const raw = val === undefined || val === null ? "" : String(val);
+      const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+      return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    };
     const rows = entries.map((e) =>
       [
         new Date(e.ts).toLocaleString("zh-CN"),
@@ -2699,7 +2822,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         e.durationSec ?? "",
         e.source,
         e.settleMode ?? "manual",
-      ].join(","),
+      ]
+        .map(escapeCsvCell)
+        .join(","),
     );
     const blob = new Blob([`\uFEFF${header}\n${rows.join("\n")}`], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -2729,6 +2854,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       logEntries,
       logSaveError,
       retrySaveLog,
+      combatSaveError,
+      retrySaveCombatSession,
       stats,
       ocrProfile,
       samplesStats,
@@ -2775,6 +2902,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       markDone,
       undoAutoSettle,
       setGhostArchetype,
+      toggleCoordRefined,
       applyManualTask,
       runOcrOnDataUrl,
       runAiCalibration: (preview, raw, manual) => runAiCalibration(preview, raw, manual),
@@ -2819,6 +2947,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       logEntries,
       logSaveError,
       retrySaveLog,
+      combatSaveError,
+      retrySaveCombatSession,
       stats,
       ocrProfile,
       samplesStats,
@@ -2862,6 +2992,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       markDone,
       undoAutoSettle,
       setGhostArchetype,
+      toggleCoordRefined,
       applyManualTask,
       runOcrOnDataUrl,
       runAiCalibration,

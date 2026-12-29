@@ -219,6 +219,20 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
         </div>
       )}
 
+      {/* 阶段档案保存失败提示与重试条 */}
+      {zg.combatSaveError && (
+        <div className="card zg-panel">
+          <div className="zg-panel-head">
+            <span className="small" style={{ color: "var(--red-dark)" }}>
+              ⚠ 战斗阶段档案尚未写入磁盘：{zg.combatSaveError}
+            </span>
+            <button type="button" className="btn sm primary" onClick={() => void zg.retrySaveCombatSession()}>
+              重试保存
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 运行时耗时保护告警条 */}
       {zg.perfWarning && (
         <div className="card zg-panel">
@@ -309,11 +323,23 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                               {task.round !== null ? ` · 第${task.round}环` : ""}
                             </b>{" "}
                             {map.name} ({task.x}, {task.y})
-                            {task.ghostTitle && <span className="zg-ghost-title-pill">{task.ghostTitle}</span>}
+                            {task.ghostTitle ? (
+                              <span className="zg-ghost-title-pill">{task.ghostTitle}</span>
+                            ) : (
+                              <span className="zg-ghost-title-pill muted" title="任务栏暂未识别到具体名号">
+                                名号未识别
+                              </span>
+                            )}
                           </span>
-                          <span className={`zg-badge ${task.coordRefined ? "exact" : "range"}`}>
+                          <button
+                            type="button"
+                            className={`zg-badge ${task.coordRefined ? "exact" : "range"}`}
+                            onClick={() => zg.toggleCoordRefined(task.kind)}
+                            title="点击可手动切换「点位 / ±50 范围」"
+                            style={{ cursor: "pointer", border: "none" }}
+                          >
                             {task.coordRefined ? "点位" : "±50 范围"}
-                          </span>
+                          </button>
                         </div>
 
                         <ZhuaguiMapCanvas
@@ -652,14 +678,28 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
           <div className="zg-stats-row">
             <Stat label="累计抓鬼" value={`${zg.stats.total}`} sub={`小 ${zg.stats.smallCount} / 大 ${zg.stats.bigCount}`} />
             <Stat label="近 1 小时" value={`${zg.stats.hourCount}`} sub="完成只数" />
-            <Stat label="平均耗时" value={formatDuration(zg.stats.avgDurationSec)} sub="单只均值" />
+            <Stat
+              label="平均耗时"
+              value={formatDuration(zg.stats.avgDurationSec)}
+              sub={
+                zg.stats.validDurationCount > 0
+                  ? `有效 ${zg.stats.validDurationCount} 只（含切号跑图${
+                      zg.stats.excludedLongDurationCount > 0 ? `，剔除≥1h ${zg.stats.excludedLongDurationCount} 只` : ""
+                    }）`
+                  : "暂无有效样本"
+              }
+            />
             <Stat
               label="本阶段一回合率"
               value={viewedRoundStats.totalBattles > 0 ? `${viewedRoundStats.oneRoundRatePct}%` : "-"}
               sub={
                 viewedRoundStats.totalBattles > 0
-                  ? `${viewedRoundStats.oneRoundBattles}/${viewedRoundStats.totalBattles} 场 · 均 ${viewedRoundStats.avgRounds} 回`
-                  : "暂无战斗场次"
+                  ? `${viewedRoundStats.oneRoundBattles}/${viewedRoundStats.totalBattles} 已完成${
+                      viewedRoundStats.abortedBattles > 0 ? ` · 中断 ${viewedRoundStats.abortedBattles}` : ""
+                    }`
+                  : viewedRoundStats.inProgressBattles > 0 || viewedRoundStats.abortedBattles > 0
+                    ? `进行中 ${viewedRoundStats.inProgressBattles} · 中断 ${viewedRoundStats.abortedBattles}`
+                    : "暂无已完成场次"
               }
             />
           </div>
@@ -669,13 +709,19 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
             <div className="zg-panel-head">
               <h3>回合统计：一回合 vs 多回合</h3>
               <span className="muted small">
-                总 {viewedRoundStats.totalBattles} 场 · 一回合 {viewedRoundStats.oneRoundBattles} 场（
+                已完成 {viewedRoundStats.totalBattles} 场 · 一回合 {viewedRoundStats.oneRoundBattles} 场（
                 {viewedRoundStats.oneRoundRatePct}%）· 多回合 {viewedRoundStats.multiRoundBattles} 场 · 均{" "}
                 {viewedRoundStats.avgRounds} 回合
+                {viewedRoundStats.abortedBattles > 0 ? ` · 中断 ${viewedRoundStats.abortedBattles} 场未计入` : ""}
+                {viewedRoundStats.inProgressBattles > 0 ? ` · 进行中 ${viewedRoundStats.inProgressBattles} 场` : ""}
               </span>
             </div>
             {viewedRoundStats.totalBattles === 0 ? (
-              <div className="muted small">暂无战斗回合记录。开启「实时共享」进入战斗后会自动逐回合落盘统计。</div>
+              <div className="muted small">
+                {viewedRoundStats.inProgressBattles > 0 || viewedRoundStats.abortedBattles > 0
+                  ? `当前仅有进行中（${viewedRoundStats.inProgressBattles}）或中断（${viewedRoundStats.abortedBattles}）场次，待完整结束一场战斗后计算一回合率。`
+                  : "暂无已完成战斗记录。开启「实时共享」完成战斗后会自动逐回合落盘统计。"}
+              </div>
             ) : (
               <>
                 <div className="zg-round-compare">
@@ -774,6 +820,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                           <b>{GHOST_ARCHETYPES[b.archetype]?.name ?? "未识别"}</b>
                           {b.ghostTitle ? `（${b.ghostTitle}）` : ""} · {b.kind === "small" ? "小鬼" : "大鬼"}
                           {b.mapId ? ` · ${ZHUAGUI_MAPS[b.mapId]?.name ?? b.mapId}` : ""}
+                          {b.status === "aborted" ? " · 中断" : b.status === "in_progress" ? " · 进行中" : ""}
                           {b.simulated ? " · 沙盒演示" : ""}
                         </span>
                         <span className={`zg-round-tag ${b.totalRounds <= 1 ? "is-one" : "is-multi"}`}>
@@ -809,11 +856,11 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                   {viewedCombatSession.events.some((e) => e.simulated) ? "沙盒预览 · " : "实时采集 · "}
                   已采 {viewedCombatSession.events.length} 跳
                   {viewedCombatSession.rejectedCount > 0
-                    ? ` · 拒识 ${viewedCombatSession.rejectedCount} 次（覆盖率 ${Math.round(
+                    ? ` · 拒识 ${viewedCombatSession.rejectedCount} 次（已解析占比 ${Math.round(
                         (viewedCombatSession.events.length /
                           (viewedCombatSession.events.length + viewedCombatSession.rejectedCount)) *
                           100,
-                      )}%）`
+                      )}%，不含漏检）`
                     : ""}
                 </span>
               </div>
@@ -879,7 +926,17 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
           {/* 主怪与地图分布 */}
           <div className="zg-grid zg-grid-equal">
             <div className="card zg-panel">
-              <h3>主怪分布</h3>
+              <div className="zg-panel-head">
+                <h3>主怪分布</h3>
+                {(() => {
+                  const unk = zg.stats.archetypeCounts.find((a) => a.id === "unknown");
+                  return unk ? (
+                    <span className="muted small">
+                      未识别 {unk.count} 只（{unk.pct}%）
+                    </span>
+                  ) : null;
+                })()}
+              </div>
               {zg.stats.archetypeCounts.length === 0 ? (
                 <div className="muted small">暂无数据</div>
               ) : (
@@ -978,6 +1035,14 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {filteredLogs.length > 0 && (
+              <div className="muted small" style={{ marginTop: 6 }}>
+                {filteredLogs.length > 100
+                  ? `页面仅展示筛选后最近 100 条（共 ${filteredLogs.length} 条）；`
+                  : ""}
+                本地最多保留最近 2000 条抓鬼日志（阶段档案最多 100 份），导出 CSV 包含全部 {zg.logEntries.length} 条持久化记录。
               </div>
             )}
           </div>

@@ -262,10 +262,12 @@ export function ZhuaguiOverlay() {
                     <span className="zg-pad-pane-title">
                       {ranked.length === 2 ? (rank === 1 ? "① " : "② ") : ""}
                       <b>{map.name}</b> ({task.x},{task.y})
-                      {task.ghostTitle && (
+                      {task.ghostTitle ? (
                         <b className="zg-pad-ghost-title" title={task.ghostTitle}>
                           {task.ghostTitle}
                         </b>
+                      ) : (
+                        <span className="zg-pad-pane-meta"> · 名号未识</span>
                       )}
                       <span className="zg-pad-pane-meta">
                         {kindText}

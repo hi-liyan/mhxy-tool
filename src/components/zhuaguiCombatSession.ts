@@ -210,6 +210,8 @@ export interface ArchetypeRoundSummary {
 
 export interface RoundStatsSummary {
   totalBattles: number;
+  abortedBattles: number;
+  inProgressBattles: number;
   oneRoundBattles: number;
   multiRoundBattles: number;
   oneRoundRatePct: number;
@@ -763,8 +765,12 @@ export class CombatRoundTracker {
     return this.active ? cloneBattle(this.active) : null;
   }
 
-  private pickBindingTask(tasks: readonly ActiveGhostTask[]): ActiveGhostTask | null {
+  private pickBindingTask(tasks: readonly ActiveGhostTask[], preferredKind?: GhostKind | null): ActiveGhostTask | null {
     if (tasks.length === 0) return null;
+    if (preferredKind) {
+      const preferred = tasks.find((t) => t.kind === preferredKind);
+      if (preferred) return preferred;
+    }
     if (this.active?.taskKey) {
       const exact = tasks.find((t) => makeRoundTaskKey(t) === this.active!.taskKey);
       if (exact) return exact;
@@ -901,7 +907,8 @@ export class CombatRoundTracker {
   }
 
   finalizeNow(reason: "task_settled" | "stopped" | "new_session", now = Date.now()): RoundObserveOutcome {
-    const res = this.finalizeActive(reason === "stopped" && !this.lastCombatSeenAt ? "aborted" : "completed", now);
+    const status = reason === "task_settled" ? "completed" : "aborted";
+    const res = this.finalizeActive(status, now);
     if (!res) {
       return { inCombat: false, battleChanged: false, activeBattle: null, settledBattle: null, journalEntries: [] };
     }
@@ -914,7 +921,12 @@ export class CombatRoundTracker {
     };
   }
 
-  observeHud(input: { hudText: string; activeTasks: readonly ActiveGhostTask[]; now?: number }): RoundObserveOutcome {
+  observeHud(input: {
+    hudText: string;
+    activeTasks: readonly ActiveGhostTask[];
+    preferredKind?: GhostKind | null;
+    now?: number;
+  }): RoundObserveOutcome {
     const now = input.now ?? Date.now();
     const snap = parseCombatHudSnapshot(input.hudText);
     const journal: CombatRoundJournalEntry[] = [];
@@ -947,7 +959,7 @@ export class CombatRoundTracker {
 
     this.nonCombatStreak = 0;
     this.lastCombatSeenAt = now;
-    const bound = this.pickBindingTask(input.activeTasks);
+    const bound = this.pickBindingTask(input.activeTasks, input.preferredKind);
 
     if (!this.active) {
       const initRound = snap.explicitRound !== null && snap.explicitRound <= 10 ? snap.explicitRound : 1;
@@ -987,17 +999,20 @@ export class CombatRoundTracker {
       };
     }
 
-    // 同步任务名号与主怪造型
+    // 同步任务名号与主怪造型（若通过战斗名号识别修正了目标类型则切换绑定）
     if (bound) {
-      if (!this.active.taskKey) {
+      const boundKey = makeRoundTaskKey(bound);
+      if (!this.active.taskKey || (input.preferredKind && this.active.kind !== bound.kind)) {
         this.active.kind = bound.kind;
-        this.active.taskKey = makeRoundTaskKey(bound);
+        this.active.taskKey = boundKey;
         this.active.taskRound = bound.round;
         this.active.mapId = bound.mapId;
         this.active.x = bound.x;
         this.active.y = bound.y;
-      }
-      if (this.active.taskKey === makeRoundTaskKey(bound)) {
+        this.active.ghostTitle = bound.ghostTitle;
+        this.active.ghostName = bound.ghostName;
+        if (bound.archetype !== "unknown") this.active.archetype = bound.archetype;
+      } else if (this.active.taskKey === boundKey) {
         if (bound.ghostTitle) this.active.ghostTitle = bound.ghostTitle;
         if (bound.ghostName) this.active.ghostName = bound.ghostName;
         if (bound.archetype !== "unknown") this.active.archetype = bound.archetype;
@@ -1136,9 +1151,11 @@ export function upsertBattleInSession(
 export function summarizeBattleRounds(session: CombatStatsSessionFile): RoundStatsSummary {
   const counted = session.battles.filter((b) => b.rounds.length > 0 || b.totalRounds >= 1);
   const active = [...counted].reverse().find((b) => b.status === "in_progress") ?? null;
-  // 统计口径：已结束的场次全部计入；进行中场次仅在尚未有任何完成场次或已打满多回合时纳入直观展示
+  // 统计口径：仅已完成（completed）的场次纳入一回合率与均回合基线，进行中与中断场次单独计数
   const settled = counted.filter((b) => b.status === "completed");
-  const base = settled.length > 0 ? settled : counted;
+  const abortedBattles = counted.filter((b) => b.status === "aborted").length;
+  const inProgressBattles = counted.filter((b) => b.status === "in_progress").length;
+  const base = settled;
 
   let oneRoundBattles = 0;
   let multiRoundBattles = 0;
@@ -1212,6 +1229,8 @@ export function summarizeBattleRounds(session: CombatStatsSessionFile): RoundSta
 
   return {
     totalBattles,
+    abortedBattles,
+    inProgressBattles,
     oneRoundBattles,
     multiRoundBattles,
     oneRoundRatePct: totalBattles > 0 ? Math.round((oneRoundBattles / totalBattles) * 100) : 0,

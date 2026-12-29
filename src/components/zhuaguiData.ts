@@ -828,10 +828,13 @@ export function mergeGhostTaskUpdate(
   }
 
   const movedFromInitial = incoming.x !== prev.initialX || incoming.y !== prev.initialY;
+  const revertedToInitial = !isManual && prev.coordRefined && incoming.x === prev.initialX && incoming.y === prev.initialY;
   const coordRefined =
     isManual && incoming.coordRefined !== undefined
       ? incoming.coordRefined
-      : prev.coordRefined || movedFromInitial;
+      : revertedToInitial
+        ? false
+        : prev.coordRefined || movedFromInitial;
   const archetype = isManual
     ? incoming.archetype
     : incoming.archetype !== "unknown"

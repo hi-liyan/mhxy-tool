@@ -375,3 +375,81 @@ test("recordRejectedCombatHits 与 recoverInterruptedCombatSession 正确记录�
   assert.equal(recovered.battles[0].endedAt, 8000);
   assert.equal(recovered.battles[0].durationSec, 6);
 });
+
+test("角色名含数字时不误取为伤害、共享技能不单独作为归属别名、中断战斗不计入已完成一回合率", () => {
+  const roster = buildCombatUnitRoster(
+    {
+      version: 1,
+      slots: {
+        "char:1": {
+          slotKey: "char:1",
+          role: "char",
+          slotIndex: 1,
+          boundAccountId: "c2026",
+          displayName: "龙宫角色2026",
+          sect: "龙宫",
+          primarySkills: ["泰山压顶"],
+          damageType: "magic",
+          confidence: 0.95,
+          source: "ai",
+          updatedAt: 1000,
+        },
+      },
+      nameAliases: {},
+      skillAliases: {},
+      updatedAt: 1000,
+    },
+    [{ id: "c2026", name: "龙宫角色2026" }],
+    [],
+  );
+
+  // 角色名含 2026，必须取后方真实法术伤害 1200；仅含技能名“泰山压顶”无单位名时应拒识
+  const out = extractCombatHitsFromOcrText(
+    "第1回合\n龙宫角色2026 法术伤害 1200\n泰山压顶 造成 2800 伤害",
+    roster,
+  );
+  assert.equal(out.accepted.length, 1);
+  assert.equal(out.accepted[0].damage, 1200);
+  assert.equal(out.rejected.length, 1);
+
+  // 停止共享中断战斗标记为 aborted，且不计入已完成一回合率
+  const tracker = new CombatRoundTracker("cs_abort_test");
+  const taskSmall = {
+    kind: "small",
+    mapId: "al",
+    x: 100,
+    y: 80,
+    round: 1,
+    archetype: "mamian",
+    source: "ocr",
+    acceptedAt: 1000,
+    updatedAt: 1000,
+  };
+  const taskBig = {
+    kind: "big",
+    mapId: "tg",
+    x: 60,
+    y: 40,
+    round: 1,
+    archetype: "xixuegui",
+    source: "ocr",
+    acceptedAt: 1000,
+    updatedAt: 1000,
+  };
+  const hudRes = tracker.observeHud({
+    hudText: "剩余回合 99 人物 召唤兽",
+    activeTasks: [taskSmall, taskBig],
+    preferredKind: "big",
+    now: 2000,
+  });
+  assert.equal(hudRes.activeBattle?.kind, "big");
+  const stopped = tracker.finalizeNow("stopped", 5000);
+  assert.equal(stopped.settledBattle?.status, "aborted");
+
+  let s = createEmptyCombatSession(1000);
+  s = upsertBattleInSession(s, stopped.settledBattle);
+  const summary = summarizeBattleRounds(s);
+  assert.equal(summary.totalBattles, 0);
+  assert.equal(summary.abortedBattles, 1);
+  assert.equal(summary.oneRoundRatePct, 0);
+});

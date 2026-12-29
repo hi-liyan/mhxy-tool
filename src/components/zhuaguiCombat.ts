@@ -418,10 +418,8 @@ export function buildCombatUnitRoster(
 
   for (const slot of Object.values(profiles.slots)) {
     const unitId = slot.boundAccountId ?? slot.boundPetId ?? slot.slotKey;
-    const aliases = [
-      ...(aliasesByTarget.get(slot.displayName) ?? []),
-      ...slot.primarySkills,
-    ].filter(Boolean);
+    // 仅保留名号别名，避免将全队共享的技能名作为独立高分归属依据
+    const aliases = [...(aliasesByTarget.get(slot.displayName) ?? [])].filter(Boolean);
     roster.set(unitId, {
       unitId,
       displayName: slot.displayName,
@@ -499,6 +497,29 @@ function diceSimilarity(a: string, b: string): number {
   return (2 * common) / (a.length + b.length);
 }
 
+function extractDamageNumber(line: string, units: readonly UnitProfile[]): number | undefined {
+  let cleaned = line.replace(/第?\s*\d{1,3}\s*回[合含]/g, " ");
+  // 先剥离已知单位名称（含尾部带数字编号如 龙宫角色2026），防止名称里的数字抢先被当成伤害
+  const allNames = units
+    .flatMap((u) => [u.displayName, ...(u.aliases ?? [])])
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  for (const name of allNames) {
+    if (cleaned.includes(name)) {
+      cleaned = cleaned.split(name).join(" ");
+    }
+  }
+  const keywordAfter = cleaned.match(
+    /(?:造成|伤害|暴击|必杀|法爆|打出|点选|副秒|连击|追击)[^\d-]{0,6}(-?\d{2,6})/,
+  );
+  if (keywordAfter) return Math.abs(Number(keywordAfter[1]));
+  const keywordBefore = cleaned.match(/(-?\d{2,6})\s*(?:点?伤害|暴击|必杀|法爆)/);
+  if (keywordBefore) return Math.abs(Number(keywordBefore[1]));
+  const fallback = cleaned.match(/(-?\d{2,6})/);
+  return fallback ? Math.abs(Number(fallback[1])) : undefined;
+}
+
 /**
  * 从战斗画面 OCR 文本中按「精确率优先 + 4道防串台硬防线」提取单位伤害。
  * 宁可拒识记入 rejected（供 zhuagui_events.jsonl 落盘），绝不把 A 的伤害混给 B。
@@ -540,8 +561,7 @@ export function extractCombatHitsFromOcrText(
     if (isIncomingOrNonDamageLine(line, units)) continue;
 
     const isMiss = /闪避|躲避|Miss|未命中/i.test(line);
-    const dmgMatch = line.match(/(-?\d{2,6})/);
-    const dmg = dmgMatch ? Math.abs(Number(dmgMatch[1])) : undefined;
+    const dmg = extractDamageNumber(line, units);
     if (!isMiss && (!dmg || dmg < 50 || dmg > 300_000)) continue;
 
     const isCrit = /暴击|必杀|法爆/.test(line);

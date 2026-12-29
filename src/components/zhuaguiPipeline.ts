@@ -66,7 +66,7 @@ export function mergePasses(first: ParsedGhostResult[], second: ParsedGhostResul
 }
 
 export class TaskTracker {
-  private pending = new Map<GhostKind, { key: string; at: number }>();
+  private pending = new Map<GhostKind, { key: string; nameKey: string; at: number }>();
   private stableSignature = "";
   private checkedAt = 0;
   private misses = 0;
@@ -74,23 +74,43 @@ export class TaskTracker {
   revision = 0;
   private attempts = 0;
   private resolved = false;
-  /** 记录已抓任务的抑制时间戳，带 TTL 避免长期吞掉未来同坐标的新任务 */
-  private dismissedMap = new Map<string, number>();
+  /** 记录已抓任务的抑制时间戳与任务指纹，带 TTL 避免长期吞掉未来同坐标的新任务 */
+  private dismissedMap = new Map<string, { at: number; round: number | null; ghostName: string }>();
 
-  dismiss(key: string, now = Date.now()) {
-    this.dismissedMap.set(key, now);
+  dismiss(key: string, now = Date.now(), meta?: { round?: number | null; ghostName?: string }) {
+    this.dismissedMap.set(key, {
+      at: now,
+      round: meta?.round ?? null,
+      ghostName: (meta?.ghostName ?? "").trim(),
+    });
   }
 
   undismiss(key: string) {
     this.dismissedMap.delete(key);
   }
 
-  isDismissed(key: string, now = Date.now()) {
-    const at = this.dismissedMap.get(key);
-    if (at === undefined) return false;
-    if (now - at > DISMISSED_TTL_MS) {
+  isDismissed(
+    key: string,
+    now = Date.now(),
+    incoming?: { round?: number | null; ghostName?: string },
+  ) {
+    const entry = this.dismissedMap.get(key);
+    if (entry === undefined) return false;
+    if (now - entry.at > DISMISSED_TTL_MS) {
       this.dismissedMap.delete(key);
       return false;
+    }
+    if (incoming) {
+      const inRound = incoming.round ?? null;
+      const inName = (incoming.ghostName ?? "").trim();
+      if (entry.round !== null && inRound !== null && entry.round !== entry.round) {
+        this.dismissedMap.delete(key);
+        return false;
+      }
+      if (entry.ghostName && inName && entry.ghostName !== inName) {
+        this.dismissedMap.delete(key);
+        return false;
+      }
     }
     return true;
   }
@@ -98,8 +118,8 @@ export class TaskTracker {
   /** 兼容测试与调用方检查（自动过滤已过期 TTL 键） */
   get dismissed(): Set<string> {
     const now = Date.now();
-    for (const [k, at] of this.dismissedMap) {
-      if (now - at > DISMISSED_TTL_MS) this.dismissedMap.delete(k);
+    for (const [k, entry] of this.dismissedMap) {
+      if (now - entry.at > DISMISSED_TTL_MS) this.dismissedMap.delete(k);
     }
     return new Set(this.dismissedMap.keys());
   }
@@ -128,11 +148,14 @@ export class TaskTracker {
 
   observe(tasks: ParsedGhostResult[], signature: string, live: boolean, now: number) {
     // 清理过期抑制记录
-    for (const [k, at] of this.dismissedMap) {
-      if (now - at > DISMISSED_TTL_MS) this.dismissedMap.delete(k);
+    for (const [k, entry] of this.dismissedMap) {
+      if (now - entry.at > DISMISSED_TTL_MS) this.dismissedMap.delete(k);
     }
 
-    const scene = tasks.map((t) => (complete(t) ? taskKey(t) : taskKey(t) + t.rawText)).join("/") || signature;
+    const scene =
+      tasks
+        .map((t) => (complete(t) ? `${taskKey(t)}#${t.ghostName ?? ""}` : taskKey(t) + t.rawText))
+        .join("/") || signature;
     if (scene !== this.lastScene) {
       this.lastScene = scene;
       this.revision++;
@@ -147,12 +170,15 @@ export class TaskTracker {
       this.pending.delete(kind);
       if (!t || !complete(t)) continue;
       const key = taskKey(t);
+      const nameKey = (t.ghostName ?? "").trim();
       for (const old of [...this.dismissedMap.keys()]) {
         if (old.startsWith(kind + "|") && old !== key && prev?.key === key) this.dismissedMap.delete(old);
       }
-      if (live) this.pending.set(kind, { key, at: now });
-      if (this.isDismissed(key, now)) continue;
-      if (!live || (prev?.key === key && now - prev.at < 6000)) ready.push(t);
+      if (live) this.pending.set(kind, { key, nameKey, at: now });
+      if (this.isDismissed(key, now, { round: t.round, ghostName: t.ghostName })) continue;
+      const sameKeyAndWindow = prev?.key === key && now - prev.at < 6000;
+      const nameConfirmed = prev ? prev.nameKey === nameKey : false;
+      if (!live || (sameKeyAndWindow && nameConfirmed)) ready.push(t);
       else waiting = true;
     }
     const missing = !tasks.length || tasks.some((t) => !complete(t));
