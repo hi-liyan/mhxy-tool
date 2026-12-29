@@ -28,7 +28,7 @@ import { ZhuaguiDamageChart } from "./ZhuaguiDamageChart";
 import { summarizeBattleRounds, summarizeSessionUnits } from "./zhuaguiCombatSession";
 import type { OcrPreprocessConfig } from "./zhuaguiOcr";
 import { validPanel } from "./zhuaguiPanel";
-import { formatDuration } from "./zhuaguiSync";
+import { formatDuration, isLogEntryUnverified } from "./zhuaguiSync";
 import { useZhuagui } from "./ZhuaguiProvider";
 
 const FLAG_OPTIONS: ZhuaguiMapId[] = ["al", "cs"];
@@ -230,6 +230,25 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
             <button type="button" className="btn sm primary" onClick={() => void zg.retrySaveCombatSession()}>
               重试保存
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* 回合流水写入失败提示条（独立于阶段档案状态，保留待补写重试队列） */}
+      {zg.roundJournalError && (
+        <div className="card zg-panel">
+          <div className="zg-panel-head">
+            <span className="small" style={{ color: "var(--red-dark)" }}>
+              ⚠ {zg.roundJournalError}
+            </span>
+            <div className="zg-inline-controls">
+              <button type="button" className="btn sm primary" onClick={() => void zg.retrySaveRoundJournal()}>
+                重试补写
+              </button>
+              <button type="button" className="btn sm" onClick={zg.clearRoundJournalError}>
+                忽略
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -712,11 +731,15 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
               sub={
                 viewedRoundStats.totalBattles > 0
                   ? `${viewedRoundStats.oneRoundBattles}/${viewedRoundStats.totalBattles} 已完成${
+                      viewedRoundStats.unverifiedBattles > 0 ? ` · 待核 ${viewedRoundStats.unverifiedBattles}` : ""
+                    }${
                       viewedRoundStats.abortedBattles > 0 ? ` · 中断 ${viewedRoundStats.abortedBattles}` : ""
                     }`
-                  : viewedRoundStats.inProgressBattles > 0 || viewedRoundStats.abortedBattles > 0
-                    ? `进行中 ${viewedRoundStats.inProgressBattles} · 中断 ${viewedRoundStats.abortedBattles}`
-                    : "暂无已完成场次"
+                  : viewedRoundStats.unverifiedBattles > 0 ||
+                      viewedRoundStats.inProgressBattles > 0 ||
+                      viewedRoundStats.abortedBattles > 0
+                    ? `待核 ${viewedRoundStats.unverifiedBattles} · 进行中 ${viewedRoundStats.inProgressBattles} · 中断 ${viewedRoundStats.abortedBattles}`
+                    : "暂无已确认完成场次"
               }
             />
           </div>
@@ -726,17 +749,22 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
             <div className="zg-panel-head">
               <h3>回合统计：一回合 vs 多回合</h3>
               <span className="muted small">
-                已完成 {viewedRoundStats.totalBattles} 场 · 一回合 {viewedRoundStats.oneRoundBattles} 场（
+                已确认 {viewedRoundStats.totalBattles} 场 · 一回合 {viewedRoundStats.oneRoundBattles} 场（
                 {viewedRoundStats.oneRoundRatePct}%）· 多回合 {viewedRoundStats.multiRoundBattles} 场 · 均{" "}
                 {viewedRoundStats.avgRounds} 回合
+                {viewedRoundStats.unverifiedBattles > 0
+                  ? ` · 待核 ${viewedRoundStats.unverifiedBattles} 场未计入`
+                  : ""}
                 {viewedRoundStats.abortedBattles > 0 ? ` · 中断 ${viewedRoundStats.abortedBattles} 场未计入` : ""}
                 {viewedRoundStats.inProgressBattles > 0 ? ` · 进行中 ${viewedRoundStats.inProgressBattles} 场` : ""}
               </span>
             </div>
             {viewedRoundStats.totalBattles === 0 ? (
               <div className="muted small">
-                {viewedRoundStats.inProgressBattles > 0 || viewedRoundStats.abortedBattles > 0
-                  ? `当前仅有进行中（${viewedRoundStats.inProgressBattles}）或中断（${viewedRoundStats.abortedBattles}）场次，待完整结束一场战斗后计算一回合率。`
+                {viewedRoundStats.unverifiedBattles > 0 ||
+                viewedRoundStats.inProgressBattles > 0 ||
+                viewedRoundStats.abortedBattles > 0
+                  ? `当前仅有待核（${viewedRoundStats.unverifiedBattles}）、进行中（${viewedRoundStats.inProgressBattles}）或中断（${viewedRoundStats.abortedBattles}）场次，待关联任务确认完成后计算一回合率。`
                   : "暂无已完成战斗记录。开启「实时共享」完成战斗后会自动逐回合落盘统计。"}
               </div>
             ) : (
@@ -1051,7 +1079,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                         <td>{formatDuration(e.durationSec)}</td>
                         <td>
                           <div className="zg-task-btns">
-                            {e.outcome === "unverified" ? (
+                            {isLogEntryUnverified(e) ? (
                               <>
                                 <span className="muted small" title="任务在追踪栏消失触发自动结算，尚未核对奖励或击杀">
                                   待核

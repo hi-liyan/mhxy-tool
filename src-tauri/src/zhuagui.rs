@@ -221,6 +221,17 @@ pub(crate) fn copy_zhuagui_backup(data_dir: &Path, dst_dir: &Path) -> Result<usi
             copied += 1;
         }
     }
+    // 连同已滚动归档的回合流水（.1 ~ .5）一并备份，避免长阶段突破 20MB 滚动后历史流水缺失
+    for idx in 1..=JSONL_MAX_ARCHIVES {
+        let archive_name = format!("{COMBAT_ROUNDS_FILE}.{idx}");
+        let src = data_dir.join(&archive_name);
+        if src.is_file() {
+            fs::create_dir_all(dst_dir).map_err(|e| format!("创建抓鬼备份目录失败: {e}"))?;
+            fs::copy(&src, dst_dir.join(&archive_name))
+                .map_err(|e| format!("备份回合流水归档 {archive_name} 失败: {e}"))?;
+            copied += 1;
+        }
+    }
     let sessions_src = data_dir.join(COMBAT_SESSIONS_DIR);
     if sessions_src.is_dir() {
         let sessions_dst = dst_dir.join(COMBAT_SESSIONS_DIR);
@@ -857,13 +868,21 @@ mod tests {
             "抓鬼日志",
         )
         .unwrap();
+        fs::write(data.join(COMBAT_ROUNDS_FILE), "{\"round\":2}\n").unwrap();
+        fs::write(
+            data.join(format!("{COMBAT_ROUNDS_FILE}.1")),
+            "{\"round\":1}\n",
+        )
+        .unwrap();
         let sess_dir = data.join(COMBAT_SESSIONS_DIR);
         fs::create_dir_all(&sess_dir).unwrap();
         fs::write(sess_dir.join("cs_1.json"), r#"{"sessionId":"cs_1"}"#).unwrap();
 
         let copied = copy_zhuagui_backup(&data, &dst).unwrap();
-        assert_eq!(copied, 2);
+        assert_eq!(copied, 4);
         assert!(dst.join(LOG_FILE).is_file());
+        assert!(dst.join(COMBAT_ROUNDS_FILE).is_file());
+        assert!(dst.join(format!("{COMBAT_ROUNDS_FILE}.1")).is_file());
         assert!(dst.join(COMBAT_SESSIONS_DIR).join("cs_1.json").is_file());
         let _ = fs::remove_dir_all(&base);
     }

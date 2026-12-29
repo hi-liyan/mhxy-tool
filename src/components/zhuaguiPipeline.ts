@@ -229,6 +229,23 @@ export function shouldSettleOnReplace(
   return true;
 }
 
+/**
+ * 判断替身任务时是否具备“连续同源递增完成”的确认依据：
+ * 必须处于连续实时采集、来源/epoch 与旧任务完全一致（防止切窗第 2 帧或重连把旧任务误判完成），且环数顺延。
+ */
+export function isConfirmedAutoReplace(
+  prev: ActiveGhostTask | null,
+  incoming: Pick<ParsedGhostResult, "mapId" | "x" | "y" | "round" | "ghostTitle" | "ghostName">,
+  now = Date.now(),
+  capture?: { fromLive?: boolean; sourceChanged?: boolean; captureToken?: string },
+): boolean {
+  if (!shouldSettleOnReplace(prev, incoming, now)) return false;
+  if (!capture?.fromLive || capture.sourceChanged || !capture.captureToken) return false;
+  if (!prev?.captureToken || prev.captureToken !== capture.captureToken) return false;
+  if (prev.round === null || incoming.round === null) return false;
+  return incoming.round === prev.round + 1 || (prev.round === 10 && incoming.round === 1);
+}
+
 export class AutoSettleTracker {
   private missing = new Map<GhostKind, { key: string; streak: number; firstAt: number; lastAt: number }>();
 

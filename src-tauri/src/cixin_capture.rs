@@ -479,8 +479,9 @@ mod win {
                         need_bitblt = true;
                     }
                 }
+                let mut bitblt_ok = true;
                 if need_bitblt {
-                    BitBlt(
+                    bitblt_ok = BitBlt(
                         mem_dc,
                         0,
                         0,
@@ -490,9 +491,11 @@ mod win {
                         rect.left,
                         rect.top,
                         SRCCOPY | CAPTUREBLT,
-                    );
+                    ) != 0;
                 }
-                let out = if thumb_only {
+                let out = if !bitblt_ok {
+                    Err("复制窗口像素失败，请确认窗口未被最小化或受权限保护".into())
+                } else if thumb_only {
                     Ok((w, h, make_thumbnail_base64(mem_dc, w, h, 240)))
                 } else {
                     read_bitmap_bmp24(mem_dc, mem_bmp, w, h)

@@ -4,6 +4,7 @@
 
 import type { DamageType, RejectReason } from "./zhuaguiCombat";
 import { GHOST_ARCHETYPES, type ActiveGhostTask, type GhostArchetypeId, type GhostKind, type ZhuaguiMapId } from "./zhuaguiData";
+import type { ZhuaguiLogEntry } from "./zhuaguiSync";
 
 export type CombatHitKind = "primary" | "splash" | "combo" | "unknown";
 
@@ -72,9 +73,11 @@ export interface CombatBattleRecord {
   durationSec: number;
   totalRounds: number;
   roundBucket: RoundBucket;
-  status: "in_progress" | "completed" | "aborted";
+  status: "in_progress" | "completed" | "aborted" | "unverified";
   /** 完成来源：settled=由抓鬼完成/替换结算关联；hud_exit=仅靠 HUD 消失推算退战 */
   completionSource?: "settled" | "hud_exit";
+  /** 归属置信度：bound=唯一或锚定关联；ambiguous=大小鬼并存且未识别锚点，暂不猜归属 */
+  bindingConfidence?: "bound" | "ambiguous";
   rounds: CombatRoundRecord[];
   simulated?: boolean;
 }
@@ -212,6 +215,7 @@ export interface ArchetypeRoundSummary {
 
 export interface RoundStatsSummary {
   totalBattles: number;
+  unverifiedBattles: number;
   abortedBattles: number;
   inProgressBattles: number;
   oneRoundBattles: number;
@@ -400,9 +404,13 @@ export function normalizeCombatSessionFile(raw: unknown): CombatStatsSessionFile
               : 1,
         totalRounds,
         roundBucket: totalRounds <= 1 ? "one_round" : "multi_round",
-        status: b.status === "completed" || b.status === "aborted" ? b.status : "in_progress",
+        status:
+          b.status === "completed" || b.status === "aborted" || b.status === "unverified" ? b.status : "in_progress",
         ...(b.completionSource === "settled" || b.completionSource === "hud_exit"
           ? { completionSource: b.completionSource }
+          : {}),
+        ...(b.bindingConfidence === "bound" || b.bindingConfidence === "ambiguous"
+          ? { bindingConfidence: b.bindingConfidence }
           : {}),
         rounds,
         ...(b.simulated ? { simulated: true } : {}),
@@ -773,21 +781,25 @@ export class CombatRoundTracker {
   private pickBindingTask(tasks: readonly ActiveGhostTask[], preferredKind?: GhostKind | null): ActiveGhostTask | null {
     if (tasks.length === 0) return null;
     if (preferredKind) {
-      const preferred = tasks.find((t) => t.kind === preferredKind);
-      if (preferred) return preferred;
+      return tasks.find((t) => t.kind === preferredKind) ?? null;
     }
     if (this.active?.taskKey) {
       const exact = tasks.find((t) => makeRoundTaskKey(t) === this.active!.taskKey);
       if (exact) return exact;
     }
-    return tasks.find((t) => t.kind === "small") ?? tasks[0];
+    // 仅存在单一活动任务时可直接绑定；大小鬼并存且未锚定时返回 null，不默认猜小鬼
+    return tasks.length === 1 ? tasks[0] : null;
   }
 
-  syncTask(task: ActiveGhostTask): CombatBattleRecord | null {
+  syncTask(task: ActiveGhostTask, options?: { force?: boolean }): CombatBattleRecord | null {
     if (!this.active) return null;
     const key = makeRoundTaskKey(task);
+    if (this.active.taskKey && this.active.taskKey !== key && !options?.force) {
+      return null;
+    }
     this.active.kind = task.kind;
     this.active.taskKey = key;
+    this.active.bindingConfidence = "bound";
     this.active.taskRound = task.round;
     this.active.mapId = task.mapId;
     this.active.x = task.x;
@@ -847,12 +859,25 @@ export class CombatRoundTracker {
       return byKey;
     }
     const byKind = this.completedByKind.get(task.kind);
-    if (byKind && now - (byKind.endedAt ?? byKind.startedAt) <= 180_000 && byKind.endedAt !== null && byKind.endedAt >= task.acceptedAt) {
+    if (
+      byKind &&
+      byKind.bindingConfidence !== "ambiguous" &&
+      (!byKind.taskKey || byKind.taskKey === key) &&
+      now - (byKind.endedAt ?? byKind.startedAt) <= 180_000 &&
+      byKind.endedAt !== null &&
+      byKind.endedAt >= task.acceptedAt
+    ) {
       this.completedByKind.delete(task.kind);
       if (byKind.taskKey) this.completedByTaskKey.delete(byKind.taskKey);
       return byKind;
     }
     return null;
+  }
+
+  restoreCompletedBattle(battle: CombatBattleRecord): void {
+    const copy = cloneBattle(battle);
+    if (copy.taskKey) this.completedByTaskKey.set(copy.taskKey, copy);
+    this.completedByKind.set(copy.kind, copy);
   }
 
   private createRoundRecord(round: number, now: number, snap: ParsedCombatHudSnapshot, archetype: GhostArchetypeId): CombatRoundRecord {
@@ -883,7 +908,7 @@ export class CombatRoundTracker {
   }
 
   private finalizeActive(
-    status: "completed" | "aborted",
+    status: "completed" | "aborted" | "unverified",
     now: number,
     completionSource?: "settled" | "hud_exit",
   ): { settled: CombatBattleRecord; journal: CombatRoundJournalEntry[] } | null {
@@ -897,8 +922,10 @@ export class CombatRoundTracker {
     this.active.totalRounds = Math.max(1, maxR);
     this.active.roundBucket = this.active.totalRounds <= 1 ? "one_round" : "multi_round";
     this.active.status = status;
-    if (status === "completed" && completionSource) {
+    if (completionSource) {
       this.active.completionSource = completionSource;
+    } else if (status === "unverified") {
+      delete this.active.completionSource;
     }
     const finalRound = this.active.rounds[this.active.rounds.length - 1];
     if (finalRound) {
@@ -918,8 +945,12 @@ export class CombatRoundTracker {
     return { settled, journal };
   }
 
-  finalizeNow(reason: "task_settled" | "stopped" | "new_session", now = Date.now()): RoundObserveOutcome {
-    const status = reason === "task_settled" ? "completed" : "aborted";
+  finalizeNow(
+    reason: "task_settled" | "task_unverified" | "stopped" | "new_session",
+    now = Date.now(),
+  ): RoundObserveOutcome {
+    const status =
+      reason === "task_settled" ? "completed" : reason === "task_unverified" ? "unverified" : "aborted";
     const res = this.finalizeActive(status, now, status === "completed" ? "settled" : undefined);
     if (!res) {
       return { inCombat: false, battleChanged: false, activeBattle: null, settledBattle: null, journalEntries: [] };
@@ -949,7 +980,8 @@ export class CombatRoundTracker {
       }
       this.nonCombatStreak += 1;
       if (this.nonCombatStreak >= 2 && now - this.lastCombatSeenAt >= 1800) {
-        const res = this.finalizeActive("completed", now, "hud_exit");
+        // 仅凭战斗 HUD 消失时先记为待核，避免撤退、死亡或切窗直接污染已完成一回合率；关联任务结算时再转正
+        const res = this.finalizeActive("unverified", now, "hud_exit");
         if (res) {
           return {
             inCombat: false,
@@ -999,6 +1031,7 @@ export class CombatRoundTracker {
         totalRounds: initRound,
         roundBucket: initRound <= 1 ? "one_round" : "multi_round",
         status: "in_progress",
+        bindingConfidence: bound ? "bound" : "ambiguous",
         rounds: [firstRoundRec],
       };
       journal.push(makeJournalEntry("round_started", this.active, firstRoundRec, now));
@@ -1017,6 +1050,7 @@ export class CombatRoundTracker {
       if (!this.active.taskKey || (input.preferredKind && this.active.kind !== bound.kind)) {
         this.active.kind = bound.kind;
         this.active.taskKey = boundKey;
+        this.active.bindingConfidence = "bound";
         this.active.taskRound = bound.round;
         this.active.mapId = bound.mapId;
         this.active.x = bound.x;
@@ -1143,6 +1177,14 @@ export function recoverInterruptedCombatSession(
   return changed ? { ...session, battles } : session;
 }
 
+function isConfirmedCompletedBattle(b: CombatBattleRecord): boolean {
+  return b.status === "completed" && b.completionSource !== "hud_exit";
+}
+
+function isUnverifiedBattle(b: CombatBattleRecord): boolean {
+  return b.status === "unverified" || (b.status === "completed" && b.completionSource === "hud_exit");
+}
+
 export function upsertBattleInSession(
   session: CombatStatsSessionFile,
   battle: CombatBattleRecord,
@@ -1152,7 +1194,8 @@ export function upsertBattleInSession(
     idx >= 0
       ? session.battles.map((b, i) => (i === idx ? battle : b))
       : [...session.battles, battle];
-  const ghostCount = Math.max(session.ghostCount, nextBattles.filter((b) => b.status === "completed").length);
+  const ghostCount =
+    nextBattles.length > 0 ? nextBattles.filter(isConfirmedCompletedBattle).length : session.ghostCount;
   return {
     ...session,
     ghostCount,
@@ -1160,11 +1203,71 @@ export function upsertBattleInSession(
   };
 }
 
+/**
+ * 将日志确认/撤销/删除操作同步回关联的战斗场次，防止战斗统计与抓鬼日志出现状态割裂。
+ */
+export function reconcileBattleInSession(
+  session: CombatStatsSessionFile,
+  battleId: string,
+  action: "confirm" | "unverified" | "abort",
+): CombatStatsSessionFile {
+  const existing = session.battles.find((b) => b.battleId === battleId);
+  if (!existing) return session;
+  let updated: CombatBattleRecord;
+  if (action === "confirm") {
+    updated = {
+      ...existing,
+      status: "completed",
+      completionSource: "settled",
+    };
+  } else if (action === "unverified") {
+    updated = {
+      ...existing,
+      status: "unverified",
+      ...(existing.completionSource === "settled" ? { completionSource: undefined } : {}),
+    };
+  } else {
+    updated = {
+      ...existing,
+      status: "aborted",
+    };
+  }
+  return upsertBattleInSession(session, updated);
+}
+
+/**
+ * 启动恢复/跨文件对齐：依据权威日志的已确认/待核状态，自愈修复尚未同步的战斗场次状态。
+ */
+export function reconcileSessionWithLogs(
+  session: CombatStatsSessionFile,
+  logs: readonly Pick<ZhuaguiLogEntry, "battleId" | "outcome" | "settleMode">[],
+): CombatStatsSessionFile {
+  if (logs.length === 0 || session.battles.length === 0) return session;
+  let next = session;
+  for (const entry of logs) {
+    if (!entry.battleId) continue;
+    const battle = next.battles.find((b) => b.battleId === entry.battleId);
+    if (!battle) continue;
+    const unverified =
+      entry.outcome === "unverified" || (entry.outcome === undefined && entry.settleMode === "auto_vanished");
+    if (unverified && battle.status === "completed") {
+      next = reconcileBattleInSession(next, entry.battleId, "unverified");
+    } else if (
+      !unverified &&
+      (battle.status === "unverified" || (battle.status === "completed" && battle.completionSource === "hud_exit"))
+    ) {
+      next = reconcileBattleInSession(next, entry.battleId, "confirm");
+    }
+  }
+  return next;
+}
+
 export function summarizeBattleRounds(session: CombatStatsSessionFile): RoundStatsSummary {
   const counted = session.battles.filter((b) => b.rounds.length > 0 || b.totalRounds >= 1);
   const active = [...counted].reverse().find((b) => b.status === "in_progress") ?? null;
-  // 统计口径：仅已完成（completed）的场次纳入一回合率与均回合基线，进行中与中断场次单独计数
-  const settled = counted.filter((b) => b.status === "completed");
+  // 统计口径：仅已关联确认完成的场次（排除仅 HUD 退战与待核/中断）纳入一回合率与均回合基线
+  const settled = counted.filter(isConfirmedCompletedBattle);
+  const unverifiedBattles = counted.filter(isUnverifiedBattle).length;
   const abortedBattles = counted.filter((b) => b.status === "aborted").length;
   const inProgressBattles = counted.filter((b) => b.status === "in_progress").length;
   const base = settled;
@@ -1241,6 +1344,7 @@ export function summarizeBattleRounds(session: CombatStatsSessionFile): RoundSta
 
   return {
     totalBattles,
+    unverifiedBattles,
     abortedBattles,
     inProgressBattles,
     oneRoundBattles,

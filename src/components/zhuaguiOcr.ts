@@ -637,6 +637,8 @@ export function parseAiCalibrationResponse(rawReply: string): AiCalibrationPaylo
     const round = Number.isFinite(roundNum) && roundNum >= 1 && roundNum <= 10 ? Math.round(roundNum) : null;
     const rawTitle = typeof t.ghostTitle === "string" ? t.ghostTitle.trim() : "";
     const parsedTitle = rawTitle ? extractGhostTitle(rawTitle) : {};
+    const coordPrecision: ParsedGhostResult["coordPrecision"] =
+      t.coordPrecision === "exact" || t.coordPrecision === "range" ? t.coordPrecision : "unknown";
     tasks.push({
       kind,
       mapId: matchedMap.id,
@@ -647,6 +649,7 @@ export function parseAiCalibrationResponse(rawReply: string): AiCalibrationPaylo
       ghostName: parsedTitle.ghostName,
       timePrefix: parsedTitle.timePrefix,
       round,
+      coordPrecision,
       confidence: 0.9,
       rawText: "",
       rawMapToken: typeof t.rawMapToken === "string" ? t.rawMapToken.trim() : undefined,

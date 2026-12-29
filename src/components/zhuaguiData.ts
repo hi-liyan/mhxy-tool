@@ -753,6 +753,8 @@ export interface ActiveGhostTask {
   acceptedAt: number;
   source: "manual" | "ocr" | "ai";
   rawText?: string;
+  /** 连续实时捕获来源令牌（epoch:panelKey），防止跨窗口/重启抓到同环递增误确认为已完成 */
+  captureToken?: string;
 }
 
 export interface SearchBox {
@@ -822,6 +824,7 @@ export function mergeGhostTaskUpdate(
     rawText?: string;
     coordRefined?: boolean;
     coordPrecision?: "range" | "exact" | "unknown";
+    captureToken?: string;
   },
   now = Date.now(),
 ): ActiveGhostTask | null {
@@ -829,13 +832,20 @@ export function mergeGhostTaskUpdate(
   const same = isSameGhostInstance(prev, incoming);
   const precisionToRefined = (p?: "range" | "exact" | "unknown"): boolean | undefined =>
     p === "exact" ? true : p === "range" ? false : undefined;
+  const incomingPrecision: "range" | "exact" | "unknown" =
+    isManual && incoming.coordRefined !== undefined
+      ? incoming.coordRefined
+        ? "exact"
+        : "range"
+      : (incoming.coordPrecision ?? "unknown");
 
   if (!isManual && prev?.source === "manual" && same) {
     // 同一只鬼若已手工锁定，仅在主怪未知/环数缺失/名号缺失且新识别补全时填入，绝不覆盖手工坐标与已选主怪
     const canFillArch = prev.archetype === "unknown" && incoming.archetype !== "unknown";
     const canFillRound = prev.round === null && incoming.round !== null;
     const canFillTitle = !prev.ghostTitle && Boolean(incoming.ghostTitle);
-    if (!canFillArch && !canFillRound && !canFillTitle) return null;
+    const nextToken = incoming.captureToken ?? prev.captureToken;
+    if (!canFillArch && !canFillRound && !canFillTitle && nextToken === prev.captureToken) return null;
     return {
       ...prev,
       archetype: canFillArch ? incoming.archetype : prev.archetype,
@@ -843,6 +853,7 @@ export function mergeGhostTaskUpdate(
       ghostTitle: prev.ghostTitle ?? incoming.ghostTitle,
       ghostName: prev.ghostName ?? incoming.ghostName,
       timePrefix: prev.timePrefix ?? incoming.timePrefix,
+      captureToken: nextToken,
     };
   }
 
@@ -850,13 +861,13 @@ export function mergeGhostTaskUpdate(
     const initialRefined =
       incoming.coordRefined !== undefined
         ? incoming.coordRefined
-        : precisionToRefined(incoming.coordPrecision) ?? false;
+        : precisionToRefined(incomingPrecision) ?? false;
     const initialPrecision: "range" | "exact" | "unknown" =
       isManual || incoming.coordRefined !== undefined
         ? initialRefined
           ? "exact"
           : "range"
-        : incoming.coordPrecision ?? "unknown";
+        : incomingPrecision;
     return {
       kind: incoming.kind,
       mapId: incoming.mapId,
@@ -874,22 +885,22 @@ export function mergeGhostTaskUpdate(
       acceptedAt: now,
       source: incoming.source,
       rawText: incoming.rawText,
+      captureToken: isManual ? undefined : incoming.captureToken,
     };
   }
 
-  const explicitFromText = !isManual ? precisionToRefined(incoming.coordPrecision) : undefined;
+  const coordsChanged = incoming.x !== prev.x || incoming.y !== prev.y;
+  const explicitFromText = !isManual ? precisionToRefined(incomingPrecision) : undefined;
+  // 坐标发生偏移且新文本或 AI 未给出明确「处 / 附近」精度时，禁止沿用旧的精确点位标志
   const coordRefined =
     isManual && incoming.coordRefined !== undefined
       ? incoming.coordRefined
       : explicitFromText !== undefined
         ? explicitFromText
-        : prev.coordRefined;
-  const coordPrecision: "range" | "exact" | "unknown" =
-    isManual && incoming.coordRefined !== undefined
-      ? coordRefined
-        ? "exact"
-        : "range"
-      : incoming.coordPrecision ?? (isManual ? (coordRefined ? "exact" : "range") : "unknown");
+        : !isManual && coordsChanged && incomingPrecision === "unknown"
+          ? false
+          : prev.coordRefined;
+  const coordPrecision: "range" | "exact" | "unknown" = incomingPrecision;
   const archetype = isManual
     ? incoming.archetype
     : incoming.archetype !== "unknown"
@@ -902,6 +913,7 @@ export function mergeGhostTaskUpdate(
   // 手工修正坐标时以手工坐标作为新锚点，避免旧 OCR 帧立刻判定为偏移并回盖
   const initialX = isManual ? incoming.x : prev.initialX;
   const initialY = isManual ? incoming.y : prev.initialY;
+  const nextCaptureToken = isManual ? undefined : (incoming.captureToken ?? prev.captureToken);
 
   if (
     prev.x === incoming.x &&
@@ -914,6 +926,7 @@ export function mergeGhostTaskUpdate(
     prev.round === round &&
     prev.ghostTitle === ghostTitle &&
     prev.ghostName === ghostName &&
+    prev.captureToken === nextCaptureToken &&
     (!isManual || prev.source === "manual")
   ) {
     return null;
@@ -934,6 +947,7 @@ export function mergeGhostTaskUpdate(
     round,
     source: isManual ? "manual" : incoming.source,
     rawText: incoming.rawText ?? prev.rawText,
+    captureToken: nextCaptureToken,
   };
 }
 

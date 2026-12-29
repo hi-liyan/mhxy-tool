@@ -45,6 +45,8 @@ export interface ZhuaguiLogEntry {
   battleRounds?: number;
   /** 关联 zhuagui_combat_sessions 中的战斗 ID */
   battleId?: string;
+  /** 关联 zhuagui_combat_sessions 中战斗所属阶段 ID（用于跨阶段确认/删除） */
+  battleSessionId?: string;
   source: "manual" | "ocr" | "ai";
   settleMode?: "manual" | "auto_vanished" | "auto_replaced";
   /** 结算可信状态：confirmed=确认完成；unverified=自动消失待核；缺省按 confirmed 兼容旧日志 */
@@ -255,6 +257,65 @@ export interface ZhuaguiStats {
   mapCounts: { mapId: ZhuaguiMapId; name: string; count: number; avgSec: number }[];
 }
 
+export function isLogEntryUnverified(e: Pick<ZhuaguiLogEntry, "outcome" | "settleMode">): boolean {
+  return e.outcome === "unverified" || (e.outcome === undefined && e.settleMode === "auto_vanished");
+}
+
+/**
+ * 对加载自磁盘的抓鬼日志做逐项结构过滤，保留原有合法扩展字段并丢弃 null/损坏项，防止渲染抛错。
+ */
+export function sanitizeZhuaguiLogEntries(rawEntries: readonly unknown[]): {
+  entries: ZhuaguiLogEntry[];
+  droppedCount: number;
+} {
+  const entries: ZhuaguiLogEntry[] = [];
+  let droppedCount = 0;
+  for (const item of rawEntries) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      droppedCount += 1;
+      continue;
+    }
+    const obj = item as Record<string, unknown>;
+    if (
+      typeof obj.id !== "string" ||
+      !obj.id ||
+      typeof obj.ts !== "number" ||
+      !Number.isFinite(obj.ts) ||
+      (obj.kind !== "small" && obj.kind !== "big") ||
+      typeof obj.mapId !== "string" ||
+      !(obj.mapId in ZHUAGUI_MAPS) ||
+      typeof obj.x !== "number" ||
+      !Number.isFinite(obj.x) ||
+      typeof obj.y !== "number" ||
+      !Number.isFinite(obj.y)
+    ) {
+      droppedCount += 1;
+      continue;
+    }
+    const round =
+      typeof obj.round === "number" && Number.isFinite(obj.round) ? Math.max(1, Math.round(obj.round)) : 1;
+    const archetype =
+      typeof obj.archetype === "string" && obj.archetype in GHOST_ARCHETYPES
+        ? (obj.archetype as GhostArchetypeId)
+        : "unknown";
+    const source: ZhuaguiLogEntry["source"] =
+      obj.source === "manual" || obj.source === "ocr" || obj.source === "ai" ? obj.source : "ocr";
+    entries.push({
+      ...(obj as Partial<ZhuaguiLogEntry>),
+      id: obj.id,
+      ts: obj.ts,
+      kind: obj.kind,
+      round,
+      mapId: obj.mapId as ZhuaguiMapId,
+      x: obj.x,
+      y: obj.y,
+      archetype,
+      source,
+    });
+  }
+  return { entries, droppedCount };
+}
+
 export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs = Date.now()): ZhuaguiStats {
   const totalEntries = entries.length;
   let confirmedCount = 0;
@@ -276,8 +337,9 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
 
   const oneHourAgo = nowMs - 3600 * 1000;
   for (const e of entries) {
+    if (!e || typeof e !== "object" || typeof e.ts !== "number" || !Number.isFinite(e.ts)) continue;
     const inHour = e.ts >= oneHourAgo && e.ts <= nowMs;
-    if (e.outcome === "unverified") {
+    if (isLogEntryUnverified(e)) {
       unverifiedCount += 1;
       if (inHour) unverifiedHourCount += 1;
       // 待核记录仅在日志列表中单独统计，不计入完成只数、均耗时、分布或建议基线

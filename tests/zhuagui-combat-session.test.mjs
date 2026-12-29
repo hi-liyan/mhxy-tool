@@ -25,6 +25,8 @@ const {
   generateDemoCombatEvents,
   normalizeCombatSessionFile,
   parseCombatHudSnapshot,
+  reconcileBattleInSession,
+  reconcileSessionWithLogs,
   recordRejectedCombatHits,
   recoverInterruptedCombatSession,
   summarizeBattleRounds,
@@ -207,9 +209,11 @@ test("CombatRoundTracker 正确追踪一回合与多回合战斗并抗 OCR 单�
   // 脱离战斗第 1 帧先不误判结束
   const exit1 = tracker.observeHud({ hudText: "朱紫国 (110,90)", activeTasks: [taskSmall], now: 8_000 });
   assert.equal(exit1.settledBattle, null);
-  // 连续非战斗帧且超过 1.8s -> 结算一回合胜利
+  // 连续非战斗帧且超过 1.8s -> 先记为待核 hud_exit 场次，避免直接污染已确认一回合率
   const exit2 = tracker.observeHud({ hudText: "朱紫国 (110,90)", activeTasks: [taskSmall], now: 10_200 });
   assert.ok(exit2.settledBattle);
+  assert.equal(exit2.settledBattle.status, "unverified");
+  assert.equal(exit2.settledBattle.completionSource, "hud_exit");
   assert.equal(exit2.settledBattle.totalRounds, 1);
   assert.equal(exit2.settledBattle.roundBucket, "one_round");
   assert.equal(exit2.settledBattle.rounds[0].totalDamage, 4200);
@@ -235,20 +239,91 @@ test("CombatRoundTracker 正确追踪一回合与多回合战斗并抗 OCR 单�
   assert.equal(r3.activeBattle?.totalRounds, 3);
   const done2 = tracker.finalizeNow("task_settled", 30_000);
   assert.ok(done2.settledBattle);
+  assert.equal(done2.settledBattle.status, "completed");
+  assert.equal(done2.settledBattle.completionSource, "settled");
   assert.equal(done2.settledBattle.totalRounds, 3);
   assert.equal(done2.settledBattle.roundBucket, "multi_round");
 
   let session = createEmptyCombatSession(1_000);
   session = upsertBattleInSession(session, exit2.settledBattle);
   session = upsertBattleInSession(session, done2.settledBattle);
+  // 关联确认前，仅 done2 计入已确认完成场次，exit2 计入待核
+  const pendingSummary = summarizeBattleRounds(session);
+  assert.equal(pendingSummary.totalBattles, 1);
+  assert.equal(pendingSummary.unverifiedBattles, 1);
+  assert.equal(pendingSummary.oneRoundBattles, 0);
+  assert.equal(pendingSummary.multiRoundBattles, 1);
+
+  // 关联任务结算确认 exit2 后转正纳入一回合统计
+  session = reconcileBattleInSession(session, exit2.settledBattle.battleId, "confirm");
   const summary = summarizeBattleRounds(session);
   assert.equal(summary.totalBattles, 2);
+  assert.equal(summary.unverifiedBattles, 0);
   assert.equal(summary.oneRoundBattles, 1);
   assert.equal(summary.multiRoundBattles, 1);
   assert.equal(summary.oneRoundRatePct, 50);
   assert.equal(summary.avgRounds, 2);
   assert.equal(summary.oneRoundMonsters.some((m) => m.archetype === "niutou"), true);
   assert.equal(summary.multiRoundMonsters.some((m) => m.archetype === "jiangshi"), true);
+});
+
+test("待核自动结算与日志确认/撤销/删除保持战斗场次状态一致", () => {
+  const tracker = new CombatRoundTracker("cs_sync_test");
+  const task = {
+    kind: "big",
+    mapId: "wzs",
+    x: 63,
+    y: 173,
+    round: 4,
+    archetype: "xixuegui",
+    source: "ocr",
+    acceptedAt: 1_000,
+    updatedAt: 1_000,
+  };
+  tracker.observeHud({ hudText: "剩余回合 99 人物", activeTasks: [task], now: 2_000 });
+  // 任务自动消失（未核实）触发结算时，战斗先记为 unverified，不污染已完成率
+  const unverifiedOutcome = tracker.finalizeNow("task_unverified", 6_000);
+  assert.ok(unverifiedOutcome.settledBattle);
+  assert.equal(unverifiedOutcome.settledBattle.status, "unverified");
+  assert.equal(unverifiedOutcome.settledBattle.completionSource, undefined);
+
+  let session = createEmptyCombatSession(1_000);
+  session = upsertBattleInSession(session, unverifiedOutcome.settledBattle);
+  let stats = summarizeBattleRounds(session);
+  assert.equal(stats.totalBattles, 0);
+  assert.equal(stats.unverifiedBattles, 1);
+  assert.equal(session.ghostCount, 0);
+
+  // 点击日志「确认」后：战斗同步转为 completed + settled
+  session = reconcileBattleInSession(session, unverifiedOutcome.settledBattle.battleId, "confirm");
+  stats = summarizeBattleRounds(session);
+  assert.equal(stats.totalBattles, 1);
+  assert.equal(stats.unverifiedBattles, 0);
+  assert.equal(stats.oneRoundBattles, 1);
+  assert.equal(session.ghostCount, 1);
+
+  // 撤销自动消失后保留关联并回到 unverified，重新手动完成可再次关联并转正
+  session = reconcileBattleInSession(session, unverifiedOutcome.settledBattle.battleId, "unverified");
+  const restored = session.battles.find((b) => b.battleId === unverifiedOutcome.settledBattle.battleId);
+  assert.ok(restored);
+  assert.equal(restored.status, "unverified");
+  assert.equal(session.ghostCount, 0);
+  const consumedPre = tracker.consumeCompletedBattleForTask(task, 8_000);
+  if (consumedPre) tracker.restoreCompletedBattle(consumedPre);
+  tracker.restoreCompletedBattle(restored);
+  const reMatched = tracker.consumeCompletedBattleForTask(task, 9_000);
+  assert.ok(reMatched);
+  assert.equal(reMatched.battleId, unverifiedOutcome.settledBattle.battleId);
+
+  // 删除日志记录后：关联战斗转为 aborted，同时从已完成与待核移除，ghostCount 同步下降
+  session = reconcileBattleInSession(session, unverifiedOutcome.settledBattle.battleId, "confirm");
+  assert.equal(session.ghostCount, 1);
+  session = reconcileBattleInSession(session, unverifiedOutcome.settledBattle.battleId, "abort");
+  stats = summarizeBattleRounds(session);
+  assert.equal(stats.totalBattles, 0);
+  assert.equal(stats.unverifiedBattles, 0);
+  assert.equal(stats.abortedBattles, 1);
+  assert.equal(session.ghostCount, 0);
 });
 
 test("generateDemoCombatBattles 生成完整一回合与多回合对照数据", () => {
@@ -452,4 +527,76 @@ test("角色名含数字时不误取为伤害、共享技能不单独作为归�
   assert.equal(summary.totalBattles, 0);
   assert.equal(summary.abortedBattles, 1);
   assert.equal(summary.oneRoundRatePct, 0);
+});
+
+test("F5/F3：大小鬼并存未锚定时不猜小鬼、编辑另一任务不劫持活动战斗、跨日志自动对齐", () => {
+  const tracker = new CombatRoundTracker("cs_f5_test");
+  const taskSmall = {
+    kind: "small",
+    mapId: "al",
+    x: 100,
+    y: 80,
+    round: 2,
+    archetype: "unknown",
+    source: "ocr",
+    acceptedAt: 1000,
+    updatedAt: 1000,
+  };
+  const taskBig = {
+    kind: "big",
+    mapId: "dm3",
+    x: 45,
+    y: 55,
+    round: 2,
+    archetype: "xixuegui",
+    source: "ocr",
+    acceptedAt: 1200,
+    updatedAt: 1200,
+  };
+
+  // 大小鬼并存且未传 preferredKind：保持未确定归属（ambiguous），绝不默认猜小鬼
+  const startAmbiguous = tracker.observeHud({
+    hudText: "剩余回合 99 人物 召唤兽",
+    activeTasks: [taskSmall, taskBig],
+    now: 2000,
+  });
+  assert.ok(startAmbiguous.activeBattle);
+  assert.equal(startAmbiguous.activeBattle.taskKey, undefined);
+  assert.equal(startAmbiguous.activeBattle.bindingConfidence, "ambiguous");
+
+  // 若通过名号脚标明确锚定为大鬼（force: true），才切换并锁定到大鬼
+  const forcedBig = tracker.syncTask(taskBig, { force: true });
+  assert.ok(forcedBig);
+  assert.equal(forcedBig.kind, "big");
+  assert.equal(forcedBig.bindingConfidence, "bound");
+
+  // 已锁定大鬼后，玩家/视觉误触发修改小鬼任务卡（非 force），不得劫持正在进行的大鬼战斗
+  const blockedHijack = tracker.syncTask({ ...taskSmall, archetype: "niutou" });
+  assert.equal(blockedHijack, null);
+  assert.equal(tracker.getActiveBattle()?.kind, "big");
+
+  const doneBig = tracker.finalizeNow("task_unverified", 6000);
+  assert.ok(doneBig.settledBattle);
+  assert.equal(doneBig.settledBattle.kind, "big");
+  assert.equal(doneBig.settledBattle.status, "unverified");
+
+  // 不同坐标/任务的大鬼不得通过 byKind 误消费另一只大鬼的战斗
+  const anotherBig = { ...taskBig, mapId: "tg", x: 10, y: 10, acceptedAt: 1000 };
+  assert.equal(tracker.consumeCompletedBattleForTask(anotherBig, 7000), null);
+  assert.equal(tracker.consumeCompletedBattleForTask(taskBig, 7000)?.battleId, doneBig.settledBattle.battleId);
+
+  // reconcileSessionWithLogs 按权威日志状态自愈对齐战斗归属（F3/F4 启动对齐）
+  let session = createEmptyCombatSession(1000);
+  session = upsertBattleInSession(session, doneBig.settledBattle);
+  session = reconcileSessionWithLogs(session, [
+    {
+      battleId: doneBig.settledBattle.battleId,
+      outcome: "confirmed",
+      settleMode: "auto_vanished",
+    },
+  ]);
+  const stats = summarizeBattleRounds(session);
+  assert.equal(stats.totalBattles, 1);
+  assert.equal(stats.unverifiedBattles, 0);
+  assert.equal(session.battles[0].completionSource, "settled");
 });

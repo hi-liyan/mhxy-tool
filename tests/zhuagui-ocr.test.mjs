@@ -15,7 +15,8 @@ const {
   learnFromCorrection,
 } = await import("../src/components/zhuaguiOcr.ts");
 const { mergeGhostTaskUpdate, ZHUAGUI_MAPS } = await import("../src/components/zhuaguiData.ts");
-const { computeZhuaguiStats } = await import("../src/components/zhuaguiSync.ts");
+const { computeZhuaguiStats, sanitizeZhuaguiLogEntries } = await import("../src/components/zhuaguiSync.ts");
+const { isConfirmedAutoReplace } = await import("../src/components/zhuaguiPipeline.ts");
 const profile = normalizeOcrProfile(null);
 const parse = text => parseGhostOcrTasks(text, profile);
 test("保留中文及数字间的 OCR 空格容错", () => {
@@ -649,22 +650,218 @@ test("解析识别「附近 / 处」坐标语义、碗子山/波月洞鬼王地�
   assert.equal(unknownMap.mapId, null);
   assert.equal(unknownMap.rawMapToken, "蓬莱仙岛");
 
-  // 自动消失待核日志不计入完成数、近一小时完成数、地图分布及主怪分布，仅单独统计待核数
+  // 自动消失待核日志不计入完成数、近一小时完成数、地图分布及主怪分布，仅单独统计待核数（含旧版无 outcome 的 auto_vanished 记录）
   const st = computeZhuaguiStats(
     [
       { id: "1", ts: 1000, kind: "small", round: 1, mapId: "al", x: 38, y: 122, archetype: "mamian", source: "ocr", outcome: "confirmed" },
       { id: "2", ts: 2000, kind: "big", round: 2, mapId: "wzs", x: 63, y: 173, archetype: "xixuegui", source: "ocr", settleMode: "auto_vanished", outcome: "unverified" },
+      { id: "3", ts: 2500, kind: "big", round: 3, mapId: "byd", x: 14, y: 93, archetype: "yanmoshen", source: "ocr", settleMode: "auto_vanished" },
+      { id: "4", ts: 2600, kind: "small", round: 4, mapId: "zz", x: 110, y: 90, archetype: "niutou", source: "manual" },
     ],
     3000,
   );
-  assert.equal(st.totalEntries, 2);
-  assert.equal(st.total, 1);
-  assert.equal(st.confirmedCount, 1);
-  assert.equal(st.unverifiedCount, 1);
-  assert.equal(st.hourCount, 1);
-  assert.equal(st.unverifiedHourCount, 1);
-  assert.equal(st.smallCount, 1);
+  assert.equal(st.totalEntries, 4);
+  assert.equal(st.total, 2);
+  assert.equal(st.confirmedCount, 2);
+  assert.equal(st.unverifiedCount, 2);
+  assert.equal(st.hourCount, 2);
+  assert.equal(st.unverifiedHourCount, 2);
+  assert.equal(st.smallCount, 2);
   assert.equal(st.bigCount, 0);
-  assert.equal(st.mapCounts.length, 1);
-  assert.equal(st.mapCounts[0].mapId, "al");
+  assert.equal(st.mapCounts.length, 2);
+});
+
+test("已确认点位在同图同鬼坐标偏移且文本无后缀时撤回为非点位，避免误画未核实点位", () => {
+  const exact = mergeGhostTaskUpdate(
+    null,
+    {
+      kind: "small",
+      mapId: "al",
+      x: 38,
+      y: 122,
+      round: 2,
+      archetype: "unknown",
+      coordPrecision: "exact",
+      source: "ocr",
+    },
+    1000,
+  );
+  assert.equal(exact.coordRefined, true);
+
+  // 坐标未变但单帧漏掉「处」后缀：保留精确点位抗抖
+  const sameCoordUnknown = mergeGhostTaskUpdate(
+    exact,
+    {
+      kind: "small",
+      mapId: "al",
+      x: 38,
+      y: 122,
+      round: 2,
+      archetype: "unknown",
+      coordPrecision: "unknown",
+      source: "ocr",
+    },
+    1500,
+  );
+  assert.equal(sameCoordUnknown.coordRefined, true);
+
+  // 坐标发生偏移且无「处」后缀：必须取消点位（coordRefined = false），防止对未核实坐标继续画图钉
+  const shiftedUnknown = mergeGhostTaskUpdate(
+    sameCoordUnknown,
+    {
+      kind: "small",
+      mapId: "al",
+      x: 39,
+      y: 122,
+      round: 2,
+      archetype: "unknown",
+      coordPrecision: "unknown",
+      source: "ocr",
+    },
+    2000,
+  );
+  assert.equal(shiftedUnknown.x, 39);
+  assert.equal(shiftedUnknown.coordRefined, false);
+  assert.equal(shiftedUnknown.coordPrecision, "unknown");
+
+  // 后续若新坐标明确带「处」后缀，则恢复点位
+  const shiftedExact = mergeGhostTaskUpdate(
+    shiftedUnknown,
+    {
+      kind: "small",
+      mapId: "al",
+      x: 39,
+      y: 122,
+      round: 2,
+      archetype: "unknown",
+      coordPrecision: "exact",
+      source: "ocr",
+    },
+    2500,
+  );
+  assert.equal(shiftedExact.coordRefined, true);
+  assert.equal(shiftedExact.coordPrecision, "exact");
+});
+
+test("F1/F2/F8：切源第二帧与重连不误确认旧任务、AI 缺精度改坐标撤回图钉、日志坏元素安全过滤", () => {
+  // F1：旧来源任务 N（captureToken = 1:winA）
+  const oldTask = mergeGhostTaskUpdate(
+    null,
+    {
+      kind: "small",
+      mapId: "al",
+      x: 50,
+      y: 60,
+      round: 3,
+      archetype: "niutou",
+      coordPrecision: "range",
+      source: "ocr",
+      captureToken: "1:winA",
+    },
+    1_000,
+  );
+  const incomingNext = parse("钟馗 第4环 朱紫国(120,80)")[0];
+  // 切换窗口后的第二帧（panelChangedThisFrame 已变为 false，但 captureToken 变为 2:winB）：严禁按已确认完成替换
+  assert.equal(
+    isConfirmedAutoReplace(oldTask, incomingNext, 25_000, {
+      fromLive: true,
+      sourceChanged: false,
+      captureToken: "2:winB",
+    }),
+    false,
+  );
+  // 停止后重新共享同一标题窗口（epoch 变化 1:winA -> 2:winA）：同样不得误确认
+  assert.equal(
+    isConfirmedAutoReplace(oldTask, incomingNext, 25_000, {
+      fromLive: true,
+      sourceChanged: false,
+      captureToken: "2:winA",
+    }),
+    false,
+  );
+  // 同一连续来源同 epoch（1:winA）且第 3 -> 4 环：允许按连续递增确认完成
+  assert.equal(
+    isConfirmedAutoReplace(oldTask, incomingNext, 25_000, {
+      fromLive: true,
+      sourceChanged: false,
+      captureToken: "1:winA",
+    }),
+    true,
+  );
+  const incomingWrap = parse("钟馗 第1环 朱紫国(120,80)")[0];
+  assert.equal(
+    isConfirmedAutoReplace({ ...oldTask, round: 10 }, incomingWrap, 25_000, {
+      fromLive: true,
+      sourceChanged: false,
+      captureToken: "1:winA",
+    }),
+    true,
+  );
+
+  // F2：parseAiCalibrationResponse 缺省 coordPrecision 规范化为 unknown；原精确点位若 AI 改坐标则取消图钉
+  const aiRes = parseAiCalibrationResponse(
+    JSON.stringify({
+      tasks: [{ kind: "small", mapName: "傲来国", x: 124, y: 45, round: 2, archetype: "mamian" }],
+    }),
+  );
+  assert.ok(aiRes && aiRes.tasks.length === 1);
+  assert.equal(aiRes.tasks[0].coordPrecision, "unknown");
+  const prevExact = mergeGhostTaskUpdate(
+    null,
+    {
+      kind: "small",
+      mapId: "al",
+      x: 123,
+      y: 45,
+      round: 2,
+      archetype: "unknown",
+      coordPrecision: "exact",
+      source: "ocr",
+    },
+    1_000,
+  );
+  assert.equal(prevExact.coordRefined, true);
+  const aiMerged = mergeGhostTaskUpdate(
+    prevExact,
+    {
+      kind: "small",
+      mapId: "al",
+      x: aiRes.tasks[0].x,
+      y: aiRes.tasks[0].y,
+      round: aiRes.tasks[0].round,
+      archetype: aiRes.tasks[0].archetype,
+      coordPrecision: aiRes.tasks[0].coordPrecision,
+      source: "ai",
+    },
+    2_000,
+  );
+  assert.equal(aiMerged.x, 124);
+  assert.equal(aiMerged.coordRefined, false);
+  assert.equal(aiMerged.coordPrecision, "unknown");
+
+  // F8：损坏或含 null 的日志条目不得抛 TypeError，且过滤后保留扩展字段
+  const sanitized = sanitizeZhuaguiLogEntries([
+    null,
+    "corrupted",
+    { id: "missing-map", ts: 1000, kind: "small", x: 10, y: 20 },
+    {
+      id: "good-1",
+      ts: 2000,
+      kind: "small",
+      round: 2,
+      mapId: "al",
+      x: 38,
+      y: 122,
+      archetype: "niutou",
+      source: "ocr",
+      extraField: "preserved",
+    },
+  ]);
+  assert.equal(sanitized.droppedCount, 3);
+  assert.equal(sanitized.entries.length, 1);
+  assert.equal(sanitized.entries[0].extraField, "preserved");
+
+  const statsWithBad = computeZhuaguiStats([null, undefined, sanitized.entries[0]], 3000);
+  assert.equal(statsWithBad.total, 1);
+  assert.equal(statsWithBad.confirmedCount, 1);
 });
