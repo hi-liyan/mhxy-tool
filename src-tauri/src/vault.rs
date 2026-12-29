@@ -21,7 +21,10 @@ pub const MAX_PRIVATE_PLAINTEXT_CHARS: usize = 60_000;
 
 const VAULT_CONFIG_FILE: &str = "vault_config.json";
 const BW_ITEM_NAME: &str = "mhxy-tool-private-note-key";
+#[cfg(not(all(desktop, debug_assertions, feature = "mcp")))]
 const KEYRING_SERVICE: &str = "mhxy-tool-private-note";
+#[cfg(all(desktop, debug_assertions, feature = "mcp"))]
+const KEYRING_SERVICE: &str = "mhxy-tool-private-note-mcp";
 const KEYRING_USER: &str = "vault-dek";
 
 #[cfg(target_os = "windows")]

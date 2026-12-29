@@ -79,6 +79,15 @@
 - **增量排序与文档同步**：增量补充新资源时，`src/cbgCatalog.json` 必须保持按 `category` → `level` → `Number(id)` 升序排列，并同步更新 `docs/藏宝阁静态资源目录.md` 中的数量汇总。
 - **强制 Lint 校验**：任何静态资源增删改后，必须运行 `pnpm lint:assets`（`node tests/catalog.test.mjs && node tests/cbg-catalog.test.mjs`）且全部通过。
 
+## AI 桌面调试（可选）
+
+- 需要检查 WebView2、窗口、桌面交互或 IPC 时，可用 `pnpm dev:mcp` 代替普通桌面启动。纯 UI 仍优先用 `pnpm dev`。不要求安装全局 MCP 工具，也不把 MCP 作为构建或发布前置条件。
+- 受信任项目中的 Codex 通过 `.codex/config.toml` 加载 `tauri` 服务（首次由 npx 下载），用 `codex mcp get tauri` 核对。当前会话看不到工具时可重开会话，或继续常规调试。升级时一起核对 Rust 插件和服务端版本。
+- 仅在可信本机运行。启动命令组合了 Cargo 的 `mcp` 特性与 `src-tauri/tauri.mcp.conf.json`，仅调试构建注册插件。Vite 使用 1422，桥接只监听 127.0.0.1，从 9223 起寻找可用端口。核对启动日志中的标识 `com.iyucode.mhxy-ledger-mcp` 和实际端口，使用 `driver_session` 的 start 连接指定地址和端口，避免误连其他应用。
+- 可用 `webview_dom_snapshot`、`webview_interact`、`webview_screenshot` 复现和验证。验证 IPC 时先启动 `ipc_monitor`，从总览进入设置，用 `ipc_get_captured` 检查 `get_data_dir`，随即停止监听。插件记录参数和返回值，应用只将数据目录、版本和抓鬼样本统计查询接入全局监听。不要将整个 storage 层切到全局 invoke。
+- MCP 模式使用独立 WebView、凭据服务、图片目录“梦幻记账-MCP”和持久化测试目录 `%APPDATA%\com.iyucode.mhxy-ledger-mcp\com.iyucode.mhxy-tools`。只用模拟数据。桥接可以执行脚本和命令，目录隔离不能限制其全部权限。禁止登录真实账号、导入真实备份或读取、记录、截图 Cookie、密钥及私密内容。
+- 用完停止 `driver_session` 并通过托盘退出调试实例，确认本次的 Vite 和桥接端口已释放。不要结束其他会话的进程。普通 `pnpm tauri dev` 仍访问真实数据，沿用下方备份规则。
+
 ## 常用命令
 
 - `pnpm install`：安装依赖。CI 使用 `--frozen-lockfile`，锁文件必须与依赖同步。

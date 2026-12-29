@@ -16,6 +16,9 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+mcp = ["dep:tauri-plugin-mcp-bridge"]
+
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
@@ -31,6 +34,7 @@ keyring = { version = "3", features = ["windows-native", "apple-native", "sync-s
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "2"
+tauri-plugin-mcp-bridge = { version = "=0.13.3", optional = true }
 tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"

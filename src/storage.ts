@@ -24,6 +24,15 @@ import { uid } from "./utils";
 const LS_KEY = "mhxy-ledger-data";
 const inTauri = isTauri();
 
+// MCP 监听会记录参数和返回值，只有这些只读查询走可被拦截的全局入口。
+function diagnosticInvoke<T>(command: "get_data_dir" | "get_app_version" | "zhuagui_samples_stats") {
+  if (import.meta.env.DEV) {
+    const tauri = (window as Window & { __TAURI__?: { core: { invoke: typeof invoke } } }).__TAURI__;
+    if (tauri) return tauri.core.invoke<T>(command);
+  }
+  return invoke<T>(command);
+}
+
 export const DEFAULT_HOTKEYS: Hotkeys = { quickAdd: "Ctrl+Alt+J", toggleMini: "Ctrl+Alt+M" };
 
 export function defaultDB(): DB {
@@ -204,7 +213,7 @@ export async function backupDB(stamp: string): Promise<string> {
 
 export async function getDataDir(): Promise<string> {
   if (!inTauri) return "（浏览器预览模式，数据存在 localStorage）";
-  return invoke<string>("get_data_dir");
+  return diagnosticInvoke<string>("get_data_dir");
 }
 
 export async function openDataDir(): Promise<void> {
@@ -664,11 +673,11 @@ const RELEASE_FALLBACK_URL = "https://github.com/hi-liyan/mhxy-tool/releases/lat
 
 export const appUpdater = {
   available: inTauri,
-  getVersion: async (): Promise<string> => (inTauri ? invoke<string>("get_app_version") : ""),
+  getVersion: async (): Promise<string> => (inTauri ? diagnosticInvoke<string>("get_app_version") : ""),
   check: async (): Promise<UpdateInfo> => {
     requireTauri(UPDATER_LABEL);
     const [currentVersion, update] = await Promise.all([
-      invoke<string>("get_app_version"),
+      diagnosticInvoke<string>("get_app_version"),
       checkPluginUpdate(),
     ]);
     if (!update) {
@@ -888,7 +897,7 @@ export const zhuagui = {
   },
   samplesStats: async (): Promise<ZhuaguiSamplesStats> => {
     if (!inTauri) return { count: 0, totalBytes: 0, dir: "" };
-    return invoke<ZhuaguiSamplesStats>("zhuagui_samples_stats");
+    return diagnosticInvoke<ZhuaguiSamplesStats>("zhuagui_samples_stats");
   },
   clearSamples: async (): Promise<void> => {
     if (!inTauri) return;

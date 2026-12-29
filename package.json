@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:mcp": "node scripts/tauri.mjs dev --features mcp --config src-tauri/tauri.mcp.conf.json",
     "build": "tsc --noEmit && vite build",
     "build:windows": "tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi",
     "test:catalog": "node tests/catalog.test.mjs",

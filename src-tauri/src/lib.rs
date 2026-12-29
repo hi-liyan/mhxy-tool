@@ -19,10 +19,16 @@ mod vault;
 mod zhuagui;
 
 const DATA_FILE: &str = "data.json";
-const REPORT_DIR: &str = "梦幻记账";
+const REPORT_DIR: &str = if cfg!(all(desktop, debug_assertions, feature = "mcp")) {
+    "梦幻记账-MCP"
+} else {
+    "梦幻记账"
+};
 
 pub(crate) fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let base = app.path().data_dir().map_err(|e| e.to_string())?;
+    #[cfg(all(desktop, debug_assertions, feature = "mcp"))]
+    let base = base.join(&app.config().identifier);
     data_path::resolve_data_dir(&base).map_err(|e| format!("访问数据目录失败: {e}"))
 }
 
@@ -201,6 +207,13 @@ fn delete_aux_file(app: AppHandle, name: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(all(desktop, debug_assertions, feature = "mcp"))]
+    assert_eq!(
+        context.config().identifier,
+        "com.iyucode.mhxy-ledger-mcp",
+        "MCP 调试必须使用独立配置，请通过 pnpm dev:mcp 启动"
+    );
     let builder = tauri::Builder::default().manage(ai::AiState::default());
 
     #[cfg(desktop)]
@@ -364,7 +377,12 @@ pub fn run() {
         updater::open_release_page
     ]);
 
-    builder
-        .run(tauri::generate_context!())
-        .expect("启动应用失败");
+    #[cfg(all(desktop, debug_assertions, feature = "mcp"))]
+    let builder = builder.plugin(
+        tauri_plugin_mcp_bridge::Builder::new()
+            .bind_address("127.0.0.1")
+            .build(),
+    );
+
+    builder.run(context).expect("启动应用失败");
 }

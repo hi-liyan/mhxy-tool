@@ -1,0 +1,24 @@
+{
+  "identifier": "com.iyucode.mhxy-ledger-mcp",
+  "build": {
+    "beforeDevCommand": "pnpm dev --port 1422",
+    "devUrl": "http://localhost:1422"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "capabilities": [
+        "default",
+        {
+          "identifier": "mcp-debug",
+          "windows": ["main", "quick-pad", "zhuagui-pad"],
+          "permissions": [
+            "mcp-bridge:allow-script-result",
+            "mcp-bridge:allow-report-ipc-event",
+            "mcp-bridge:allow-request-script-injection"
+          ]
+        }
+      ]
+    }
+  }
+}
