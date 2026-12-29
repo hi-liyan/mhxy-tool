@@ -25,6 +25,8 @@ import {
   type ZhuaguiMapId,
 } from "./zhuaguiData";
 import { ZhuaguiMapCanvas } from "./ZhuaguiMapCanvas";
+import { ZhuaguiDamageChart } from "./ZhuaguiDamageChart";
+import { summarizeSessionUnits } from "./zhuaguiCombatSession";
 import type { OcrPreprocessConfig } from "./zhuaguiOcr";
 import { validPanel } from "./zhuaguiPanel";
 import { formatDuration } from "./zhuaguiSync";
@@ -38,6 +40,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
 
   const [moonOpen, setMoonOpen] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
+  const [combatOpen, setCombatOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [boxSelectOpen, setBoxSelectOpen] = useState(false);
   const [boxSnapshot, setBoxSnapshot] = useState<string | null>(null);
@@ -160,6 +163,11 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
       ),
     [zg.combatProfiles.slots],
   );
+  const viewedCombatSession = zg.inspectedSession ?? zg.combatSession;
+  const viewedCombatUnits = useMemo(
+    () => summarizeSessionUnits(viewedCombatSession),
+    [viewedCombatSession],
+  );
 
   const formMapOptions = formKind === "small" ? SMALL_GHOST_MAPS : BIG_GHOST_MAPS;
   const formArchOptions = useMemo(() => getArchetypesForKind(formKind, true), [formKind]);
@@ -179,6 +187,17 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
         </button>
         <button type="button" className="btn" onClick={() => setMoonOpen(true)}>
           月光定点
+        </button>
+        <button
+          type="button"
+          className={`btn ${zg.prefs.combatStatsEnabled ? "primary" : ""}`}
+          onClick={() => void zg.toggleCombatStats()}
+          title="开启后悬浮窗底部出现粘连伤害统计面板并按阶段落盘"
+        >
+          {zg.prefs.combatStatsEnabled ? "伤害统计：开" : "伤害统计"}
+        </button>
+        <button type="button" className="btn" onClick={() => setCombatOpen(true)}>
+          伤害追溯
         </button>
         <button type="button" className="btn" onClick={() => setDiagOpen(true)}>
           识别诊断
@@ -565,6 +584,122 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                 );
               })}
             </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* 战斗伤害阶段落盘追溯与怪物抗性分析 */}
+      {combatOpen && (
+        <Modal title="战斗伤害统计与阶段落盘追溯" onClose={() => setCombatOpen(false)}>
+          <div className="zg-diag-body">
+            <section className="zg-diag-sec">
+              <div className="zg-panel-head">
+                <h4>阶段档案管理（独立落盘于 zhuagui_combat_sessions/）</h4>
+                <div className="zg-task-btns">
+                  <button type="button" className="btn sm" onClick={() => void zg.appendDemoCombatEvents()}>
+                    生成模拟样本
+                  </button>
+                  <button type="button" className="btn sm" onClick={() => void zg.startNewCombatSession(true)}>
+                    归档并开启新阶段
+                  </button>
+                  {zhuagui.available && (
+                    <button type="button" className="btn sm" onClick={() => void zhuagui.openCombatSessionsDir()}>
+                      打开落盘目录
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="zg-inline-controls">
+                <select
+                  value={zg.inspectedSession?.sessionId ?? ""}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    if (!id) zg.clearInspectedSession();
+                    else void zg.loadHistoricalCombatSession(id);
+                  }}
+                >
+                  <option value="">
+                    当前进行中阶段（{zg.combatSession.events.length} 条 · {zg.combatSession.sessionId}）
+                  </option>
+                  {zg.combatSessionList.map((s) => (
+                    <option key={s.sessionId} value={s.sessionId}>
+                      {new Date(s.startedAt).toLocaleString("zh-CN")} · {s.eventCount}跳 · {s.unitCount}单位 ({s.fileName})
+                    </option>
+                  ))}
+                </select>
+                {zg.inspectedSession && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => void zg.deleteHistoricalCombatSession(zg.inspectedSession!.sessionId)}
+                  >
+                    删除此历史文件
+                  </button>
+                )}
+              </div>
+              <div className="muted small">
+                阶段 ID：{viewedCombatSession.sessionId} · 状态：{viewedCombatSession.status === "archived" ? "已归档" : "进行中"} ·
+                有效样本：{viewedCombatSession.events.length} 条 · 防串台拒识：{viewedCombatSession.rejectedCount} 次
+              </div>
+            </section>
+
+            {viewedCombatUnits.length === 0 ? (
+              <div className="muted small">
+                当前阶段暂无伤害数据。可开启顶部「伤害统计」在悬浮窗实时查看，或点击「生成模拟样本」预览各怪物抗性对比与分布图。
+              </div>
+            ) : (
+              viewedCombatUnits.map((u) => (
+                <section key={u.unitId} className="zg-diag-sec">
+                  <div className="zg-panel-head">
+                    <h4>
+                      {u.role === "char" ? "角色" : "召唤兽"} · {u.displayName}
+                      {u.sectOrSpecies ? `（${u.sectOrSpecies}）` : ""}
+                    </h4>
+                    <span className="muted small">
+                      点选均 {u.primaryAvg ?? "-"}（{u.primaryMin ?? "-"}~{u.primaryMax ?? "-"}） ·
+                      副秒均 {u.splashAvg ?? "-"}（{u.splashMin ?? "-"}~{u.splashMax ?? "-"}） ·
+                      暴击 {u.critCount}/{u.totalHits}（{u.critRatePct}%）
+                    </span>
+                  </div>
+                  {u.lowResWarning && (
+                    <div className="small" style={{ color: "var(--red-dark)" }}>
+                      ⚠ 抗性异常提示：{u.lowResWarning}
+                    </div>
+                  )}
+                  <ZhuaguiDamageChart unit={u} theme="light" height={96} />
+                  {u.byArchetype.length > 0 && (
+                    <div className="zg-table-wrap">
+                      <table className="zg-table">
+                        <thead>
+                          <tr>
+                            <th>目标怪物</th>
+                            <th>命中/闪避</th>
+                            <th>点选均伤</th>
+                            <th>副秒均伤</th>
+                            <th>暴击率</th>
+                            <th>抗性评估</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {u.byArchetype.map((a) => (
+                            <tr key={a.archetype}>
+                              <td>{a.name}</td>
+                              <td>
+                                {a.samples} / {a.missCount}
+                              </td>
+                              <td>{a.avgPrimary ?? "-"}</td>
+                              <td>{a.avgSplash ?? "-"}</td>
+                              <td>{a.critRatePct}%</td>
+                              <td>{a.resistanceFlag === "low" ? "偏低（高抗性）" : "正常"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              ))
+            )}
           </div>
         </Modal>
       )}

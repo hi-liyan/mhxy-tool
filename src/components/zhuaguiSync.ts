@@ -7,6 +7,7 @@ import {
   type GhostKind,
   type ZhuaguiMapId,
 } from "./zhuaguiData";
+import type { OverlayCombatStatsSummary } from "./zhuaguiCombatSession";
 
 export const ZHUAGUI_EV = {
   /** 主窗口 → zhuagui-pad：推送当前任务与统计快照 */
@@ -76,6 +77,8 @@ export interface ZhuaguiPrefs {
   gpuAdapterIndex: number | null;
   /** 是否允许慢线云 AI 异步分析战斗帧以沉淀角色/召唤兽先验档案 */
   combatAutoProfile: boolean;
+  /** 是否开启悬浮窗战斗伤害统计（开启后悬浮窗底部粘连展开伤害统计卡片并阶段落盘） */
+  combatStatsEnabled: boolean;
 }
 
 export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
@@ -94,6 +97,7 @@ export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
   gpuEnabled: true,
   gpuAdapterIndex: null,
   combatAutoProfile: false,
+  combatStatsEnabled: false,
 };
 
 export interface ZhuaguiOverlayPayload {
@@ -106,6 +110,7 @@ export interface ZhuaguiOverlayPayload {
   hourCount: number;
   lastEntry: ZhuaguiLogEntry | null;
   statusText: string;
+  combatStats?: OverlayCombatStatsSummary;
 }
 
 const PREFS_KEY = "xuanzhi-zhuagui-prefs";
@@ -200,6 +205,7 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
           ? p.gpuAdapterIndex
           : null,
       combatAutoProfile: p.combatAutoProfile === true,
+      combatStatsEnabled: p.combatStatsEnabled === true,
     };
   } catch {
     return DEFAULT_ZHUAGUI_PREFS;

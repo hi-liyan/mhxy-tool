@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { zhuagui } from "../storage";
+import { ZhuaguiDamageChart } from "./ZhuaguiDamageChart";
 import {
   DEFAULT_MOON_MAPS,
   GHOST_ARCHETYPES,
@@ -34,18 +35,21 @@ const EMPTY_PAYLOAD: ZhuaguiOverlayPayload = {
   statusText: "待命",
 };
 
+type UnitFilter = "all" | "char" | "pet";
+
 /**
  * 独立置顶抓鬼悬浮窗（label: "zhuagui-pad"）。
- * 方案 C · 灵动胶囊（玄墨琉璃配色）：
- * - 待命无任务时自动收束为迷你悬浮胶囊（~256×44），不遮挡游戏画面；
- * - 接到任务后自动展开为深色烟熏半透玻璃面板并展示真实比例地图；
- * - 使用纯透明窗壳 + 细腻静态磨砂噪点 CSS，彻底消除 Win11 WebView2 拖拽闪烁与白边撕裂。
+ * - 未开启伤害统计且无任务时自动收束为迷你悬浮胶囊；
+ * - 开启伤害统计后，在透明单窗壳底部粘连展开独立的玄墨琉璃伤害统计面板，零多窗拖拽撕裂。
  */
 export function ZhuaguiOverlay() {
   const [payload, setPayload] = useState<ZhuaguiOverlayPayload>(EMPTY_PAYLOAD);
   const [viewportH, setViewportH] = useState(() => window.innerHeight || 368);
   const [viewportW, setViewportW] = useState(() => window.innerWidth || 320);
   const [pickOpenKind, setPickOpenKind] = useState<GhostKind | null>(null);
+  const [unitFilter, setUnitFilter] = useState<UnitFilter>("all");
+  const [expandedUnitId, setExpandedUnitId] = useState<string | null>(null);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
 
   const isExpandedRef = useRef(false);
   const lastSizeKeyRef = useRef("");
@@ -67,13 +71,35 @@ export function ZhuaguiOverlay() {
     [payload.smallGhost, payload.bigGhost, payload.moonMaps],
   );
 
-  const isExpanded = ranked.length > 0;
+  const combatStats = payload.combatStats;
+  const hasDamageDock = Boolean(combatStats?.enabled);
+  const hasTasks = ranked.length > 0;
+  const isExpanded = hasTasks || hasDamageDock;
   isExpandedRef.current = isExpanded;
   const isActive = payload.sharing || payload.watching;
   const showToggleBtn = isActive || payload.canToggleCapture;
-  const showFoot = isExpanded && payload.lastEntry !== null;
+  const showFoot = hasTasks && payload.lastEntry !== null;
 
-  // 在待命胶囊与展开地图面板之间自动切换真实窗口尺寸
+  const filteredUnits = useMemo(() => {
+    const units = combatStats?.units ?? [];
+    if (unitFilter === "all") return units;
+    return units.filter((u) => u.role === unitFilter);
+  }, [combatStats?.units, unitFilter]);
+
+  const activeExpandedUnit = useMemo(
+    () => filteredUnits.find((u) => u.unitId === expandedUnitId) ?? null,
+    [expandedUnitId, filteredUnits],
+  );
+
+  const estimatedDockHeight = useMemo(() => {
+    if (!hasDamageDock) return 0;
+    if (dockCollapsed) return 38;
+    const rows = Math.min(6, Math.max(1, filteredUnits.length));
+    const detailH = activeExpandedUnit ? 176 : 0;
+    return Math.min(340, 42 + rows * 34 + detailH);
+  }, [activeExpandedUnit, dockCollapsed, filteredUnits.length, hasDamageDock]);
+
+  // 在待命胶囊、地图面板与底部粘连伤害窗之间自动切换真实窗口尺寸
   useEffect(() => {
     if (!zhuagui.available) return;
     const target = !isExpanded
@@ -82,16 +108,26 @@ export function ZhuaguiOverlay() {
         : ZHUAGUI_OVERLAY_PILL_SIZE
       : (() => {
           const saved = loadSavedZhuaguiOverlaySize();
-          return ranked.length === 2 && saved.height < 440
-            ? { width: saved.width, height: 440 }
-            : saved;
+          const minW = hasDamageDock ? Math.max(saved.width, 336) : saved.width;
+          if (!hasTasks && hasDamageDock) {
+            return {
+              width: minW,
+              height: dockCollapsed ? 90 : Math.max(260, Math.min(480, 56 + estimatedDockHeight)),
+            };
+          }
+          const baseMinH = ranked.length === 2 ? 440 : 320;
+          const wantedH = baseMinH + (hasDamageDock ? estimatedDockHeight : 0);
+          return {
+            width: minW,
+            height: Math.max(saved.height, Math.min(760, wantedH)),
+          };
         })();
-    const key = `${isExpanded ? ranked.length : 0}:${target.width}x${target.height}`;
+    const key = `${hasTasks ? ranked.length : 0}:${hasDamageDock ? (dockCollapsed ? 1 : 2) : 0}:${target.width}x${target.height}`;
     if (key === lastSizeKeyRef.current) return;
     lastSizeKeyRef.current = key;
     suppressSaveUntilRef.current = Date.now() + 450;
     void zhuagui.resizeOverlay(target).catch(() => {});
-  }, [isExpanded, ranked.length, showToggleBtn]);
+  }, [dockCollapsed, estimatedDockHeight, hasDamageDock, hasTasks, isExpanded, ranked.length, showToggleBtn]);
 
   // 仅在展开态且非程序自动调尺寸期间，持久化用户手动调整的面板尺寸
   useEffect(() => {
@@ -115,11 +151,12 @@ export function ZhuaguiOverlay() {
   }, []);
 
   const mapMaxHeight = useMemo(() => {
-    if (!isExpanded) return 0;
+    if (!hasTasks) return 0;
     const charsPerLine = Math.max(16, Math.floor((viewportW - 32) / 11));
     const headH = 38;
     const bodyPad = 14;
     const footH = showFoot ? 20 : 0;
+    const dockReserve = hasDamageDock ? estimatedDockHeight + 6 : 0;
     const panesChrome = ranked.reduce((sum, item, idx) => {
       const hasLore = item.task.archetype === "unknown" && Boolean(item.task.ghostName);
       const infoText =
@@ -133,9 +170,9 @@ export function ZhuaguiOverlay() {
       const pickerH = pickOpenKind === item.task.kind ? (item.task.kind === "small" ? 56 : 34) : 0;
       return sum + 32 + pickerH + stratH + (idx > 0 ? 8 : 0);
     }, 0);
-    const usable = Math.max(88, viewportH - headH - bodyPad - footH - panesChrome);
+    const usable = Math.max(88, viewportH - headH - bodyPad - footH - dockReserve - panesChrome);
     return ranked.length === 2 ? Math.floor(usable / 2) : usable;
-  }, [isExpanded, pickOpenKind, ranked, showFoot, viewportH, viewportW]);
+  }, [estimatedDockHeight, hasDamageDock, hasTasks, pickOpenKind, ranked, showFoot, viewportH, viewportW]);
 
   function handleMarkDone(kind: GhostKind) {
     setPickOpenKind(null);
@@ -168,130 +205,253 @@ export function ZhuaguiOverlay() {
     }
   }
 
+  const mainShellClass = hasDamageDock
+    ? `zg-pad-main-card ${hasTasks ? "is-expanded" : "is-pill-bar"}`
+    : "zg-pad-main-flat";
+
   return (
-    <div className={`zg-pad-root ${isExpanded ? "is-expanded" : "is-pill"}`} data-tauri-drag-region="deep">
-      <header className="zg-pad-head">
-        <span className="zg-pad-status" title={payload.sharing ? "实时共享中" : payload.watching ? "目录监听中" : "待命"}>
-          <span className={isActive ? "cixin-watch-dot on" : "cixin-watch-dot zg-idle-dot"} />
-          <span>{payload.sharing ? "共享" : payload.watching ? "监听" : "待命"}</span>
-        </span>
-        {showToggleBtn && (
-          <button
-            type="button"
-            className="zg-dark-btn"
-            data-tauri-drag-region="false"
-            onClick={handleToggleCapture}
-            title={isActive ? "停止识别" : "恢复识别"}
-          >
-            {isActive ? "停" : "启"}
+    <div
+      className={`zg-pad-root ${hasDamageDock ? "has-dock" : isExpanded ? "is-expanded" : "is-pill"}`}
+      data-tauri-drag-region="deep"
+    >
+      <div className={mainShellClass} data-tauri-drag-region="deep">
+        <header className="zg-pad-head">
+          <span className="zg-pad-status" title={payload.sharing ? "实时共享中" : payload.watching ? "目录监听中" : "待命"}>
+            <span className={isActive ? "cixin-watch-dot on" : "cixin-watch-dot zg-idle-dot"} />
+            <span>{payload.sharing ? "共享" : payload.watching ? "监听" : "待命"}</span>
+          </span>
+          {showToggleBtn && (
+            <button
+              type="button"
+              className="zg-dark-btn"
+              data-tauri-drag-region="false"
+              onClick={handleToggleCapture}
+              title={isActive ? "停止识别" : "恢复识别"}
+            >
+              {isActive ? "停" : "启"}
+            </button>
+          )}
+          <span className="zg-pad-sep" aria-hidden="true" />
+          <span className="zg-pad-metric">本时 {payload.hourCount} 只</span>
+          <button type="button" className="zg-dark-btn" data-tauri-drag-region="false" onClick={handleOpenMain} title="打开主窗口">
+            主窗
           </button>
-        )}
-        <span className="zg-pad-sep" aria-hidden="true" />
-        <span className="zg-pad-metric">本时 {payload.hourCount} 只</span>
-        <button type="button" className="zg-dark-btn" data-tauri-drag-region="false" onClick={handleOpenMain} title="打开主窗口">
-          主窗
-        </button>
-        <button type="button" className="zg-dark-btn icon" data-tauri-drag-region="false" onClick={handleClose} title="关闭悬浮窗">
-          ×
-        </button>
-      </header>
+          <button type="button" className="zg-dark-btn icon" data-tauri-drag-region="false" onClick={handleClose} title="关闭悬浮窗">
+            ×
+          </button>
+        </header>
 
-      {isExpanded && (
-        <main className="zg-pad-body" data-tauri-drag-region="false">
-          {ranked.map((item) => {
-            const { task, rank } = item;
-            const map = ZHUAGUI_MAPS[task.mapId];
-            const arch = GHOST_ARCHETYPES[task.archetype];
-            const lore = getGhostLore(task.ghostName, task.kind);
-            const kindText = task.kind === "small" ? "小鬼" : "大鬼";
-            const showPicker = pickOpenKind === task.kind;
-            return (
-              <section
-                key={task.kind}
-                className={`zg-pad-map-pane ${rank === 1 && ranked.length === 2 ? "is-top" : ""} ${arch.isVariant ? "is-variant" : ""}`}
-              >
-                <div className="zg-pad-pane-bar">
-                  <span className="zg-pad-pane-title">
-                    {ranked.length === 2 ? (rank === 1 ? "① " : "② ") : ""}
-                    <b>{map.name}</b> ({task.x},{task.y})
-                    {task.ghostTitle && (
-                      <b className="zg-pad-ghost-title" title={task.ghostTitle}>
-                        {task.ghostTitle}
-                      </b>
-                    )}
-                    <span className="zg-pad-pane-meta">
-                      {kindText}
-                      {task.round !== null ? `·${task.round}环` : ""}
+        {hasTasks && (
+          <main className="zg-pad-body" data-tauri-drag-region="false">
+            {ranked.map((item) => {
+              const { task, rank } = item;
+              const map = ZHUAGUI_MAPS[task.mapId];
+              const arch = GHOST_ARCHETYPES[task.archetype];
+              const lore = getGhostLore(task.ghostName, task.kind);
+              const kindText = task.kind === "small" ? "小鬼" : "大鬼";
+              const showPicker = pickOpenKind === task.kind;
+              return (
+                <section
+                  key={task.kind}
+                  className={`zg-pad-map-pane ${rank === 1 && ranked.length === 2 ? "is-top" : ""} ${arch.isVariant ? "is-variant" : ""}`}
+                >
+                  <div className="zg-pad-pane-bar">
+                    <span className="zg-pad-pane-title">
+                      {ranked.length === 2 ? (rank === 1 ? "① " : "② ") : ""}
+                      <b>{map.name}</b> ({task.x},{task.y})
+                      {task.ghostTitle && (
+                        <b className="zg-pad-ghost-title" title={task.ghostTitle}>
+                          {task.ghostTitle}
+                        </b>
+                      )}
+                      <span className="zg-pad-pane-meta">
+                        {kindText}
+                        {task.round !== null ? `·${task.round}环` : ""}
+                      </span>
                     </span>
-                  </span>
-                  <button
-                    type="button"
-                    className={`zg-dark-arch tone-${arch.tone}`}
-                    onClick={() => setPickOpenKind(showPicker ? null : task.kind)}
-                    title="点击切换主怪造型"
-                  >
-                    {arch.name}
-                  </button>
-                  <button
-                    type="button"
-                    className="zg-dark-btn done"
-                    onClick={() => handleMarkDone(task.kind)}
-                    title="标记已抓"
-                  >
-                    ✓
-                  </button>
-                </div>
-
-                {showPicker && (
-                  <div className="zg-pad-arch-picker">
-                    {getQuickPickArchetypes(task.kind).map((g) => (
-                      <button
-                        key={g.id}
-                        type="button"
-                        className={`zg-dark-pill ${task.archetype === g.id ? "on" : ""}`}
-                        onClick={() => handlePickArchetype(task.kind, g.id)}
-                      >
-                        {g.name}
-                      </button>
-                    ))}
+                    <button
+                      type="button"
+                      className={`zg-dark-arch tone-${arch.tone}`}
+                      onClick={() => setPickOpenKind(showPicker ? null : task.kind)}
+                      title="点击切换主怪造型"
+                    >
+                      {arch.name}
+                    </button>
+                    <button
+                      type="button"
+                      className="zg-dark-btn done"
+                      onClick={() => handleMarkDone(task.kind)}
+                      title="标记已抓"
+                    >
+                      ✓
+                    </button>
                   </div>
-                )}
 
-                <div className="zg-pad-map-frame">
-                  <ZhuaguiMapCanvas
-                    map={map}
-                    x={task.x}
-                    y={task.y}
-                    mode={task.coordRefined ? "pin" : "range"}
-                    compact
-                    maxHeight={mapMaxHeight}
-                  />
-                </div>
-
-                {task.archetype !== "unknown" ? (
-                  <div className="zg-pad-strat">
-                    {arch.strategy}
-                    {task.ghostTitle && <span className="zg-pad-strat-name"> · {task.ghostTitle}</span>}
-                  </div>
-                ) : (
-                  lore && (
-                    <div className="zg-pad-strat">
-                      <b className="zg-pad-ghost-title-inline">{task.ghostTitle ?? lore.name}</b> · {lore.summary}
+                  {showPicker && (
+                    <div className="zg-pad-arch-picker">
+                      {getQuickPickArchetypes(task.kind).map((g) => (
+                        <button
+                          key={g.id}
+                          type="button"
+                          className={`zg-dark-pill ${task.archetype === g.id ? "on" : ""}`}
+                          onClick={() => handlePickArchetype(task.kind, g.id)}
+                        >
+                          {g.name}
+                        </button>
+                      ))}
                     </div>
-                  )
-                )}
-              </section>
-            );
-          })}
-        </main>
-      )}
+                  )}
 
-      {showFoot && payload.lastEntry && (
-        <footer className="zg-pad-foot" data-tauri-drag-region="false">
-          最近：{payload.lastEntry.kind === "small" ? "小鬼" : "大鬼"} ·{" "}
-          {ZHUAGUI_MAPS[payload.lastEntry.mapId]?.name ?? payload.lastEntry.mapId} ·{" "}
-          {GHOST_ARCHETYPES[payload.lastEntry.archetype]?.name ?? "未识别"}（{formatDuration(payload.lastEntry.durationSec)}）
-        </footer>
+                  <div className="zg-pad-map-frame">
+                    <ZhuaguiMapCanvas
+                      map={map}
+                      x={task.x}
+                      y={task.y}
+                      mode={task.coordRefined ? "pin" : "range"}
+                      compact
+                      maxHeight={mapMaxHeight}
+                    />
+                  </div>
+
+                  {task.archetype !== "unknown" ? (
+                    <div className="zg-pad-strat">
+                      {arch.strategy}
+                      {task.ghostTitle && <span className="zg-pad-strat-name"> · {task.ghostTitle}</span>}
+                    </div>
+                  ) : (
+                    lore && (
+                      <div className="zg-pad-strat">
+                        <b className="zg-pad-ghost-title-inline">{task.ghostTitle ?? lore.name}</b> · {lore.summary}
+                      </div>
+                    )
+                  )}
+                </section>
+              );
+            })}
+          </main>
+        )}
+
+        {showFoot && payload.lastEntry && (
+          <footer className="zg-pad-foot" data-tauri-drag-region="false">
+            最近：{payload.lastEntry.kind === "small" ? "小鬼" : "大鬼"} ·{" "}
+            {ZHUAGUI_MAPS[payload.lastEntry.mapId]?.name ?? payload.lastEntry.mapId} ·{" "}
+            {GHOST_ARCHETYPES[payload.lastEntry.archetype]?.name ?? "未识别"}（{formatDuration(payload.lastEntry.durationSec)}）
+          </footer>
+        )}
+      </div>
+
+      {/* 底部粘连伤害统计面板（同透明窗壳下挂，零双窗拖拽滞后） */}
+      {hasDamageDock && combatStats && (
+        <section className="zg-pad-damage-dock" data-tauri-drag-region="false">
+          <div className="zg-pad-dock-head">
+            <span className="zg-pad-dock-title">
+              伤害统计
+              <span className="zg-pad-dock-count"> · {combatStats.totalEvents}跳</span>
+              {combatStats.rejectedCount > 0 && (
+                <span className="zg-pad-dock-rej" title="防串台门控已拦截的模糊帧数">
+                  （拒{combatStats.rejectedCount}）
+                </span>
+              )}
+            </span>
+            <div className="zg-pad-dock-actions">
+              {!dockCollapsed && (
+                <div className="zg-pad-dock-filters">
+                  {(
+                    [
+                      ["all", "全"],
+                      ["char", "人"],
+                      ["pet", "宠"],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className={`zg-dark-filter ${unitFilter === k ? "on" : ""}`}
+                      onClick={() => setUnitFilter(k)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
+                className="zg-dark-btn"
+                onClick={() => setDockCollapsed((c) => !c)}
+                title={dockCollapsed ? "展开伤害统计" : "收起伤害统计"}
+              >
+                {dockCollapsed ? "展开" : "收起"}
+              </button>
+            </div>
+          </div>
+
+          {!dockCollapsed && (
+            <div className="zg-pad-dock-body">
+              {filteredUnits.length === 0 ? (
+                <div className="zg-pad-dock-empty">
+                  暂无统计样本（进入战斗或可在主窗「伤害统计」生成模拟数据预览）
+                </div>
+              ) : (
+                <div className="zg-pad-unit-list">
+                  {filteredUnits.map((u) => {
+                    const isOpen = activeExpandedUnit?.unitId === u.unitId;
+                    return (
+                      <div key={u.unitId} className={`zg-pad-unit-item ${isOpen ? "is-open" : ""}`}>
+                        <button
+                          type="button"
+                          className="zg-pad-unit-row"
+                          onClick={() => setExpandedUnitId(isOpen ? null : u.unitId)}
+                          title="点击查看最值、怪物抗性与分布图"
+                        >
+                          <span className={`zg-unit-role ${u.role}`}>{u.role === "char" ? "人" : "宠"}</span>
+                          <span className="zg-unit-name">
+                            {u.displayName}
+                            {u.lowResWarning && <span className="zg-unit-warn-dot" title={u.lowResWarning}>!</span>}
+                          </span>
+                          <span className="zg-unit-dmg">
+                            点{u.primaryAvg ?? "-"} · 副{u.splashAvg ?? "-"}
+                          </span>
+                          <span className="zg-unit-crit">
+                            暴{u.critCount}/{u.totalHits} ({u.critRatePct}%)
+                          </span>
+                        </button>
+
+                        {isOpen && (
+                          <div className="zg-pad-unit-detail">
+                            <div className="zg-unit-minmax">
+                              <span>
+                                点选 {u.primaryMin ?? "-"}~{u.primaryMax ?? "-"}
+                              </span>
+                              <span>
+                                副秒 {u.splashMin ?? "-"}~{u.splashMax ?? "-"}
+                              </span>
+                              {u.comboCount > 0 && <span>连击 {u.comboCount}次</span>}
+                            </div>
+                            {u.lowResWarning && <div className="zg-unit-res-alert">⚠ {u.lowResWarning}</div>}
+                            {u.byArchetype.length > 0 && (
+                              <div className="zg-unit-arch-chips">
+                                {u.byArchetype.slice(0, 5).map((a) => (
+                                  <span
+                                    key={a.archetype}
+                                    className={`zg-unit-arch-chip ${a.resistanceFlag === "low" ? "is-low" : ""}`}
+                                  >
+                                    {a.name} {a.avgPrimary ?? a.avgAll}
+                                    {a.resistanceFlag === "low" ? "(低)" : ""}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <ZhuaguiDamageChart unit={u} theme="dark" height={84} />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check as checkPluginUpdate, type Update } from "@tauri-apps/plugin-updater";
+import type { CombatSessionListItem } from "./components/zhuaguiCombatSession";
 import type {
   InstalledModelStatus,
   RuntimeModelsStatus,
@@ -823,6 +824,7 @@ const ZHUAGUI_OCR_PROFILE_LS_KEY = "xuanzhi-zhuagui-ocr-profile";
 const ZHUAGUI_PET_STATS_LS_KEY = "xuanzhi-zhuagui-pet-stats";
 const ZHUAGUI_TEMPLATES_LS_KEY = "xuanzhi-zhuagui-templates";
 const ZHUAGUI_COMBAT_PROFILES_LS_KEY = "xuanzhi-zhuagui-combat-profiles";
+const ZHUAGUI_COMBAT_SESSIONS_LS_KEY = "xuanzhi-zhuagui-combat-sessions";
 
 export interface ZhuaguiSamplesStats {
   count: number;
@@ -991,6 +993,79 @@ export const zhuagui = {
       return;
     }
     return invoke<void>("zhuagui_save_combat_profiles", { json });
+  },
+  saveCombatSession: async (sessionId: string, json: string): Promise<string> => {
+    if (!inTauri) {
+      try {
+        const raw = localStorage.getItem(ZHUAGUI_COMBAT_SESSIONS_LS_KEY);
+        const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+        map[sessionId] = json;
+        localStorage.setItem(ZHUAGUI_COMBAT_SESSIONS_LS_KEY, JSON.stringify(map));
+      } catch {
+        // 忽略预览存储上限
+      }
+      return `localStorage/${sessionId}.json`;
+    }
+    return invoke<string>("zhuagui_save_combat_session", { sessionId, json });
+  },
+  listCombatSessions: async (): Promise<CombatSessionListItem[]> => {
+    if (!inTauri) {
+      try {
+        const raw = localStorage.getItem(ZHUAGUI_COMBAT_SESSIONS_LS_KEY);
+        if (!raw) return [];
+        const map = JSON.parse(raw) as Record<string, string>;
+        return Object.entries(map)
+          .map(([sessionId, txt]) => {
+            const v = JSON.parse(txt) as {
+              startedAt?: number;
+              endedAt?: number | null;
+              status?: string;
+              ghostCount?: number;
+              events?: { unitId?: string }[];
+            };
+            const events = Array.isArray(v.events) ? v.events : [];
+            const units = new Set(events.map((e) => e.unitId).filter(Boolean));
+            return {
+              sessionId,
+              startedAt: v.startedAt ?? 0,
+              endedAt: v.endedAt ?? null,
+              status: v.status ?? "active",
+              eventCount: events.length,
+              unitCount: units.size,
+              ghostCount: v.ghostCount ?? 0,
+              fileName: `${sessionId}.json`,
+              bytes: txt.length,
+            };
+          })
+          .sort((a, b) => b.startedAt - a.startedAt);
+      } catch {
+        return [];
+      }
+    }
+    return invoke<CombatSessionListItem[]>("zhuagui_list_combat_sessions");
+  },
+  loadCombatSession: async (sessionId: string): Promise<string> => {
+    if (!inTauri) {
+      const raw = localStorage.getItem(ZHUAGUI_COMBAT_SESSIONS_LS_KEY);
+      const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+      if (!map[sessionId]) throw new Error("本地预览中找不到该阶段记录");
+      return map[sessionId];
+    }
+    return invoke<string>("zhuagui_load_combat_session", { sessionId });
+  },
+  deleteCombatSession: async (sessionId: string): Promise<void> => {
+    if (!inTauri) {
+      const raw = localStorage.getItem(ZHUAGUI_COMBAT_SESSIONS_LS_KEY);
+      const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+      delete map[sessionId];
+      localStorage.setItem(ZHUAGUI_COMBAT_SESSIONS_LS_KEY, JSON.stringify(map));
+      return;
+    }
+    return invoke<void>("zhuagui_delete_combat_session", { sessionId });
+  },
+  openCombatSessionsDir: async (): Promise<void> => {
+    requireTauri("打开战斗统计目录");
+    return invoke<void>("zhuagui_open_combat_sessions_dir");
   },
   detectHardware: async (): Promise<SystemHardwareInfo | null> => {
     if (!inTauri) return null;

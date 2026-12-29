@@ -79,6 +79,16 @@ import {
   type CombatProfilesStore,
 } from "./zhuaguiCombatProfile";
 import {
+  buildOverlayCombatStatsSummary,
+  createEmptyCombatSession,
+  generateDemoCombatEvents,
+  normalizeCombatSessionFile,
+  type CombatDamageEvent,
+  type CombatSessionListItem,
+  type CombatStatsSessionFile,
+  type OverlayCombatStatsSummary,
+} from "./zhuaguiCombatSession";
+import {
   agrees,
   comparable,
   expandPanel,
@@ -180,6 +190,10 @@ export interface ZhuaguiContextValue {
   perfWarning: string | null;
   combatProfiles: CombatProfilesStore;
   partyProfileBusy: boolean;
+  combatSession: CombatStatsSessionFile;
+  combatStatsSummary: OverlayCombatStatsSummary;
+  combatSessionList: CombatSessionListItem[];
+  inspectedSession: CombatStatsSessionFile | null;
   overlayOpen: boolean;
   watching: boolean;
   sharing: boolean;
@@ -226,6 +240,14 @@ export interface ZhuaguiContextValue {
   unloadModelsNow: () => Promise<void>;
   profileCombatPartyManual: () => Promise<void>;
   clearCombatProfiles: () => Promise<void>;
+  toggleCombatStats: () => Promise<void>;
+  recordObservedCombatEvent: (ev: Omit<CombatDamageEvent, "id" | "ts">) => void;
+  appendDemoCombatEvents: () => Promise<void>;
+  startNewCombatSession: (archiveCurrent?: boolean) => Promise<void>;
+  loadHistoricalCombatSession: (sessionId: string) => Promise<void>;
+  deleteHistoricalCombatSession: (sessionId: string) => Promise<void>;
+  refreshCombatSessionList: () => Promise<void>;
+  clearInspectedSession: () => void;
   reviewCurrentPanel: (manual: boolean) => Promise<void>;
   locateCurrentPanelWithAi: (manual: boolean) => Promise<void>;
   saveManualPanelRect: (rect: PanelRect) => void;
@@ -262,6 +284,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const [samplesStats, setSamplesStats] = useState<ZhuaguiSamplesStats>({ count: 0, totalBytes: 0, dir: "" });
   const [monsterTemplates, setMonsterTemplates] = useState<MonsterTemplateStore>(EMPTY_MONSTER_TEMPLATES);
   const [combatProfiles, setCombatProfiles] = useState<CombatProfilesStore>(EMPTY_COMBAT_PROFILES);
+  const [combatSession, setCombatSession] = useState<CombatStatsSessionFile>(() => createEmptyCombatSession());
+  const [combatSessionList, setCombatSessionList] = useState<CombatSessionListItem[]>([]);
+  const [inspectedSession, setInspectedSession] = useState<CombatStatsSessionFile | null>(null);
   const [lastAutoSettled, setLastAutoSettled] = useState<AutoSettleUndoNotice | null>(null);
   const [combatBusy, setCombatBusy] = useState(false);
   const [partyProfileBusy, setPartyProfileBusy] = useState(false);
@@ -307,6 +332,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   templatesRef.current = monsterTemplates;
   const combatProfilesRef = useRef<CombatProfilesStore>(EMPTY_COMBAT_PROFILES);
   combatProfilesRef.current = combatProfiles;
+  const combatSessionRef = useRef<CombatStatsSessionFile>(combatSession);
+  combatSessionRef.current = combatSession;
+  const combatSaveTimerRef = useRef<number | null>(null);
   const hardwareRef = useRef<SystemHardwareInfo | null>(null);
   hardwareRef.current = hardwareInfo;
   const ocrLatenciesRef = useRef<number[]>([]);
@@ -452,6 +480,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         }
       } catch (e) {
         if (alive) toast(`读取战斗阵容先验档案失败：${String(e)}`, "err");
+      }
+
+      try {
+        const sessions = await zhuagui.listCombatSessions();
+        if (alive) setCombatSessionList(sessions);
+      } catch {
+        // 忽略历史统计阶段列表读取异常
       }
 
       if (zhuagui.available) {
@@ -759,6 +794,148 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const tips = useMemo(() => computeEfficiencyTips(logEntries, prefs.moonMaps), [logEntries, prefs.moonMaps]);
   const ranked = useMemo(() => rankGhostTasks(smallGhost, bigGhost, prefs.moonMaps), [smallGhost, bigGhost, prefs.moonMaps]);
   const pendingAliases = useMemo(() => getPendingAliasCandidates(ocrProfile), [ocrProfile]);
+  const combatStatsSummary = useMemo(
+    () => buildOverlayCombatStatsSummary(combatSession, prefs.combatStatsEnabled),
+    [combatSession, prefs.combatStatsEnabled],
+  );
+
+  const refreshCombatSessionList = useCallback(async () => {
+    try {
+      const list = await zhuagui.listCombatSessions();
+      setCombatSessionList(list);
+    } catch {
+      // 忽略阶段列表刷新异常
+    }
+  }, []);
+
+  const persistCombatSessionNow = useCallback(
+    async (session: CombatStatsSessionFile) => {
+      if (session.events.length === 0 && session.rejectedCount === 0) return;
+      try {
+        await zhuagui.saveCombatSession(session.sessionId, JSON.stringify(session, null, 2));
+        await refreshCombatSessionList();
+      } catch (e) {
+        toast(`保存战斗伤害阶段档案失败：${String(e)}`, "err");
+      }
+    },
+    [refreshCombatSessionList, toast],
+  );
+
+  const scheduleCombatSessionSave = useCallback(
+    (session: CombatStatsSessionFile) => {
+      if (combatSaveTimerRef.current !== null) {
+        window.clearTimeout(combatSaveTimerRef.current);
+      }
+      combatSaveTimerRef.current = window.setTimeout(() => {
+        combatSaveTimerRef.current = null;
+        void persistCombatSessionNow(combatSessionRef.current);
+      }, 2500);
+      if (session.events.length > 0 && session.events.length % 20 === 0) {
+        window.clearTimeout(combatSaveTimerRef.current);
+        combatSaveTimerRef.current = null;
+        void persistCombatSessionNow(session);
+      }
+    },
+    [persistCombatSessionNow],
+  );
+
+  const recordObservedCombatEvent = useCallback(
+    (input: Omit<CombatDamageEvent, "id" | "ts">) => {
+      const now = Date.now();
+      const ev: CombatDamageEvent = {
+        ...input,
+        id: `cd-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        ts: now,
+      };
+      setCombatSession((prev) => {
+        const next: CombatStatsSessionFile = {
+          ...prev,
+          events: [...prev.events, ev],
+        };
+        combatSessionRef.current = next;
+        scheduleCombatSessionSave(next);
+        return next;
+      });
+    },
+    [scheduleCombatSessionSave],
+  );
+
+  const appendDemoCombatEvents = useCallback(async () => {
+    const accounts = dbRef.current.accounts.map((a) => ({
+      id: a.id,
+      name: a.profile?.basic.nickname?.trim() || a.name,
+      sect: a.profile?.basic.sect,
+    }));
+    const pets = dbRef.current.pets.map((p) => ({
+      id: p.id,
+      name: p.name,
+      species: p.profile.basic.species,
+    }));
+    const demoEvents = generateDemoCombatEvents(accounts, pets);
+    const next: CombatStatsSessionFile = {
+      ...combatSessionRef.current,
+      ghostCount: combatSessionRef.current.ghostCount + 5,
+      events: [...combatSessionRef.current.events, ...demoEvents],
+    };
+    combatSessionRef.current = next;
+    setCombatSession(next);
+    await persistCombatSessionNow(next);
+    toast(`已写入 ${demoEvents.length} 条抗性/点选/副秒模拟样本并落盘`);
+  }, [persistCombatSessionNow, toast]);
+
+  const startNewCombatSession = useCallback(
+    async (archiveCurrent = true) => {
+      if (combatSaveTimerRef.current !== null) {
+        window.clearTimeout(combatSaveTimerRef.current);
+        combatSaveTimerRef.current = null;
+      }
+      const cur = combatSessionRef.current;
+      if (archiveCurrent && (cur.events.length > 0 || cur.rejectedCount > 0)) {
+        const archived: CombatStatsSessionFile = {
+          ...cur,
+          endedAt: Date.now(),
+          status: "archived",
+        };
+        await persistCombatSessionNow(archived);
+      }
+      const fresh = createEmptyCombatSession();
+      combatSessionRef.current = fresh;
+      setCombatSession(fresh);
+      toast("已开启新的战斗伤害统计阶段");
+    },
+    [persistCombatSessionNow, toast],
+  );
+
+  const loadHistoricalCombatSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        const raw = await zhuagui.loadCombatSession(sessionId);
+        const parsed = normalizeCombatSessionFile(JSON.parse(raw));
+        setInspectedSession(parsed);
+      } catch (e) {
+        toast(`加载历史统计阶段失败：${String(e)}`, "err");
+      }
+    },
+    [toast],
+  );
+
+  const deleteHistoricalCombatSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        await zhuagui.deleteCombatSession(sessionId);
+        if (inspectedSession?.sessionId === sessionId) {
+          setInspectedSession(null);
+        }
+        await refreshCombatSessionList();
+        toast("已删除历史统计阶段文件");
+      } catch (e) {
+        toast(`删除历史统计阶段失败：${String(e)}`, "err");
+      }
+    },
+    [inspectedSession?.sessionId, refreshCombatSessionList, toast],
+  );
+
+  const clearInspectedSession = useCallback(() => setInspectedSession(null), []);
 
   const pushOverlay = useCallback(
     (override?: Partial<ZhuaguiOverlayPayload>) => {
@@ -780,11 +957,23 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         hourCount: stats.hourCount,
         lastEntry: logEntries[0] ?? null,
         statusText,
+        combatStats: combatStatsSummary,
         ...override,
       };
       void emitTo("zhuagui-pad", ZHUAGUI_EV.stateUpdated, payload).catch(() => {});
     },
-    [smallGhost, bigGhost, prefs.moonMaps, prefs.watchDirs.length, watching, sharing, stats.hourCount, logEntries, statusText],
+    [
+      smallGhost,
+      bigGhost,
+      prefs.moonMaps,
+      prefs.watchDirs.length,
+      watching,
+      sharing,
+      stats.hourCount,
+      logEntries,
+      statusText,
+      combatStatsSummary,
+    ],
   );
 
   useEffect(() => {
@@ -2063,6 +2252,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       setOverlayOpen(false);
     } else {
       const hasTask = Boolean(smallRef.current || bigRef.current);
+      const hasDock = prefsRef.current.combatStatsEnabled;
       const hasToggle = Boolean(
         sharingRef.current ||
           watchingRef.current ||
@@ -2072,15 +2262,29 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           lastObsSceneRef.current ||
           prefsRef.current.watchDirs.length > 0,
       );
-      const size = hasTask
-        ? loadSavedZhuaguiOverlaySize()
-        : hasToggle
-          ? ZHUAGUI_OVERLAY_PILL_WIDE_SIZE
-          : ZHUAGUI_OVERLAY_PILL_SIZE;
+      const size =
+        hasTask || hasDock
+          ? loadSavedZhuaguiOverlaySize()
+          : hasToggle
+            ? ZHUAGUI_OVERLAY_PILL_WIDE_SIZE
+            : ZHUAGUI_OVERLAY_PILL_SIZE;
       await zhuagui.openOverlay(size);
       setOverlayOpen(true);
     }
   }, [overlayOpen, toast]);
+
+  const toggleCombatStats = useCallback(async () => {
+    const nextEnabled = !prefsRef.current.combatStatsEnabled;
+    setPrefs((p) => ({ ...p, combatStatsEnabled: nextEnabled }));
+    if (nextEnabled && zhuagui.available && !overlayOpen) {
+      const saved = loadSavedZhuaguiOverlaySize();
+      await zhuagui.openOverlay({
+        width: Math.max(saved.width, 336),
+        height: Math.max(saved.height, 360),
+      });
+      setOverlayOpen(true);
+    }
+  }, [overlayOpen]);
 
   const applyManualTask = useCallback(
     (input: {
@@ -2338,6 +2542,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       perfWarning,
       combatProfiles,
       partyProfileBusy,
+      combatSession,
+      combatStatsSummary,
+      combatSessionList,
+      inspectedSession,
       overlayOpen,
       watching,
       sharing,
@@ -2376,6 +2584,14 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       unloadModelsNow,
       profileCombatPartyManual,
       clearCombatProfiles,
+      toggleCombatStats,
+      recordObservedCombatEvent,
+      appendDemoCombatEvents,
+      startNewCombatSession,
+      loadHistoricalCombatSession,
+      deleteHistoricalCombatSession,
+      refreshCombatSessionList,
+      clearInspectedSession,
       reviewCurrentPanel,
       locateCurrentPanelWithAi,
       saveManualPanelRect,
@@ -2416,6 +2632,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       perfWarning,
       combatProfiles,
       partyProfileBusy,
+      combatSession,
+      combatStatsSummary,
+      combatSessionList,
+      inspectedSession,
       overlayOpen,
       watching,
       sharing,
@@ -2451,6 +2671,14 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       unloadModelsNow,
       profileCombatPartyManual,
       clearCombatProfiles,
+      toggleCombatStats,
+      recordObservedCombatEvent,
+      appendDemoCombatEvents,
+      startNewCombatSession,
+      loadHistoricalCombatSession,
+      deleteHistoricalCombatSession,
+      refreshCombatSessionList,
+      clearInspectedSession,
       reviewCurrentPanel,
       locateCurrentPanelWithAi,
       saveManualPanelRect,

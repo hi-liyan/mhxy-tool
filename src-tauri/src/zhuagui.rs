@@ -26,6 +26,8 @@ const OCR_PROFILE_FILE: &str = "zhuagui_ocr_profile.json";
 const PET_STATS_FILE: &str = "zhuagui_pet_stats.json";
 const MONSTER_TEMPLATES_FILE: &str = "zhuagui_monster_templates.json";
 const COMBAT_PROFILES_FILE: &str = "zhuagui_combat_profiles.json";
+const COMBAT_SESSIONS_DIR: &str = "zhuagui_combat_sessions";
+const COMBAT_SESSIONS_MAX_FILES: usize = 100;
 const EVENTS_FILE: &str = "zhuagui_events.jsonl";
 const EVENTS_MAX_BYTES: u64 = 20 * 1024 * 1024;
 const EVENTS_MAX_ARCHIVES: usize = 5;
@@ -250,6 +252,183 @@ pub fn zhuagui_save_combat_profiles(app: AppHandle, json: String) -> Result<(), 
     let _g = io_guard();
     let path = crate::data_dir(&app)?.join(COMBAT_PROFILES_FILE);
     write_json_atomic(&path, &json, "抓鬼战斗单位先验档案")
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CombatSessionListItem {
+    pub session_id: String,
+    pub started_at: u64,
+    pub ended_at: Option<u64>,
+    pub status: String,
+    pub event_count: usize,
+    pub unit_count: usize,
+    pub ghost_count: usize,
+    pub file_name: String,
+    pub bytes: u64,
+}
+
+fn sanitize_session_id(id: &str) -> Result<String, String> {
+    let safe: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    if safe.is_empty() || safe != id {
+        return Err("无效的统计阶段 ID".into());
+    }
+    Ok(safe)
+}
+
+fn prune_combat_sessions(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::path::PathBuf, std::time::SystemTime)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.extension().and_then(|s| s.to_str()) != Some("json") {
+                return None;
+            }
+            let mtime = e
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            Some((p, mtime))
+        })
+        .collect();
+    if files.len() <= COMBAT_SESSIONS_MAX_FILES {
+        return;
+    }
+    files.sort_by_key(|item| item.1);
+    let drop_cnt = files.len() - COMBAT_SESSIONS_MAX_FILES;
+    for (p, _) in files.into_iter().take(drop_cnt) {
+        let _ = fs::remove_file(p);
+    }
+}
+
+/// 原子保存单次战斗伤害统计阶段文件到 `zhuagui_combat_sessions/<session_id>.json`。
+#[tauri::command]
+pub fn zhuagui_save_combat_session(
+    app: AppHandle,
+    session_id: String,
+    json: String,
+) -> Result<String, String> {
+    let _g = io_guard();
+    let safe = sanitize_session_id(&session_id)?;
+    let dir = crate::data_dir(&app)?.join(COMBAT_SESSIONS_DIR);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建战斗统计目录失败: {e}"))?;
+    let file_name = format!("{safe}.json");
+    let path = dir.join(&file_name);
+    write_json_atomic(&path, &json, "战斗伤害阶段档案")?;
+    prune_combat_sessions(&dir);
+    Ok(format!("{COMBAT_SESSIONS_DIR}/{file_name}"))
+}
+
+/// 列出历史战斗伤害统计阶段摘要（按开始时间倒序）。
+#[tauri::command]
+pub fn zhuagui_list_combat_sessions(app: AppHandle) -> Result<Vec<CombatSessionListItem>, String> {
+    let dir = crate::data_dir(&app)?.join(COMBAT_SESSIONS_DIR);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut list = Vec::new();
+    for entry in fs::read_dir(&dir)
+        .map_err(|e| format!("读取战斗统计目录失败: {e}"))?
+        .flatten()
+    {
+        let p = entry.path();
+        if !p.is_file() || p.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let Ok(text) = fs::read_to_string(&p) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let session_id = val
+            .get("sessionId")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if session_id.is_empty() {
+            continue;
+        }
+        let started_at = val.get("startedAt").and_then(|v| v.as_u64()).unwrap_or(0);
+        let ended_at = val.get("endedAt").and_then(|v| v.as_u64());
+        let status = val
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("active")
+            .to_string();
+        let ghost_count = val.get("ghostCount").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let events = val.get("events").and_then(|v| v.as_array());
+        let event_count = events.map(|a| a.len()).unwrap_or(0);
+        let mut units = std::collections::HashSet::new();
+        if let Some(arr) = events {
+            for ev in arr {
+                if let Some(uid) = ev.get("unitId").and_then(|v| v.as_str()) {
+                    units.insert(uid.to_string());
+                }
+            }
+        }
+        let file_name = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_string();
+        list.push(CombatSessionListItem {
+            session_id,
+            started_at,
+            ended_at,
+            status,
+            event_count,
+            unit_count: units.len(),
+            ghost_count,
+            file_name,
+            bytes: meta.len(),
+        });
+    }
+    list.sort_by_key(|a| std::cmp::Reverse(a.started_at));
+    Ok(list)
+}
+
+/// 读取指定战斗伤害统计阶段文件。
+#[tauri::command]
+pub fn zhuagui_load_combat_session(app: AppHandle, session_id: String) -> Result<String, String> {
+    let safe = sanitize_session_id(&session_id)?;
+    let path = crate::data_dir(&app)?
+        .join(COMBAT_SESSIONS_DIR)
+        .join(format!("{safe}.json"));
+    fs::read_to_string(&path).map_err(|e| format!("读取战斗统计阶段文件失败: {e}"))
+}
+
+/// 删除指定战斗伤害统计阶段文件。
+#[tauri::command]
+pub fn zhuagui_delete_combat_session(app: AppHandle, session_id: String) -> Result<(), String> {
+    let _g = io_guard();
+    let safe = sanitize_session_id(&session_id)?;
+    let path = crate::data_dir(&app)?
+        .join(COMBAT_SESSIONS_DIR)
+        .join(format!("{safe}.json"));
+    if path.exists() {
+        fs::remove_file(&path).map_err(|e| format!("删除战斗统计阶段文件失败: {e}"))?;
+    }
+    Ok(())
+}
+
+/// 在系统文件管理器中打开战斗伤害统计落盘目录。
+#[tauri::command]
+pub fn zhuagui_open_combat_sessions_dir(app: AppHandle) -> Result<(), String> {
+    let dir = crate::data_dir(&app)?.join(COMBAT_SESSIONS_DIR);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建战斗统计目录失败: {e}"))?;
+    crate::open_with_system(dir.as_os_str()).map_err(|e| format!("打开战斗统计目录失败: {e}"))
 }
 
 /// 追加写入一条全量诊断事件到 `zhuagui_events.jsonl`（单文件达 20MB 自动滚动）。
@@ -519,5 +698,15 @@ mod tests {
         assert!(lines[0].contains("ocr_attempt"));
         assert!(lines[1].contains("user_flag_bad"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn combat_session_id_and_pruning_work() {
+        assert_eq!(
+            sanitize_session_id("cs_20261229_145000_ab1").unwrap(),
+            "cs_20261229_145000_ab1"
+        );
+        assert!(sanitize_session_id("../bad").is_err());
+        assert!(sanitize_session_id("").is_err());
     }
 }

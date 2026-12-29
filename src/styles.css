@@ -8741,6 +8741,369 @@ html.is-zg-glass #root {
 .zg-pad-root.is-expanded {
   border-radius: 14px;
 }
+.zg-pad-root.has-dock {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  gap: 6px;
+}
+.zg-pad-root.has-dock::before {
+  display: none;
+}
+.zg-pad-main-flat {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.zg-pad-main-card,
+.zg-pad-damage-dock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(120% 90% at 15% 0%, rgba(255, 248, 236, 0.08) 0%, transparent 55%),
+    linear-gradient(160deg, rgba(32, 30, 28, 0.88) 0%, rgba(21, 19, 18, 0.85) 100%);
+  color: var(--zg-ink-light);
+  border: 1px solid var(--zg-dark-rim);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.zg-pad-main-card.is-expanded {
+  flex: 1;
+  min-height: 0;
+}
+.zg-pad-main-card.is-pill-bar {
+  flex-shrink: 0;
+}
+.zg-pad-main-card.is-expanded .zg-pad-head {
+  border-bottom: 1px solid var(--zg-dark-hairline);
+}
+.zg-pad-damage-dock {
+  flex-shrink: 0;
+  max-height: 360px;
+}
+.zg-pad-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px 5px 10px;
+  border-bottom: 1px solid var(--zg-dark-hairline);
+}
+.zg-pad-dock-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--zg-amber);
+  white-space: nowrap;
+}
+.zg-pad-dock-count,
+.zg-pad-dock-rej {
+  font-weight: 400;
+  color: var(--zg-ink-muted);
+  font-size: 10.5px;
+}
+.zg-pad-dock-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.zg-pad-dock-filters {
+  display: flex;
+  gap: 3px;
+}
+.zg-dark-filter {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--zg-ink-muted);
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+.zg-dark-filter.on {
+  background: rgba(233, 210, 154, 0.22);
+  border-color: rgba(233, 210, 154, 0.45);
+  color: var(--zg-amber);
+}
+.zg-pad-dock-body {
+  overflow-y: auto;
+  padding: 6px 8px 8px;
+}
+.zg-pad-dock-empty {
+  font-size: 11px;
+  color: var(--zg-ink-muted);
+  padding: 6px 4px;
+  text-align: center;
+}
+.zg-pad-unit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.zg-pad-unit-item {
+  border: 1px solid var(--zg-dark-hairline);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+}
+.zg-pad-unit-item.is-open {
+  border-color: rgba(233, 210, 154, 0.38);
+  background: rgba(255, 255, 255, 0.07);
+}
+.zg-pad-unit-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 18px minmax(52px, 1fr) auto auto;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  background: transparent;
+  border: none;
+  color: var(--zg-ink-light);
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.zg-pad-unit-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.zg-unit-role {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+}
+.zg-unit-role.char {
+  background: rgba(217, 72, 59, 0.28);
+  color: #ffd3ce;
+}
+.zg-unit-role.pet {
+  background: rgba(233, 210, 154, 0.22);
+  color: var(--zg-amber);
+}
+.zg-unit-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.zg-unit-warn-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--zg-seal);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.zg-unit-dmg {
+  color: var(--zg-ink-light);
+  white-space: nowrap;
+  font-size: 10.5px;
+}
+.zg-unit-crit {
+  color: var(--zg-amber);
+  white-space: nowrap;
+  font-size: 10.5px;
+}
+.zg-pad-unit-detail {
+  padding: 4px 8px 8px;
+  border-top: 1px solid var(--zg-dark-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.zg-unit-minmax {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--zg-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.zg-unit-res-alert {
+  font-size: 10.5px;
+  color: #ffb8a8;
+  background: rgba(217, 72, 59, 0.18);
+  border: 1px solid rgba(217, 72, 59, 0.36);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+.zg-unit-arch-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.zg-unit-arch-chip {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--zg-ink-light);
+}
+.zg-unit-arch-chip.is-low {
+  border-color: rgba(217, 72, 59, 0.55);
+  background: rgba(217, 72, 59, 0.22);
+  color: #ffd3ce;
+}
+
+/* 阶段伤害分布图（兼顾悬浮窗深色 & 主窗口浅色宣纸） */
+.zg-dmg-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.zg-dmg-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.zg-dmg-chart-meta {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.zg-dmg-chart.is-dark .zg-dmg-chart-meta {
+  color: var(--zg-ink-muted);
+}
+.zg-dmg-chart.is-light .zg-dmg-chart-meta {
+  color: var(--muted);
+}
+.zg-dmg-chart-tabs {
+  display: flex;
+  gap: 3px;
+}
+.zg-dmg-tab {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.zg-dmg-chart.is-dark .zg-dmg-tab {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--zg-ink-muted);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+.zg-dmg-chart.is-dark .zg-dmg-tab.on {
+  background: rgba(233, 210, 154, 0.2);
+  color: var(--zg-amber);
+  border-color: rgba(233, 210, 154, 0.45);
+}
+.zg-dmg-chart.is-light .zg-dmg-tab {
+  background: var(--panel-2);
+  color: var(--muted);
+  border-color: var(--line);
+}
+.zg-dmg-chart.is-light .zg-dmg-tab.on {
+  background: var(--red);
+  color: #fff;
+  border-color: var(--red);
+}
+.zg-dmg-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.zg-dmg-chart.is-dark .zg-axis-line {
+  stroke: rgba(255, 255, 255, 0.18);
+  stroke-width: 1;
+}
+.zg-dmg-chart.is-light .zg-axis-line {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.zg-dmg-chart.is-dark .zg-axis-txt {
+  fill: rgba(243, 237, 228, 0.55);
+  font-size: 8.5px;
+}
+.zg-dmg-chart.is-light .zg-axis-txt {
+  fill: var(--muted);
+  font-size: 8.5px;
+}
+.zg-dmg-chart.is-dark .zg-bar-normal {
+  fill: #e9d29a;
+}
+.zg-dmg-chart.is-dark .zg-bar-crit {
+  fill: #d9483b;
+}
+.zg-dmg-chart.is-light .zg-bar-normal {
+  fill: var(--gold);
+}
+.zg-dmg-chart.is-light .zg-bar-crit {
+  fill: var(--red);
+}
+.zg-dmg-chart.is-dark .zg-band-iqr {
+  fill: rgba(233, 210, 154, 0.14);
+}
+.zg-dmg-chart.is-light .zg-band-iqr {
+  fill: rgba(184, 122, 0, 0.12);
+}
+.zg-dmg-chart.is-dark .zg-line-median {
+  stroke: rgba(233, 210, 154, 0.6);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+.zg-dmg-chart.is-light .zg-line-median {
+  stroke: var(--gold);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+.zg-dmg-chart.is-dark .zg-line-trend {
+  stroke: rgba(243, 237, 228, 0.35);
+  stroke-width: 1;
+}
+.zg-dmg-chart.is-light .zg-line-trend {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.zg-dmg-chart.is-dark .zg-dot-normal {
+  fill: #e9d29a;
+}
+.zg-dmg-chart.is-dark .zg-dot-crit {
+  fill: #ff695b;
+}
+.zg-dmg-chart.is-light .zg-dot-normal {
+  fill: var(--gold);
+}
+.zg-dmg-chart.is-light .zg-dot-crit {
+  fill: var(--red);
+}
+.zg-dmg-hover-tip {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.zg-dmg-chart.is-dark .zg-dmg-hover-tip {
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--zg-ink-light);
+}
+.zg-dmg-chart.is-light .zg-dmg-hover-tip {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.zg-dmg-chart-empty {
+  font-size: 11px;
+  padding: 8px 0;
+  text-align: center;
+  opacity: 0.7;
+}
 .zg-pad-head {
   display: flex;
   align-items: center;
