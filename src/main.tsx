@@ -6,6 +6,7 @@ import { CixinOverlay } from "./components/CixinOverlay";
 import { ZhuaguiOverlay } from "./components/ZhuaguiOverlay";
 import { StoreProvider } from "./store";
 import { UiProvider } from "./components/ui";
+import { ZhuaguiProvider } from "./components/ZhuaguiProvider";
 import "./styles.css";
 import { customTitlebar, platform } from "./platform";
 
@@ -43,7 +44,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       ) : (
         <StoreProvider>
           <UiProvider>
-            <App />
+            <ZhuaguiProvider>
+              <App />
+            </ZhuaguiProvider>
           </UiProvider>
         </StoreProvider>
       )}

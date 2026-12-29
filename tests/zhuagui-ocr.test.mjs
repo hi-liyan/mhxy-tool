@@ -7,8 +7,14 @@ registerHooks({
     return next(/^\.\/zhuagui(Data|Ocr|Pipeline)$/.test(specifier) ? specifier + ".ts" : specifier, context);
   },
 });
-const { normalizeOcrProfile, parseGhostOcrTasks, parseAiCalibrationResponse, shouldInvokeAiCalibration } =
-  await import("../src/components/zhuaguiOcr.ts");
+const {
+  normalizeOcrProfile,
+  parseGhostOcrTasks,
+  parseAiCalibrationResponse,
+  shouldInvokeAiCalibration,
+  learnFromCorrection,
+} = await import("../src/components/zhuaguiOcr.ts");
+const { mergeGhostTaskUpdate } = await import("../src/components/zhuaguiData.ts");
 const profile = normalizeOcrProfile(null);
 const parse = text => parseGhostOcrTasks(text, profile);
 test("保留中文及数字间的 OCR 空格容错", () => {
@@ -172,4 +178,120 @@ test("实时两帧一致才复核，任务变化、切源和连续失败使旧�
   assert.notEqual(p.generation,before);
   assert.equal(p.evidence,undefined);
   assert.ok(p.observe(e,false));
+});
+
+test("主怪库覆盖大鬼、变异小鬼、OCR 混淆字与别名学习", () => {
+  assert.equal(parse("黑无常 鬼王 吸血鬼 北俱芦洲(120,80)")[0].archetype, "xixuegui");
+  assert.equal(parse("鬼王 夜罗刹 麒麟山(90,60)")[0].archetype, "yeluosha");
+  assert.equal(parse("鬼王 炎魔伸 地狱迷言三层(60,40)")[0].archetype, "yanmoshen");
+  assert.equal(parse("钟馗 变异马面 傲来国(80,40)")[0].archetype, "variant_mamian");
+  assert.equal(parse("钟馗 变异马而 傲来国(80,40)")[0].archetype, "variant_mamian");
+  assert.equal(parse("钟馗 儡尸 长寿村(80,40)")[0].archetype, "jiangshi");
+
+  const learned = learnFromCorrection(profile, {
+    rawGhostToken: "鬼将王",
+    correctedArchetype: "guijiang",
+    correctedMapId: "dm3",
+  });
+  assert.equal(learned.ghostAliases["鬼将王"], "guijiang");
+  assert.equal(parseGhostOcrTasks("鬼王 鬼将王 地狱迷宫三层(50,50)", learned)[0].archetype, "guijiang");
+});
+
+test("坐标演进与 ±50 几何不变量：同图收敛切点位，超 ±50 重置为新任务，手工锁定不拦新鬼", () => {
+  const init = mergeGhostTaskUpdate(null, {
+    kind: "small",
+    mapId: "al",
+    x: 100,
+    y: 80,
+    round: 3,
+    archetype: "unknown",
+    source: "ocr",
+  }, 1000);
+  assert.equal(init.coordRefined, false);
+  assert.deepEqual([init.initialX, init.initialY, init.x, init.y], [100, 80, 100, 80]);
+
+  // 同图同环且在 ±50 内更新坐标 -> 自动切换为点位，保留 initial 与 acceptedAt
+  const refined = mergeGhostTaskUpdate(init, {
+    kind: "small",
+    mapId: "al",
+    x: 132,
+    y: 65,
+    round: 3,
+    archetype: "mamian",
+    source: "ocr",
+  }, 2000);
+  assert.equal(refined.coordRefined, true);
+  assert.deepEqual([refined.initialX, refined.initialY, refined.x, refined.y], [100, 80, 132, 65]);
+  assert.equal(refined.acceptedAt, 1000);
+  assert.equal(refined.archetype, "mamian");
+
+  // 即使未识别到环数，超出 initial ±50 也必须判定为新任务并重置计时与范围框
+  const newSameMap = mergeGhostTaskUpdate(refined, {
+    kind: "small",
+    mapId: "al",
+    x: 180,
+    y: 80,
+    round: null,
+    archetype: "unknown",
+    source: "ocr",
+  }, 9000);
+  assert.equal(newSameMap.coordRefined, false);
+  assert.equal(newSameMap.acceptedAt, 9000);
+  assert.deepEqual([newSameMap.initialX, newSameMap.initialY], [180, 80]);
+
+  // 手工修正坐标后，旧 OCR 帧不得回盖手工坐标或主怪；新任务（换图）自动解除锁定
+  const manual = mergeGhostTaskUpdate(null, {
+    kind: "small",
+    mapId: "al",
+    x: 100,
+    y: 80,
+    round: null,
+    archetype: "niutou",
+    source: "manual",
+  }, 1000);
+  assert.equal(mergeGhostTaskUpdate(manual, {
+    kind: "small",
+    mapId: "al",
+    x: 105,
+    y: 85,
+    round: null,
+    archetype: "mamian",
+    source: "ocr",
+  }, 2000), null);
+  // 首帧环数未知、次帧补全环数不误判为新任务
+  const withRound = mergeGhostTaskUpdate(manual, {
+    kind: "small",
+    mapId: "al",
+    x: 100,
+    y: 80,
+    round: 5,
+    archetype: "niutou",
+    source: "ocr",
+  }, 2500);
+  assert.equal(withRound.round, 5);
+  assert.equal(withRound.acceptedAt, 1000);
+  assert.equal(withRound.archetype, "niutou");
+  const autoNext = mergeGhostTaskUpdate(withRound, {
+    kind: "small",
+    mapId: "cs",
+    x: 80,
+    y: 120,
+    round: 6,
+    archetype: "unknown",
+    source: "ocr",
+  }, 3000);
+  assert.equal(autoNext.mapId, "cs");
+  assert.equal(autoNext.source, "ocr");
+});
+
+test("PanelSession 按数值比较 rect，且自动定位复用 OCR 错字表且忽略泛化鬼魂词", () => {
+  const p = new PanelSession();
+  const e1 = { key: "k", preview: "", rect: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 }, tasks: [small] };
+  const e2 = { key: "k", preview: "", rect: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 }, tasks: [small] };
+  p.begin("k", false);
+  p.observe(e1, true);
+  assert.ok(p.observe(e2, true));
+  const typoRect = locatePanel([region("鬼王", 40, 100), region("地狱迷言三层(60,40)", 40, 130)], 1000, 600);
+  assert.ok(validPanel(typoRect));
+  assert.equal(locatePanel([region("高鬼魂", 40, 100), region("野外(10,20)", 40, 130)], 1000, 600), null);
 });

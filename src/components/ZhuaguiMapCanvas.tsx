@@ -1,7 +1,5 @@
 import { useEffect, useRef } from "react";
 import { MAP_IMAGES } from "./cixinMaps";
-// 175LG 工具箱 https://cdn.175lg.com/map/ 下的 bj、d3、h1、ne、nw、qls、tg。
-// 上游扩展名为 .png，按实际 JPEG 编码保存，未重新压缩。
 import bjlzImg from "../assets/maps/bjlz.jpg";
 import dm3Img from "../assets/maps/dm3.jpg";
 import hd1Img from "../assets/maps/hd1.jpg";
@@ -11,7 +9,7 @@ import qlsImg from "../assets/maps/qls.jpg";
 import ptImg from "../assets/maps/pt.png";
 import tgImg from "../assets/maps/tg.jpg";
 import wzgImg from "../assets/maps/wzg.png";
-import { computeSearchBox, type ZhuaguiMapId, type ZhuaguiMapDef } from "./zhuaguiData";
+import { computeSearchBox, type ZhuaguiMapDef, type ZhuaguiMapId } from "./zhuaguiData";
 
 const ZHUAGUI_MAP_IMAGES: Record<ZhuaguiMapId, string> = {
   ...MAP_IMAGES,
@@ -32,19 +30,22 @@ export interface ZhuaguiMapCanvasProps {
   map: ZhuaguiMapDef;
   x: number;
   y: number;
-  /** range = 未开眼（±50 裁边范围框）；exact = 已开眼（精确图钉） */
-  mode: "range" | "exact";
+  /** range = 初始坐标（±50 裁边范围框）；pin = 更新后的精确点位 */
+  mode: "range" | "pin";
+  /** compact = 悬浮窗无边框极简模式，地图撑满可用宽度，不留外轴白边 */
   compact?: boolean;
+  /** 可选最大高度（启用等比 contain 缩放，绝不拉伸或压扁底图） */
+  maxHeight?: number;
 }
 
 const PALETTE = {
   bgReal: "#e9dec0",
   bgGrid: "#ece2c6",
   grid: "rgba(104, 78, 48, 0.16)",
-  gridReal: "rgba(255, 250, 232, 0.25)",
+  gridReal: "rgba(255, 250, 232, 0.22)",
   axis: "#7a5b3c",
   frame: "#b8873a",
-  rangeFill: "rgba(184, 50, 42, 0.20)",
+  rangeFill: "rgba(184, 50, 42, 0.22)",
   rangeStroke: "#b8322a",
   pin: "#b8322a",
   pinDark: "#7d1d15",
@@ -52,8 +53,9 @@ const PALETTE = {
   exit: "#2e7d4b",
   flag: "#a8741f",
   moon: "#3d6b99",
-  labelBg: "rgba(252, 245, 227, 0.94)",
-  labelBorder: "rgba(125, 29, 21, 0.5)",
+  labelBg: "rgba(252, 245, 227, 0.92)",
+  labelBorder: "rgba(125, 29, 21, 0.45)",
+  watermarkBg: "rgba(252, 245, 227, 0.72)",
 };
 
 function pickStep(maxVal: number): number {
@@ -64,11 +66,12 @@ function pickStep(maxVal: number): number {
 }
 
 /**
- * 抓鬼专用宣纸地图画布。
- * 与慈心渡鬼共用 12 张底图，图片加载期间显示坐标网格。
- * 支持未开眼 ±50 裁边搜索框与已开眼精确图钉切换。
+ * 抓鬼真实比例宣纸地图画布。
+ * - 严格按底图真实宽高比（naturalHeight / naturalWidth）绘制，禁止任何拉伸或压缩。
+ * - 提供 maxHeight 时采用 contain 等比缩放居中显示，绝不畸变。
+ * - compact 模式下取消外围坐标轴留白，让地图占满悬浮窗可用宽度。
  */
-export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMapCanvasProps) {
+export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false, maxHeight }: ZhuaguiMapCanvasProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -86,17 +89,31 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
     }
 
     const draw = () => {
-      const cssW = Math.max(200, Math.floor(wrap.clientWidth));
-      const padL = compact ? 24 : 28;
-      const padR = 10;
-      const padT = 10;
-      const padB = compact ? 18 : 22;
-      const innerW = Math.max(120, cssW - padL - padR);
-      const rawRatio = map.height / map.width;
-      const clampedRatio = Math.max(0.28, Math.min(compact ? 0.62 : 0.95, rawRatio));
-      const maxH = compact ? 128 : 240;
-      const minH = compact ? 78 : 112;
-      const innerH = Math.round(Math.max(minH, Math.min(maxH, innerW * clampedRatio)));
+      const availW = Math.max(120, Math.floor(wrap.clientWidth));
+      const padL = compact ? 0 : 28;
+      const padR = compact ? 0 : 8;
+      const padT = compact ? 0 : 8;
+      const padB = compact ? 0 : 20;
+
+      const hasRealMap = img.complete && img.naturalWidth > 0 && img.naturalHeight > 0;
+      const trueRatio = hasRealMap ? img.naturalHeight / img.naturalWidth : map.height / map.width;
+
+      const maxInnerW = Math.max(80, availW - padL - padR);
+      const maxInnerH = maxHeight !== undefined ? Math.max(60, maxHeight - padT - padB) : Infinity;
+
+      // 严格等比 contain：宽优先铺满，仅在超过 maxHeight 时等比缩小
+      let innerW = maxInnerW;
+      let innerH = innerW * trueRatio;
+      if (innerH > maxInnerH) {
+        innerH = maxInnerH;
+        innerW = innerH / trueRatio;
+      }
+      innerW = Math.round(innerW);
+      innerH = Math.round(innerH);
+
+      const offsetX = padL + Math.floor((maxInnerW - innerW) / 2);
+      const offsetY = padT;
+      const cssW = availW;
       const cssH = innerH + padT + padB;
 
       const dpr = window.devicePixelRatio || 1;
@@ -113,24 +130,19 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
       const toCanvas = (mx: number, my: number): [number, number] => {
         const cx = Math.max(0, Math.min(map.width, mx));
         const cy = Math.max(0, Math.min(map.height, my));
-        return [
-          padL + (cx / map.width) * innerW,
-          padT + (1 - cy / map.height) * innerH,
-        ];
+        return [offsetX + (cx / map.width) * innerW, offsetY + (1 - cy / map.height) * innerH];
       };
 
-      const hasRealMap = img.complete && img.naturalWidth > 0;
-
       ctx.fillStyle = hasRealMap ? PALETTE.bgReal : PALETTE.bgGrid;
-      ctx.fillRect(padL, padT, innerW, innerH);
+      ctx.fillRect(offsetX, offsetY, innerW, innerH);
 
       ctx.save();
       ctx.beginPath();
-      ctx.rect(padL, padT, innerW, innerH);
+      ctx.rect(offsetX, offsetY, innerW, innerH);
       ctx.clip();
 
       if (hasRealMap) {
-        ctx.drawImage(img, padL, padT, innerW, innerH);
+        ctx.drawImage(img, offsetX, offsetY, innerW, innerH);
       }
 
       // 网格线
@@ -141,32 +153,31 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
       for (let gx = stepX; gx < map.width; gx += stepX) {
         const [px] = toCanvas(gx, 0);
         ctx.beginPath();
-        ctx.moveTo(px, padT);
-        ctx.lineTo(px, padT + innerH);
+        ctx.moveTo(px, offsetY);
+        ctx.lineTo(px, offsetY + innerH);
         ctx.stroke();
       }
       for (let gy = stepY; gy < map.height; gy += stepY) {
         const [, py] = toCanvas(0, gy);
         ctx.beginPath();
-        ctx.moveTo(padL, py);
-        ctx.lineTo(padL + innerW, py);
+        ctx.moveTo(offsetX, py);
+        ctx.lineTo(offsetX + innerW, py);
         ctx.stroke();
       }
 
-      // 地标（缺底图或标注传送/月光点）
+      // 地标（主窗或无底图时绘制）
       if (!compact || !hasRealMap) {
         ctx.font = compact ? "9px sans-serif" : "10px sans-serif";
         ctx.textBaseline = "middle";
         for (const lm of map.landmarks) {
           const [lx, ly] = toCanvas(lm.x, lm.y);
-          ctx.fillStyle =
-            lm.kind === "moon" ? PALETTE.moon : lm.kind === "flag" ? PALETTE.flag : PALETTE.exit;
+          ctx.fillStyle = lm.kind === "moon" ? PALETTE.moon : lm.kind === "flag" ? PALETTE.flag : PALETTE.exit;
           ctx.beginPath();
           ctx.arc(lx, ly, compact ? 2.5 : 3.2, 0, Math.PI * 2);
           ctx.fill();
           if (!hasRealMap) {
             const tw = ctx.measureText(lm.name).width;
-            const toRight = lx + 5 + tw < padL + innerW - 2;
+            const toRight = lx + 5 + tw < offsetX + innerW - 2;
             ctx.textAlign = toRight ? "left" : "right";
             ctx.fillStyle = "rgba(61, 37, 20, 0.85)";
             ctx.fillText(lm.name, toRight ? lx + 5 : lx - 5, ly);
@@ -174,7 +185,7 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
         }
       }
 
-      // ±50 搜索范围框 或 精确图钉
+      // 范围框（初始）或 精确图钉（坐标已更新）
       const [px, py] = toCanvas(x, y);
       if (mode === "range") {
         const box = computeSearchBox(map, x, y);
@@ -189,24 +200,22 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
         ctx.strokeRect(bx1, by1, Math.max(2, bx2 - bx1), Math.max(2, by2 - by1));
         ctx.restore();
 
-        // 提示中心点
         ctx.fillStyle = PALETTE.pin;
         ctx.beginPath();
-        ctx.arc(px, py, compact ? 3.5 : 4.2, 0, Math.PI * 2);
+        ctx.arc(px, py, compact ? 3.8 : 4.4, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = PALETTE.labelBg;
         ctx.lineWidth = 1.5;
         ctx.stroke();
       } else {
-        // 精确模式：朱红描金图钉 + 光晕
         ctx.fillStyle = PALETTE.pinHalo;
         ctx.beginPath();
-        ctx.arc(px, py, compact ? 10 : 12, 0, Math.PI * 2);
+        ctx.arc(px, py, compact ? 11 : 13, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.fillStyle = PALETTE.pin;
         ctx.beginPath();
-        ctx.arc(px, py, compact ? 5 : 6, 0, Math.PI * 2);
+        ctx.arc(px, py, compact ? 5.2 : 6.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = PALETTE.labelBg;
         ctx.lineWidth = 1.8;
@@ -218,17 +227,17 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
         ctx.fill();
       }
 
-      // 坐标气泡标签
-      const label = mode === "exact" ? `精确(${x},${y})` : `(${x},${y})±50`;
+      // 坐标气泡
+      const label = mode === "pin" ? `(${x},${y})` : `(${x},${y})±50`;
       ctx.font = compact ? "bold 10px sans-serif" : "bold 11px sans-serif";
       const lw = ctx.measureText(label).width + 8;
-      const lh = compact ? 16 : 18;
+      const lh = compact ? 15 : 18;
       let lx = px + 8;
-      if (lx + lw > padL + innerW - 2) lx = px - 8 - lw;
-      if (lx < padL + 2) lx = padL + 2;
+      if (lx + lw > offsetX + innerW - 2) lx = px - 8 - lw;
+      if (lx < offsetX + 2) lx = offsetX + 2;
       let ly = py - lh - 4;
-      if (ly < padT + 2) ly = py + 8;
-      if (ly + lh > padT + innerH - 2) ly = padT + innerH - lh - 2;
+      if (ly < offsetY + 2) ly = py + 8;
+      if (ly + lh > offsetY + innerH - 2) ly = offsetY + innerH - lh - 2;
 
       ctx.fillStyle = PALETTE.labelBg;
       ctx.strokeStyle = PALETTE.labelBorder;
@@ -240,28 +249,43 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
       ctx.textBaseline = "middle";
       ctx.fillText(label, lx + 4, ly + lh / 2 + 0.5);
 
+      // compact 模式下用画布内角微水印替代外围坐标轴，腾出 100% 宽度
+      if (compact) {
+        const sizeLabel = `${map.width}×${map.height}`;
+        ctx.font = "9px sans-serif";
+        const sw = ctx.measureText(sizeLabel).width + 6;
+        ctx.fillStyle = PALETTE.watermarkBg;
+        ctx.fillRect(offsetX + innerW - sw - 2, offsetY + innerH - 13, sw, 11);
+        ctx.fillStyle = PALETTE.axis;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(sizeLabel, offsetX + innerW - 5, offsetY + innerH - 3);
+      }
+
       ctx.restore();
 
-      // 外框
-      ctx.strokeStyle = PALETTE.frame;
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(padL, padT, innerW, innerH);
+      // 细金边（仅主窗或居中有留白时）
+      if (!compact || offsetX > 0) {
+        ctx.strokeStyle = PALETTE.frame;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(offsetX, offsetY, innerW, innerH);
+      }
 
-      // 坐标轴刻度
-      ctx.fillStyle = PALETTE.axis;
-      ctx.font = compact ? "9px sans-serif" : "10px sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "top";
-      ctx.fillText("0", padL, padT + innerH + 3);
-      ctx.fillText(String(map.width), padL + innerW - 6, padT + innerH + 3);
-      ctx.textAlign = "right";
-      ctx.textBaseline = "middle";
-      ctx.fillText("0", padL - 4, padT + innerH);
-      ctx.fillText(String(map.height), padL - 4, padT + 4);
+      if (!compact) {
+        ctx.fillStyle = PALETTE.axis;
+        ctx.font = "10px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("0", offsetX, offsetY + innerH + 3);
+        ctx.fillText(String(map.width), offsetX + innerW - 8, offsetY + innerH + 3);
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText("0", offsetX - 4, offsetY + innerH);
+        ctx.fillText(String(map.height), offsetX - 4, offsetY + 4);
+      }
     };
 
     img.addEventListener("load", draw);
-
     draw();
     const ro = new ResizeObserver(draw);
     ro.observe(wrap);
@@ -269,10 +293,10 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false }: ZhuaguiMa
       img.removeEventListener("load", draw);
       ro.disconnect();
     };
-  }, [map, x, y, mode, compact]);
+  }, [map, x, y, mode, compact, maxHeight]);
 
   return (
-    <div ref={wrapRef} className="zhuagui-map-wrap" data-tauri-drag-region="false">
+    <div ref={wrapRef} className={`zhuagui-map-wrap ${compact ? "is-compact" : ""}`} data-tauri-drag-region="false">
       <canvas ref={canvasRef} />
     </div>
   );

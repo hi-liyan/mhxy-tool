@@ -4,25 +4,42 @@ import { signatureDiffRatio, type ParsedGhostResult } from "./zhuaguiOcr";
 
 export const kinds = ["small", "big"] as const;
 
+const DISMISSED_TTL_MS = 10 * 60 * 1000;
+
 export function readRows(regions: OcrRegion[]) {
   const rows = new Map<number, OcrRegion[]>();
-  for (const r of [...regions].sort((a,b) => a.row - b.row || a.bbox[0] - b.bbox[0])) {
+  for (const r of [...regions].sort((a, b) => a.row - b.row || a.bbox[0] - b.bbox[0])) {
     const row = rows.get(r.row) ?? [];
     row.push(r);
     rows.set(r.row, row);
   }
-  return [...rows.values()].map(row => row.map((r, i) => {
-    const prev = row[i - 1];
-    // 只在括号中的两组数字被独立检测且有明显间隔时补逗号。
-    const split = prev && /[（(]\d{1,3}$/.test(prev.text) && /^\d{1,3}[）)]/.test(r.text)
-      && r.bbox[0] - prev.bbox[2] > (r.bbox[3] - r.bbox[1]) * 0.2;
-    return (split ? "," : i ? " " : "") + r.text;
-  }).join("")).join("\n");
+  return [...rows.values()]
+    .map((row) =>
+      row
+        .map((r, i) => {
+          const prev = row[i - 1];
+          // 只在括号中的两组数字被独立检测且有明显间隔时补逗号。
+          const split =
+            prev &&
+            /[（(]\d{1,3}$/.test(prev.text) &&
+            /^\d{1,3}[）)]/.test(r.text) &&
+            r.bbox[0] - prev.bbox[2] > (r.bbox[3] - r.bbox[1]) * 0.2;
+          return (split ? "," : i ? " " : "") + r.text;
+        })
+        .join(""),
+    )
+    .join("\n");
 }
 
 export function complete(t: ParsedGhostResult) {
-  return !!(t.kind && t.mapId && t.x !== null && t.y !== null &&
-    ZHUAGUI_MAPS[t.mapId].ghostKinds.includes(t.kind) && t.confidence >= 0.72);
+  return !!(
+    t.kind &&
+    t.mapId &&
+    t.x !== null &&
+    t.y !== null &&
+    ZHUAGUI_MAPS[t.mapId].ghostKinds.includes(t.kind) &&
+    t.confidence >= 0.72
+  );
 }
 
 export function taskKey(t: Pick<ParsedGhostResult, "kind" | "mapId" | "x" | "y">) {
@@ -33,8 +50,8 @@ export function taskKey(t: Pick<ParsedGhostResult, "kind" | "mapId" | "x" | "y">
 export function mergePasses(first: ParsedGhostResult[], second: ParsedGhostResult[]) {
   const result: ParsedGhostResult[] = [];
   for (const kind of kinds) {
-    const a = first.find(t => t.kind === kind);
-    const b = second.find(t => t.kind === kind);
+    const a = first.find((t) => t.kind === kind);
+    const b = second.find((t) => t.kind === kind);
     if (a && b && complete(a) && complete(b) && taskKey(a) !== taskKey(b)) {
       result.push({ ...a, confidence: 0 });
     } else {
@@ -43,7 +60,7 @@ export function mergePasses(first: ParsedGhostResult[], second: ParsedGhostResul
     }
   }
   for (const t of [...first, ...second]) {
-    if (!t.kind && !result.some(r => r.mapId === t.mapId && r.x === t.x && r.y === t.y)) result.push(t);
+    if (!t.kind && !result.some((r) => r.mapId === t.mapId && r.x === t.x && r.y === t.y)) result.push(t);
   }
   return result;
 }
@@ -57,6 +74,32 @@ export class TaskTracker {
   revision = 0;
   private attempts = 0;
   private resolved = false;
+  /** 记录已抓任务的抑制时间戳，带 TTL 避免长期吞掉未来同坐标的新任务 */
+  private dismissedMap = new Map<string, number>();
+
+  dismiss(key: string, now = Date.now()) {
+    this.dismissedMap.set(key, now);
+  }
+
+  isDismissed(key: string, now = Date.now()) {
+    const at = this.dismissedMap.get(key);
+    if (at === undefined) return false;
+    if (now - at > DISMISSED_TTL_MS) {
+      this.dismissedMap.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  /** 兼容测试与调用方检查（自动过滤已过期 TTL 键） */
+  get dismissed(): Set<string> {
+    const now = Date.now();
+    for (const [k, at] of this.dismissedMap) {
+      if (now - at > DISMISSED_TTL_MS) this.dismissedMap.delete(k);
+    }
+    return new Set(this.dismissedMap.keys());
+  }
+
   requestAi() {
     if (this.resolved || this.attempts >= 2) return false;
     this.attempts++;
@@ -66,15 +109,20 @@ export class TaskTracker {
   resolveAi() {
     this.resolved = true;
   }
+
   delay = 1500;
-  dismissed = new Set<string>();
 
   skip(signature: string, now: number) {
     return now - this.checkedAt < 3000 && signatureDiffRatio(this.stableSignature, signature) < 0.006;
   }
 
   observe(tasks: ParsedGhostResult[], signature: string, live: boolean, now: number) {
-    const scene = tasks.map(t => complete(t) ? taskKey(t) : taskKey(t) + t.rawText).join("/") || signature;
+    // 清理过期抑制记录
+    for (const [k, at] of this.dismissedMap) {
+      if (now - at > DISMISSED_TTL_MS) this.dismissedMap.delete(k);
+    }
+
+    const scene = tasks.map((t) => (complete(t) ? taskKey(t) : taskKey(t) + t.rawText)).join("/") || signature;
     if (scene !== this.lastScene) {
       this.lastScene = scene;
       this.revision++;
@@ -84,20 +132,20 @@ export class TaskTracker {
     let waiting = false;
     const ready: ParsedGhostResult[] = [];
     for (const kind of kinds) {
-      const t = tasks.find(item => item.kind === kind);
+      const t = tasks.find((item) => item.kind === kind);
       const prev = this.pending.get(kind);
       this.pending.delete(kind);
       if (!t || !complete(t)) continue;
       const key = taskKey(t);
-      for (const old of this.dismissed) {
-        if (old.startsWith(kind + "|") && old !== key && prev?.key === key) this.dismissed.delete(old);
+      for (const old of [...this.dismissedMap.keys()]) {
+        if (old.startsWith(kind + "|") && old !== key && prev?.key === key) this.dismissedMap.delete(old);
       }
       if (live) this.pending.set(kind, { key, at: now });
-      if (this.dismissed.has(key)) continue;
+      if (this.isDismissed(key, now)) continue;
       if (!live || (prev?.key === key && now - prev.at < 6000)) ready.push(t);
       else waiting = true;
     }
-    const missing = !tasks.length || tasks.some(t => !complete(t));
+    const missing = !tasks.length || tasks.some((t) => !complete(t));
     this.misses = missing ? this.misses + 1 : 0;
     this.checkedAt = now;
     this.stableSignature = live && !missing && !waiting ? signature : "";

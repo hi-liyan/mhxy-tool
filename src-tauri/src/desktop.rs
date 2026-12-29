@@ -175,10 +175,10 @@ pub async fn cixin_overlay_hide(app: AppHandle) -> Res<()> {
     Ok(())
 }
 
-const ZHUAGUI_PAD_DEFAULT_W: f64 = 324.0;
-const ZHUAGUI_PAD_DEFAULT_H: f64 = 520.0;
-const ZHUAGUI_PAD_MIN_W: f64 = 296.0;
-const ZHUAGUI_PAD_MIN_H: f64 = 260.0;
+const ZHUAGUI_PAD_DEFAULT_W: f64 = 320.0;
+const ZHUAGUI_PAD_DEFAULT_H: f64 = 390.0;
+const ZHUAGUI_PAD_MIN_W: f64 = 264.0;
+const ZHUAGUI_PAD_MIN_H: f64 = 220.0;
 
 /// 打开独立的抓鬼悬浮小窗（参考 quick-pad：置顶、无边框、不抢游戏焦点）
 #[tauri::command]

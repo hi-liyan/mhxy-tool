@@ -3,6 +3,7 @@ import {
   GHOST_ARCHETYPE_LIST,
   ZHUAGUI_MAPS,
   ZHUAGUI_MAP_LIST,
+  isGhostArchetypeId,
   type GhostArchetypeId,
   type GhostKind,
   type ZhuaguiMapId,
@@ -22,30 +23,55 @@ export interface OcrPreprocessConfig {
   mode: "raw" | "contrast" | "yellow_text";
   threshold: number;
   contrast: number;
-  /** 动态参数本身的校准状态：verified 后不再自动触发 AI 调参，flagged 时下次重校 */
   state?: CalibrationState;
 }
 
 export interface ZhuaguiOcrProfile {
   version: 1;
-  /** 错字地名 → 标准地图 ID（例如 "傲来圃": "al"） */
   mapAliases: Record<string, ZhuaguiMapId>;
-  /** 每条地名别名对应的校准状态与命中/纠错统计（用于“毕业停止AI / 标记不准重校”及后续代码优化） */
   mapAliasMeta: Record<string, RuleMeta>;
-  /** 错字鬼名 → 标准鬼种 ID（例如 "儡尸": "jiangshi"） */
   ghostAliases: Record<string, GhostArchetypeId>;
-  /** 数字/坐标区常见混淆字符替换 */
   charFixes: Record<string, string>;
-  /** 最优图像预处理参数（动态从 JSON 读取，缺失时回退默认值） */
   preprocess: OcrPreprocessConfig;
-  /** 累计本地学习次数 */
   learnedCount: number;
-  /** 累计用户确认准确次数 */
   verifiedCount: number;
-  /** 累计用户标记不准次数 */
   flaggedCount: number;
   updatedAt: number;
 }
+
+/** 从地图元数据拆出的常见 OCR 错字表（保持 zhuaguiData.ts 纯净） */
+export const MAP_OCR_TYPOS: Record<string, ZhuaguiMapId> = {
+  傲来圃: "al",
+  长寿林: "cs",
+  长寿交外: "csjw",
+  建业城: "jy",
+  大唐国竟: "gj",
+  大唐竟外: "jw",
+  宝橡国: "bx",
+  朱子国: "zz",
+  天官: "tg",
+  北惧芦洲: "bjlz",
+  北俱卢洲: "bjlz",
+  女蛙神迹: "nwsj",
+  地狱迷言三层: "dm3",
+};
+
+/** 常见主怪名 OCR 混淆字映射 */
+export const GHOST_OCR_TYPOS: Record<string, GhostArchetypeId> = {
+  马而: "mamian",
+  牛买: "niutou",
+  儡尸: "jiangshi",
+  缰尸: "jiangshi",
+  僵户: "jiangshi",
+  野魂: "yegui",
+  骷楼: "kulou",
+  枯楼: "kulou",
+  骷髅性: "kulou",
+  夜罗杀: "yeluosha",
+  夜罗刹怪: "yeluosha",
+  炎魔伸: "yanmoshen",
+  吸盘鬼: "xixuegui",
+};
 
 export const DEFAULT_OCR_PROFILE: ZhuaguiOcrProfile = {
   version: 1,
@@ -79,13 +105,12 @@ export interface ParsedGhostResult {
   mapId: ZhuaguiMapId | null;
   x: number | null;
   y: number | null;
-  usedEye: boolean;
   archetype: GhostArchetypeId;
   round: number | null;
   confidence: number;
   rawText: string;
-  /** 匹配到的原始地名片段（用于手动纠错时沉淀 alias） */
   rawMapToken?: string;
+  rawGhostToken?: string;
 }
 
 export function normalizeOcrProfile(raw: unknown): ZhuaguiOcrProfile {
@@ -123,8 +148,8 @@ export function normalizeOcrProfile(raw: unknown): ZhuaguiOcrProfile {
   const ghostAliases: Record<string, GhostArchetypeId> = {};
   if (p.ghostAliases && typeof p.ghostAliases === "object") {
     for (const [k, v] of Object.entries(p.ghostAliases)) {
-      if (k && typeof v === "string") {
-        ghostAliases[k] = v as GhostArchetypeId;
+      if (k && typeof v === "string" && isGhostArchetypeId(v)) {
+        ghostAliases[k] = v;
       }
     }
   }
@@ -166,7 +191,6 @@ export function normalizeOcrProfile(raw: unknown): ZhuaguiOcrProfile {
   };
 }
 
-/** 计算简单编辑距离（用于 2~6 字地名容错） */
 function editDistance(a: string, b: string): number {
   const m = a.length;
   const n = b.length;
@@ -192,11 +216,29 @@ function fixCoordChars(token: string, charFixes: Record<string, string>): string
   return out;
 }
 
+/** 供任务栏自动定位复用：支持标准名与内置 OCR 错字表；strict=true 时排除泛化双字简称降低误报 */
+export function matchMapNameInText(text: string, strict = false): ZhuaguiMapId | null {
+  const candidates = [...ZHUAGUI_MAP_LIST].sort((a, b) => b.name.length - a.name.length);
+  for (const m of candidates) {
+    if (text.includes(m.name)) return m.id;
+  }
+  for (const [typo, id] of Object.entries(MAP_OCR_TYPOS)) {
+    if (text.includes(typo)) return id;
+  }
+  if (!strict) {
+    for (const m of candidates) {
+      for (const alias of m.aliases) {
+        if (text.includes(alias)) return m.id;
+      }
+    }
+  }
+  return null;
+}
+
 function detectMap(
   text: string,
   profile: ZhuaguiOcrProfile,
 ): { mapId: ZhuaguiMapId | null; rawToken?: string; score: number } {
-  // 命中标准地图全名与内置别名（按长度降序，避免“长寿”抢占“长寿郊外”）
   const candidates = [...ZHUAGUI_MAP_LIST].sort((a, b) => b.name.length - a.name.length);
   for (const m of candidates) {
     if (text.includes(m.name)) {
@@ -208,6 +250,11 @@ function detectMap(
       return { mapId: id, rawToken: alias, score: 1 };
     }
   }
+  for (const [typo, id] of Object.entries(MAP_OCR_TYPOS)) {
+    if (text.includes(typo)) {
+      return { mapId: id, rawToken: typo, score: 0.92 };
+    }
+  }
   for (const m of candidates) {
     for (const alias of m.aliases) {
       if (text.includes(alias)) {
@@ -216,7 +263,6 @@ function detectMap(
     }
   }
 
-  // 轻量模糊匹配：提取坐标前的 2~6 个汉字（兼容无括号的“去江南野外102,40处”“去地狱迷宫三层,83,54”）
   const prefixMatch = text.match(/([\u4e00-\u9fa5]{2,6})\s*[(（[【,，]?\s*[0-9OoIlSsB]{1,3}\s*[,，.·]\s*[0-9OoIlSsB]{1,3}/);
   if (prefixMatch) {
     const token = prefixMatch[1];
@@ -238,18 +284,59 @@ function detectMap(
   return { mapId: null, score: 0 };
 }
 
-function detectArchetype(text: string, profile: ZhuaguiOcrProfile): GhostArchetypeId {
+function detectArchetype(text: string, profile: ZhuaguiOcrProfile, kind: GhostKind | null): GhostArchetypeId {
+  // 1. 用户沉淀别名
   for (const [alias, arch] of Object.entries(profile.ghostAliases)) {
     if (alias && text.includes(alias)) return arch;
   }
-  // 变异优先匹配
-  if (text.includes("变异")) return "variant";
-  for (const item of GHOST_ARCHETYPE_LIST) {
-    if (item.id === "unknown" || item.id === "variant") continue;
-    if (item.keywords.some((kw) => kw.length >= 2 && text.includes(kw))) {
-      return item.id;
+
+  // 2. 变异鬼优先精确匹配（具体种与错字组合均优先于泛化 variant）
+  const ordered = [...GHOST_ARCHETYPE_LIST].filter((g) => g.id !== "unknown");
+  const variants = ordered.filter((g) => g.isVariant && g.id !== "variant");
+  for (const item of variants) {
+    if (item.keywords.some((kw) => text.includes(kw))) return item.id;
+  }
+  const hasVariant = text.includes("变异");
+  if (hasVariant) {
+    for (const [typo, arch] of Object.entries(GHOST_OCR_TYPOS)) {
+      if (!text.includes(typo)) continue;
+      if (arch === "mamian") return "variant_mamian";
+      if (arch === "jiangshi") return "variant_jiangshi";
+      if (arch === "kulou") return "variant_kulou";
+    }
+    return "variant";
+  }
+
+  // 3. 按任务类型优先精确匹配常规主怪
+  const regulars = ordered.filter((g) => !g.isVariant);
+  const preferred = kind ? regulars.filter((g) => g.kinds.includes(kind)) : regulars;
+  for (const item of preferred) {
+    if (item.keywords.some((kw) => kw.length >= 2 && text.includes(kw))) return item.id;
+  }
+  if (kind) {
+    for (const item of regulars.filter((g) => !g.kinds.includes(kind))) {
+      if (item.keywords.some((kw) => kw.length >= 2 && text.includes(kw))) return item.id;
     }
   }
+
+  // 4. 内置常见 OCR 混淆字映射
+  for (const [typo, arch] of Object.entries(GHOST_OCR_TYPOS)) {
+    if (text.includes(typo)) return arch;
+  }
+
+  // 5. 3 字及以上主怪名编辑距离 ≤1 容错（避免 2 字普通词误匹配）
+  const longTargets = preferred.filter((g) => g.name.length >= 3);
+  const hanRuns = text.match(/[\u4e00-\u9fa5]{3,6}/g) ?? [];
+  for (const run of hanRuns) {
+    for (const item of longTargets) {
+      const len = item.name.length;
+      for (let i = 0; i <= run.length - len; i++) {
+        const sub = run.slice(i, i + len);
+        if (editDistance(sub, item.name) <= 1) return item.id;
+      }
+    }
+  }
+
   return "unknown";
 }
 
@@ -263,9 +350,9 @@ function detectKind(text: string, mapId: ZhuaguiMapId | null): GhostKind | null 
   return null;
 }
 
-/** 压缩 Windows OCR 在中文字符与标点之间插入的多余空格 */
 function compactOcrText(rawText: string): string {
-  return rawText.normalize("NFKC")
+  return rawText
+    .normalize("NFKC")
     .replace(/\s+/g, " ")
     .replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, "$1")
     .replace(/([\u4e00-\u9fa5])\s+(?=[0-9()（）【】[\],，.·:：])/g, "$1")
@@ -273,7 +360,6 @@ function compactOcrText(rawText: string): string {
     .trim();
 }
 
-/** 解析单段任务栏 OCR 原文，返回结构化结果与置信度 */
 export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): ParsedGhostResult {
   const cleaned = compactOcrText(rawText);
   if (!cleaned) {
@@ -282,7 +368,6 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
       mapId: null,
       x: null,
       y: null,
-      usedEye: false,
       archetype: "unknown",
       round: null,
       confidence: 0,
@@ -317,14 +402,9 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
   }
 
   const kind = detectKind(cleaned, mapRes.mapId);
-  const archetype = detectArchetype(cleaned, profile);
+  const archetype = detectArchetype(cleaned, profile, kind);
   const roundMatch = cleaned.match(/第?\s*(\d{1,2})\s*[环/个]/);
   const round = roundMatch ? Math.max(1, Math.min(10, Number(roundMatch[1]))) : null;
-
-  // 模糊词判断：带“附近/可能/一带”为未开眼；含“精确/准确/位于”且无模糊词视为已开眼
-  const hasFuzzy = /附近|可能|一带|大约|左右/.test(cleaned);
-  const hasExact = /精确|准确|正处于|就在/.test(cleaned);
-  const usedEye = hasExact && !hasFuzzy;
 
   let confidence = 0;
   if (mapRes.mapId) confidence += 0.45 * mapRes.score;
@@ -338,7 +418,6 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
     mapId: mapRes.mapId,
     x,
     y,
-    usedEye,
     archetype,
     round,
     confidence: Math.min(1, Number(confidence.toFixed(2))),
@@ -347,16 +426,10 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
   };
 }
 
-/**
- * 双任务同框拆分解析：
- * 当任务追踪栏同时包含「钟馗/小鬼」和「黑无常/鬼王/大鬼」时，按关键词切分成多段分别解析，
- * 返回去重后的任务列表（每个 kind 最多保留置信度最高的一条）。
- */
 export function parseGhostOcrTasks(rawText: string, profile: ZhuaguiOcrProfile): ParsedGhostResult[] {
   const cleaned = compactOcrText(rawText.replace(/\r/g, ""));
   if (!cleaned) return [];
 
-  // 同一标题下重复出现的称呼仍属于同一任务。缺字段也保留，避免一条成功掩盖另一条失败。
   const blocks = new Map<GhostKind, string>();
   const header = /钟馗|捉鬼|抓鬼|小鬼|黑无常|鬼王|大鬼|轮回司/g;
   let start = 0;
@@ -373,8 +446,8 @@ export function parseGhostOcrTasks(rawText: string, profile: ZhuaguiOcrProfile):
   }
   if (kind) blocks.set(kind, cleaned.slice(start));
   return [...(blocks.size ? blocks.values() : [cleaned])]
-    .map(block => parseGhostOcrText(block, profile))
-    .filter(t => t.kind || t.mapId);
+    .map((block) => parseGhostOcrText(block, profile))
+    .filter((t) => t.kind || t.mapId);
 }
 
 export interface AiCalibrationPayload {
@@ -382,9 +455,6 @@ export interface AiCalibrationPayload {
   suggestedMode?: OcrPreprocessConfig["mode"];
 }
 
-/**
- * 安全解析 AI 返回的 JSON 校准结果，校验地图与坐标边界，兼容包裹在 markdown 代码块中的文本。
- */
 export function parseAiCalibrationResponse(rawReply: string): AiCalibrationPayload | null {
   const stripped = rawReply
     .trim()
@@ -413,13 +483,22 @@ export function parseAiCalibrationResponse(rawReply: string): AiCalibrationPaylo
     );
     if (!matchedMap) continue;
     const { x, y, kind } = t;
-    if (typeof x !== "number" || typeof y !== "number" || !Number.isInteger(x) || !Number.isInteger(y) ||
-        x < 0 || y < 0 || x > matchedMap.width || y > matchedMap.height ||
-        (kind !== "big" && kind !== "small") || !matchedMap.ghostKinds.includes(kind)) continue;
+    if (
+      typeof x !== "number" ||
+      typeof y !== "number" ||
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      x < 0 ||
+      y < 0 ||
+      x > matchedMap.width ||
+      y > matchedMap.height ||
+      (kind !== "big" && kind !== "small") ||
+      !matchedMap.ghostKinds.includes(kind)
+    ) {
+      continue;
+    }
     const archRaw = typeof t.archetype === "string" ? t.archetype : "unknown";
-    const archetype: GhostArchetypeId = GHOST_ARCHETYPE_LIST.some((g) => g.id === archRaw)
-      ? (archRaw as GhostArchetypeId)
-      : "unknown";
+    const archetype: GhostArchetypeId = isGhostArchetypeId(archRaw) ? archRaw : "unknown";
     const roundNum = Number(t.round);
     const round = Number.isFinite(roundNum) && roundNum >= 1 && roundNum <= 10 ? Math.round(roundNum) : null;
     tasks.push({
@@ -427,12 +506,12 @@ export function parseAiCalibrationResponse(rawReply: string): AiCalibrationPaylo
       mapId: matchedMap.id,
       x,
       y,
-      usedEye: t.usedEye === true,
       archetype,
       round,
       confidence: 0.9,
       rawText: "",
       rawMapToken: typeof t.rawMapToken === "string" ? t.rawMapToken.trim() : undefined,
+      rawGhostToken: typeof t.rawGhostToken === "string" ? t.rawGhostToken.trim() : undefined,
     });
   }
 
@@ -443,19 +522,18 @@ export function parseAiCalibrationResponse(rawReply: string): AiCalibrationPaylo
   return { tasks, suggestedMode };
 }
 
-/**
- * 将 AI 校准结果沉淀进本地 profile（标记为 ai_candidate，用户确认准确后升级 verified 不再调 AI）。
- */
 export function applyAiCalibrationToProfile(
   profile: ZhuaguiOcrProfile,
   payload: AiCalibrationPayload,
 ): ZhuaguiOcrProfile {
   let next = profile;
   for (const t of payload.tasks) {
-    if (t.mapId && t.rawMapToken) {
+    if (t.mapId && (t.rawMapToken || (t.rawGhostToken && t.archetype !== "unknown"))) {
       next = learnFromCorrection(next, {
         rawMapToken: t.rawMapToken,
         correctedMapId: t.mapId,
+        rawGhostToken: t.rawGhostToken,
+        correctedArchetype: t.archetype !== "unknown" ? t.archetype : undefined,
         source: "ai",
       });
     }
@@ -474,16 +552,14 @@ export function applyAiCalibrationToProfile(
   return next;
 }
 
-/**
- * 将用户的手动修正或 AI 校准结果沉淀到本地 profile（关掉 AI 永久生效）。
- */
 export function learnFromCorrection(
   profile: ZhuaguiOcrProfile,
   opts: {
     rawMapToken?: string;
     correctedMapId: ZhuaguiMapId;
-    rawText?: string;
+    rawGhostToken?: string;
     correctedArchetype?: GhostArchetypeId;
+    rawText?: string;
     source?: "manual" | "ai";
   },
 ): ZhuaguiOcrProfile {
@@ -515,6 +591,23 @@ export function learnFromCorrection(
     }
   }
 
+  // 接通主怪错字别名学习（修复原死代码）
+  const ghostToken = opts.rawGhostToken?.trim();
+  const targetArch = opts.correctedArchetype;
+  if (
+    ghostToken &&
+    targetArch &&
+    targetArch !== "unknown" &&
+    ghostToken.length >= 2 &&
+    ghostToken.length <= 6 &&
+    !GHOST_ARCHETYPE_LIST.some((g) => g.name === ghostToken || g.keywords.includes(ghostToken))
+  ) {
+    if (next.ghostAliases[ghostToken] !== targetArch) {
+      next.ghostAliases[ghostToken] = targetArch;
+      changed = true;
+    }
+  }
+
   if (changed) {
     next.learnedCount += 1;
     if (opts.source !== "ai") next.verifiedCount += 1;
@@ -522,9 +615,6 @@ export function learnFromCorrection(
   return next;
 }
 
-/**
- * 用户确认某次识别准确：对应规则/参数“毕业”为 verified，后续不再自动调用 AI 校准。
- */
 export function markRuleVerified(profile: ZhuaguiOcrProfile, rawMapToken?: string): ZhuaguiOcrProfile {
   const next: ZhuaguiOcrProfile = {
     ...profile,
@@ -546,9 +636,6 @@ export function markRuleVerified(profile: ZhuaguiOcrProfile, rawMapToken?: strin
   return next;
 }
 
-/**
- * 用户标记某次识别不准确：对应规则/参数标为 flagged，下一次允许再次通过 AI 辅助校准。
- */
 export function markRuleFlagged(profile: ZhuaguiOcrProfile, rawMapToken?: string): ZhuaguiOcrProfile {
   const next: ZhuaguiOcrProfile = {
     ...profile,
@@ -570,13 +657,10 @@ export function markRuleFlagged(profile: ZhuaguiOcrProfile, rawMapToken?: string
   return next;
 }
 
-/**
- * 判断本次 OCR 结果是否需要触发异步 AI 校准：
- * - 若命中已毕业（verified）且置信度达标 → 返回 false（零 AI 开销）；
- * - 若命中已标记不准（flagged）的规则、或参数待重校、或低置信度/缺失关键字段 → 返回 true。
- */
 export function shouldInvokeAiCalibration(parsed: ParsedGhostResult, profile: ZhuaguiOcrProfile): boolean {
-  if (!parsed.kind || !parsed.mapId || parsed.x === null || parsed.y === null || !ZHUAGUI_MAPS[parsed.mapId].ghostKinds.includes(parsed.kind)) return true;
+  if (!parsed.kind || !parsed.mapId || parsed.x === null || parsed.y === null || !ZHUAGUI_MAPS[parsed.mapId].ghostKinds.includes(parsed.kind)) {
+    return true;
+  }
   if (parsed.rawMapToken && profile.mapAliasMeta[parsed.rawMapToken]?.state === "flagged") {
     return true;
   }
@@ -593,9 +677,6 @@ export function shouldInvokeAiCalibration(parsed: ParsedGhostResult, profile: Zh
   return parsed.confidence < 0.72 || !parsed.mapId || parsed.x === null || parsed.y === null;
 }
 
-/**
- * 对图片 DataURL / Base64 做区域裁剪与离线预处理，返回 PNG base64 与用于变化检测的轻量签名。
- */
 export function decodeFrame(dataUrl: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
@@ -610,7 +691,6 @@ export function preprocessCropForOcr(
   crop: { x: number; y: number; w: number; h: number },
   cfg: OcrPreprocessConfig,
 ): { original: string; signature: string; previewDataUrl: string } {
-
   const sx = Math.max(0, Math.floor(img.naturalWidth * crop.x));
   const sy = Math.max(0, Math.floor(img.naturalHeight * crop.y));
   const sw = Math.max(24, Math.min(img.naturalWidth - sx, Math.floor(img.naturalWidth * crop.w)));
@@ -633,7 +713,6 @@ export function preprocessCropForOcr(
   const imageData = ctx.getImageData(0, 0, dw, dh);
   const d = imageData.data;
 
-  // 计算轻量亮度签名（32×16 采样并保留红/绿字通道，确保坐标微调也能触发变化检测）
   let sig = "";
   const stepX = Math.max(1, Math.floor(dw / 32));
   const stepY = Math.max(1, Math.floor(dh / 16));
@@ -656,16 +735,14 @@ export function preprocessCropForOcr(
       const g = d[i + 1];
       const b = d[i + 2];
       if (cfg.mode === "yellow_text") {
-        // 突出梦幻西游任务栏常见的亮黄/白/红/绿文字，压暗背景杂色为白底黑字
-        const isBrightText = r > th * 0.72 && g > th * 0.70 && (r + g - b > 50 || b > th * 0.78);
+        const isBrightText = r > th * 0.72 && g > th * 0.7 && (r + g - b > 50 || b > th * 0.78);
         const isRedText = r > th * 0.72 && r - g > 35 && r - b > 35;
-        const isGreenText = g > th * 0.70 && g - r > 30 && g - b > 30;
+        const isGreenText = g > th * 0.7 && g - r > 30 && g - b > 30;
         const v = isBrightText || isRedText || isGreenText ? 20 : 245;
         d[i] = v;
         d[i + 1] = v;
         d[i + 2] = v;
       } else {
-        // 任务追踪栏含纯红地名/坐标与纯绿标题，取亮通道最大值避免红字丢失，并反转为白底黑字以提升 Windows OCR 识别率
         const recLum = r * 0.299 + g * 0.587 + b * 0.114;
         const lum = Math.max(recLum, r * 0.88, g * 0.85);
         const boosted = Math.max(0, Math.min(255, Math.round((lum - 128) * c + 128)));
@@ -683,7 +760,6 @@ export function preprocessCropForOcr(
   return { original, signature: sig, previewDataUrl };
 }
 
-/** 比较两帧签名差异比例（0~1），高于阈值才触发 OCR */
 export function signatureDiffRatio(prev: string, curr: string): number {
   if (!prev || prev.length !== curr.length) return 1;
   let diff = 0;

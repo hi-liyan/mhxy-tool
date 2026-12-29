@@ -36,12 +36,17 @@ import {
 } from "./obsClient";
 import {
   CIXIN_EV,
+  WATCHER_OWNER_EV,
+  claimWatcher,
+  getWatcherOwner,
   loadSavedCixinDirs,
   loadSavedCixinPrefs,
   loadSavedOverlaySize,
+  releaseWatcher,
   saveCixinDirs,
   saveCixinPrefs,
   type CixinOverlayPayload,
+  type WatcherOwner,
 } from "./cixinSync";
 
 /**
@@ -261,6 +266,8 @@ function VisionPanel({ active }: { active: boolean }) {
   const [inputMode, setInputMode] = useState<InputMode>("share");
   const [dirs, setDirs] = useState<string[]>(() => loadSavedCixinDirs());
   const [watching, setWatching] = useState(false);
+  const watchingRef = useRef(watching);
+  watchingRef.current = watching;
   const [sharing, setSharing] = useState(false);
   const [shareLabel, setShareLabel] = useState<string>("");
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -735,8 +742,9 @@ function VisionPanel({ active }: { active: boolean }) {
 
   const startNativeCapture = useCallback(
     async (source: CixinCaptureSource) => {
-      if (watching && cixin.available) {
+      if (watching && cixin.available && getWatcherOwner() === "cixin") {
         await cixin.stopWatch();
+        releaseWatcher("cixin");
         setWatching(false);
       }
       stopShare(true);
@@ -821,8 +829,9 @@ function VisionPanel({ active }: { active: boolean }) {
         toast("OBS WebSocket 未连接", "err");
         return;
       }
-      if (watching && cixin.available) {
+      if (watching && cixin.available && getWatcherOwner() === "cixin") {
         await cixin.stopWatch();
+        releaseWatcher("cixin");
         setWatching(false);
       }
       stopShare(true);
@@ -904,8 +913,21 @@ function VisionPanel({ active }: { active: boolean }) {
   }, [active, processImageSource]);
 
   useEffect(() => {
+    const onOwner = (ev: Event) => {
+      const owner = (ev as CustomEvent<WatcherOwner>).detail;
+      if (owner !== "cixin" && watchingRef.current) {
+        setWatching(false);
+        setStatusMsg("目录监听已切换至抓鬼助手");
+      }
+    };
+    window.addEventListener(WATCHER_OWNER_EV, onOwner);
+    return () => window.removeEventListener(WATCHER_OWNER_EV, onOwner);
+  }, []);
+
+  useEffect(() => {
     if (!cixin.available) return;
     const un1 = listen<CixinWatcherImage>(CIXIN_EV.watcherImage, (ev) => {
+      if (!watchingRef.current || getWatcherOwner() !== "cixin") return;
       const dataUrl = `data:${ev.payload.mime};base64,${ev.payload.dataBase64}`;
       void processImageSource(dataUrl, true);
     });
@@ -919,7 +941,10 @@ function VisionPanel({ active }: { active: boolean }) {
       if (sharing) {
         stopShare(false);
       } else if (watching) {
-        void cixin.stopWatch();
+        if (getWatcherOwner() === "cixin") {
+          void cixin.stopWatch();
+          releaseWatcher("cixin");
+        }
         setWatching(false);
         setStatusMsg("已暂停目录监听");
       } else if (activeObsSceneRef.current && obsClientRef.current?.isOpen) {
@@ -980,6 +1005,7 @@ function VisionPanel({ active }: { active: boolean }) {
         stopShare(true);
       }
       const activeDirs = await cixin.startWatch(resolved);
+      claimWatcher("cixin");
       setDirs(activeDirs);
       saveCixinDirs(activeDirs);
       setWatching(true);
@@ -997,7 +1023,10 @@ function VisionPanel({ active }: { active: boolean }) {
       return;
     }
     if (watching) {
-      await cixin.stopWatch();
+      if (getWatcherOwner() === "cixin") {
+        await cixin.stopWatch();
+        releaseWatcher("cixin");
+      }
       setWatching(false);
       setStatusMsg("已暂停目录监听");
       return;
@@ -1005,6 +1034,7 @@ function VisionPanel({ active }: { active: boolean }) {
     try {
       const resolved = await resolveCurrentDirs();
       const activeDirs = await cixin.startWatch(resolved);
+      claimWatcher("cixin");
       if (sharing) {
         stopShare(true);
       }
@@ -2238,11 +2268,14 @@ const TABS: [TabKey, string][] = [
 export function CixinTool() {
   const [tab, setTab] = useState<TabKey>("vision");
 
-  // 退出慈心渡鬼工具（组件卸载）时，立即停止目录监听并关闭置顶悬浮窗
+  // 退出慈心渡鬼工具（组件卸载）时，仅在慈心自身持有 watcher 时才停止监听
   useEffect(() => {
     return () => {
       if (cixin.available) {
-        void cixin.stopWatch();
+        if (getWatcherOwner() === "cixin") {
+          void cixin.stopWatch();
+          releaseWatcher("cixin");
+        }
         void cixin.closeOverlay();
       }
     };

@@ -28,6 +28,30 @@ export interface CixinOverlayPayload {
 }
 
 const PREFS_KEY = "xuanzhi-cixin-prefs";
+
+export type WatcherOwner = "cixin" | "zhuagui" | null;
+export const WATCHER_OWNER_EV = "xuanzhi-watcher-owner";
+let currentWatcherOwner: WatcherOwner = null;
+
+export function getWatcherOwner(): WatcherOwner {
+  return currentWatcherOwner;
+}
+
+export function claimWatcher(owner: Exclude<WatcherOwner, null>): void {
+  const prev = currentWatcherOwner;
+  currentWatcherOwner = owner;
+  if (prev !== owner && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<WatcherOwner>(WATCHER_OWNER_EV, { detail: owner }));
+  }
+}
+
+export function releaseWatcher(owner: Exclude<WatcherOwner, null>): void {
+  if (currentWatcherOwner !== owner) return;
+  currentWatcherOwner = null;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<WatcherOwner>(WATCHER_OWNER_EV, { detail: null }));
+  }
+}
 const DIRS_KEY = "xuanzhi-cixin-dirs";
 const OVERLAY_SIZE_KEY = "xuanzhi-cixin-overlay-size";
 

@@ -5,6 +5,7 @@ import { FixedDamageGuide } from "../components/FixedDamageGuide";
 import { SectRushGuide } from "../components/SectRushGuide";
 import { CixinTool } from "../components/CixinTool";
 import { ZhuaguiTool } from "../components/ZhuaguiTool";
+import { useZhuagui } from "../components/ZhuaguiProvider";
 import { CharacterXiulianTool } from "../components/CharacterXiulianTool";
 import { PetXiulianTool } from "../components/PetXiulianTool";
 import { GangSkillTool } from "../components/GangSkillTool";
@@ -25,6 +26,7 @@ export default function ToolsPage({
   onFocusToolHandled?: () => void;
 }) {
   const { toast } = useUi();
+  const { backgroundActive: zhuaguiRunning } = useZhuagui();
   const [tool, setTool] = useState<ToolKey | null>(null);
   const [pinned, setPinned] = useState<ToolKey[]>(() => loadPinnedTools());
 
@@ -114,7 +116,9 @@ export default function ToolsPage({
               }}
             >
               <span className="tool-card-tags">
-                <span className={t.ready ? "tool-tag" : "tool-tag off"}>{t.tag}</span>
+                <span className={t.ready ? "tool-tag" : "tool-tag off"}>
+                  {t.key === "zhuagui" && zhuaguiRunning ? "后台识别中" : t.tag}
+                </span>
                 {t.ready && (
                   <button
                     type="button"

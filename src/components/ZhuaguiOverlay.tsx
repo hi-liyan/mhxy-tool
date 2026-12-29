@@ -2,26 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { zhuagui } from "../storage";
 import {
-  EMPTY_PET_STATS_FILE,
-  computePetBucketSummary,
-  type PetStatsRecord,
-  type RejectReason,
-} from "./zhuaguiCombat";
-import {
   DEFAULT_MOON_MAPS,
   GHOST_ARCHETYPES,
   ZHUAGUI_MAPS,
-  getEyeAdvice,
+  getQuickPickArchetypes,
   rankGhostTasks,
+  type GhostArchetypeId,
   type GhostKind,
 } from "./zhuaguiData";
 import { ZhuaguiMapCanvas } from "./ZhuaguiMapCanvas";
-import {
-  ZHUAGUI_EV,
-  formatDuration,
-  saveZhuaguiOverlaySize,
-  type ZhuaguiOverlayPayload,
-} from "./zhuaguiSync";
+import { ZHUAGUI_EV, formatDuration, saveZhuaguiOverlaySize, type ZhuaguiOverlayPayload } from "./zhuaguiSync";
 
 const EMPTY_PAYLOAD: ZhuaguiOverlayPayload = {
   smallGhost: null,
@@ -31,79 +21,20 @@ const EMPTY_PAYLOAD: ZhuaguiOverlayPayload = {
   sharing: false,
   canToggleCapture: false,
   hourCount: 0,
-  hourEyes: 0,
   lastEntry: null,
   statusText: "等待主窗推送或手动录入…",
-  petStats: EMPTY_PET_STATS_FILE,
 };
-
-const REJECT_REASON_LABEL: Record<RejectReason, string> = {
-  low_conf: "低置信度",
-  ambiguous_margin: "间隔不足",
-  duplicate_name: "重名冲突",
-  occluded: "动画遮挡",
-  conflict_type: "类型冲突",
-  outlier_dropped: "离群噪点",
-};
-
-function summarizeUnit(unit: PetStatsRecord) {
-  let accepted = 0;
-  let rejected = 0;
-  let maxNormal = 0;
-  let maxCrit = 0;
-  let p50Weighted = 0;
-  let p50Weight = 0;
-  let expWeighted = 0;
-  let expWeight = 0;
-  let cvWeighted = 0;
-  let cvWeight = 0;
-  let critWeighted = 0;
-  let critWeight = 0;
-  const reasons: Partial<Record<RejectReason, number>> = {};
-
-  for (const b of Object.values(unit.buckets)) {
-    const s = computePetBucketSummary(b);
-    accepted += s.accepted;
-    rejected += s.rejected;
-    if (s.normalMax > maxNormal) maxNormal = s.normalMax;
-    if (s.critMax > maxCrit) maxCrit = s.critMax;
-    if (s.samples > 0) {
-      p50Weighted += s.normalP50 * s.samples;
-      p50Weight += s.samples;
-      expWeighted += s.expectedPerRound * s.samples;
-      expWeight += s.samples;
-      cvWeighted += s.cv * s.samples;
-      cvWeight += s.samples;
-      critWeighted += s.critRatePct * s.samples;
-      critWeight += s.samples;
-    }
-    for (const [k, v] of Object.entries(b.rejectReasons)) {
-      const rk = k as RejectReason;
-      reasons[rk] = (reasons[rk] ?? 0) + (v ?? 0);
-    }
-  }
-  const total = accepted + rejected;
-  return {
-    unit,
-    accepted,
-    rejected,
-    coveragePct: total > 0 ? Math.round((accepted / total) * 100) : 100,
-    p50: p50Weight > 0 ? Math.round(p50Weighted / p50Weight) : 0,
-    exp: expWeight > 0 ? Math.round(expWeighted / expWeight) : 0,
-    cv: cvWeight > 0 ? Number((cvWeighted / cvWeight).toFixed(2)) : 0,
-    critRatePct: critWeight > 0 ? Math.round(critWeighted / critWeight) : 0,
-    maxNormal,
-    maxCrit,
-    reasons,
-  };
-}
 
 /**
  * 独立置顶抓鬼悬浮窗（label: "zhuagui-pad"）。
- * 抓鬼任务区与下方伤害统计区均采用单页纵向高密度排布，不使用 Tab 切换，同屏直览全部信息。
+ * 极简无外框卡片设计，优先按底图真实比例铺满地图显示区域；
+ * 不显示“开眼”状态与已下线的伤害统计。
  */
 export function ZhuaguiOverlay() {
   const [payload, setPayload] = useState<ZhuaguiOverlayPayload>(EMPTY_PAYLOAD);
+  const [viewportH, setViewportH] = useState(() => window.innerHeight || 390);
+  const [viewportW, setViewportW] = useState(() => window.innerWidth || 320);
+  const [pickOpenKind, setPickOpenKind] = useState<GhostKind | null>(null);
 
   useEffect(() => {
     if (!zhuagui.available) return;
@@ -119,6 +50,8 @@ export function ZhuaguiOverlay() {
   useEffect(() => {
     let timer: number | null = null;
     const onResize = () => {
+      setViewportH(window.innerHeight || 390);
+      setViewportW(window.innerWidth || 320);
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         saveZhuaguiOverlaySize(window.innerWidth, window.innerHeight);
@@ -136,48 +69,34 @@ export function ZhuaguiOverlay() {
     [payload.smallGhost, payload.bigGhost, payload.moonMaps],
   );
 
-  const unitSummaries = useMemo(() => {
-    const units = Object.values(payload.petStats?.units ?? {});
-    return units.map(summarizeUnit).sort((a, b) => b.exp - a.exp);
-  }, [payload.petStats]);
-
-  const charSummaries = useMemo(() => unitSummaries.filter((u) => u.unit.role === "char"), [unitSummaries]);
-  const petSummaries = useMemo(() => unitSummaries.filter((u) => u.unit.role === "pet"), [unitSummaries]);
-
-  const qualityTotals = useMemo(() => {
-    let accepted = 0;
-    let rejected = 0;
-    const reasons: Partial<Record<RejectReason, number>> = {};
-    for (const u of unitSummaries) {
-      accepted += u.accepted;
-      rejected += u.rejected;
-      for (const [k, v] of Object.entries(u.reasons)) {
-        const rk = k as RejectReason;
-        reasons[rk] = (reasons[rk] ?? 0) + (v ?? 0);
-      }
-    }
-    const total = accepted + rejected;
-    return {
-      accepted,
-      rejected,
-      coveragePct: total > 0 ? Math.round((accepted / total) * 100) : 100,
-      reasons: Object.entries(reasons)
-        .filter(([, v]) => (v ?? 0) > 0)
-        .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0)) as [RejectReason, number][],
-    };
-  }, [unitSummaries]);
-
   const isActive = payload.sharing || payload.watching;
 
-  function handleMarkEye(kind: GhostKind) {
+  // 依据实际顶栏/底栏/任务标题栏/策略行数动态扣减非地图高度，避免默认尺寸下出现无谓滚动
+  const mapMaxHeight = useMemo(() => {
+    const charsPerLine = Math.max(18, Math.floor((viewportW - 14) / 11));
+    const fixedChrome = 2 + 29 + 22; // 边框 + 顶栏 + 底栏
+    const panesChrome = ranked.reduce((sum, item, idx) => {
+      const stratH =
+        item.task.archetype !== "unknown"
+          ? Math.ceil(GHOST_ARCHETYPES[item.task.archetype].strategy.length / charsPerLine) * 15 + 9
+          : 0;
+      return sum + 28 + stratH + (idx > 0 ? 1 : 0);
+    }, 0);
+    const usable = Math.max(88, viewportH - fixedChrome - panesChrome);
+    return ranked.length === 2 ? Math.floor(usable / 2) : usable;
+  }, [ranked, viewportH, viewportW]);
+
+  function handleMarkDone(kind: GhostKind) {
+    setPickOpenKind(null);
     if (zhuagui.available) {
-      void emitTo("main", ZHUAGUI_EV.markEye, kind);
+      void emitTo("main", ZHUAGUI_EV.markDone, kind);
     }
   }
 
-  function handleMarkDone(kind: GhostKind) {
+  function handlePickArchetype(kind: GhostKind, archetype: GhostArchetypeId) {
+    setPickOpenKind(null);
     if (zhuagui.available) {
-      void emitTo("main", ZHUAGUI_EV.markDone, kind);
+      void emitTo("main", ZHUAGUI_EV.setArchetype, { kind, archetype });
     }
   }
 
@@ -216,7 +135,7 @@ export function ZhuaguiOverlay() {
             {isActive ? "停" : "启"}
           </button>
         )}
-        <span className="zg-pad-metric">本时 {payload.hourCount} 只 · 眼 {payload.hourEyes}</span>
+        <span className="zg-pad-metric">本时 {payload.hourCount} 只</span>
         <button type="button" className="quick-pad-btn" data-tauri-drag-region="false" onClick={handleOpenMain} title="打开主窗口">
           主窗
         </button>
@@ -225,14 +144,7 @@ export function ZhuaguiOverlay() {
         </button>
       </div>
 
-      {ranked.length === 2 && (
-        <div className="zg-pad-recommend" data-tauri-drag-region="false">
-          先①{ranked[0].task.kind === "small" ? "小鬼" : "大鬼"}({ZHUAGUI_MAPS[ranked[0].task.mapId].name}·{ranked[0].reason}) → 再②
-          {ranked[1].task.kind === "small" ? "小鬼" : "大鬼"}
-        </div>
-      )}
-
-      <div className="zg-pad-scroll" data-tauri-drag-region="false">
+      <div className="zg-pad-body" data-tauri-drag-region="false">
         {ranked.length === 0 ? (
           <div className="zg-pad-empty">
             <div className="zg-pad-empty-title">暂无进行中的抓鬼任务</div>
@@ -240,137 +152,76 @@ export function ZhuaguiOverlay() {
           </div>
         ) : (
           ranked.map((item) => {
-            const { task, rank, reason } = item;
+            const { task, rank } = item;
             const map = ZHUAGUI_MAPS[task.mapId];
             const arch = GHOST_ARCHETYPES[task.archetype];
             const kindText = task.kind === "small" ? "小鬼" : "大鬼";
+            const showPicker = pickOpenKind === task.kind;
             return (
               <section
                 key={task.kind}
-                className={`zg-pad-card ${rank === 1 ? "is-top" : ""} ${task.archetype === "variant" ? "is-variant" : ""}`}
+                className={`zg-pad-map-pane ${rank === 1 ? "is-top" : ""} ${arch.isVariant ? "is-variant" : ""}`}
               >
-                <div className="zg-pad-card-head">
-                  <span className="zg-pad-rank">
-                    {rank === 1 ? "① 推荐先抓" : "② 其次前往"} · {kindText} · 第{task.round}环
+                <div className="zg-pad-pane-bar">
+                  <span className="zg-pad-pane-title">
+                    {ranked.length === 2 ? (rank === 1 ? "① " : "② ") : ""}
+                    <b>{map.name}</b> ({task.x},{task.y})
+                    <span className="zg-pad-pane-meta">
+                      {kindText}
+                      {task.round !== null ? `·${task.round}环` : ""}
+                    </span>
                   </span>
-                  <span className={`zg-badge ${task.usedEye ? "exact" : "range"}`}>
-                    {task.usedEye ? "已开眼" : "±50范围"}
-                  </span>
-                </div>
-
-                <div className="zg-pad-card-loc">
-                  <strong>
-                    {map.name} ({task.x}, {task.y})
-                  </strong>
-                  <span className={`zg-arch-tag tone-${arch.tone}`}>{arch.short}</span>
-                </div>
-
-                <ZhuaguiMapCanvas map={map} x={task.x} y={task.y} mode={task.usedEye ? "exact" : "range"} compact />
-
-                <div className="zg-pad-tip">
-                  <b>打法：</b>
-                  {arch.strategy}
-                </div>
-                <div className="zg-pad-tip muted">
-                  <b>{rank === 1 ? "建议" : "路线"}：</b>
-                  {rank === 1 ? getEyeAdvice(task) : `${reason} · ${map.routeHint}`}
-                </div>
-
-                <div className="zg-pad-actions">
-                  {!task.usedEye && (
-                    <button type="button" className="zg-mini-btn" onClick={() => handleMarkEye(task.kind)}>
-                      标为已开眼
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className={`zg-arch-tag tone-${arch.tone} zg-arch-btn`}
+                    onClick={() => setPickOpenKind(showPicker ? null : task.kind)}
+                    title="点击切换主怪造型"
+                  >
+                    {arch.name}
+                  </button>
                   <button type="button" className="zg-mini-btn primary" onClick={() => handleMarkDone(task.kind)}>
-                    ✓ 已抓
+                    ✓
                   </button>
                 </div>
+
+                {showPicker && (
+                  <div className="zg-pad-arch-picker">
+                    {getQuickPickArchetypes(task.kind).map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        className={`zg-chip ${task.archetype === g.id ? "on" : ""}`}
+                        onClick={() => handlePickArchetype(task.kind, g.id)}
+                      >
+                        {g.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <ZhuaguiMapCanvas
+                  map={map}
+                  x={task.x}
+                  y={task.y}
+                  mode={task.coordRefined ? "pin" : "range"}
+                  compact
+                  maxHeight={mapMaxHeight}
+                />
+
+                {task.archetype !== "unknown" && (
+                  <div className="zg-pad-strat">{arch.strategy}</div>
+                )}
               </section>
             );
           })
         )}
-
-        {/* 抓鬼卡片下方：单页高密度同屏展示 角色 + 召唤兽 + 可信度（无 Tab 切换） */}
-        <section className="zg-pad-stats">
-          <div className="zg-pad-stats-head">
-            <span className="zg-pad-stats-title">伤害统计</span>
-            <span className="zg-pad-stat-cov">
-              成{qualityTotals.accepted} / 拒{qualityTotals.rejected} ({qualityTotals.coveragePct}%)
-            </span>
-          </div>
-
-          {qualityTotals.reasons.length > 0 && (
-            <div className="zg-pad-reason-chips">
-              {qualityTotals.reasons.slice(0, 4).map(([rk, count]) => (
-                <span key={rk} className="zg-pad-reason-chip">
-                  {REJECT_REASON_LABEL[rk] ?? rk} {count}
-                </span>
-              ))}
-            </div>
-          )}
-
-          {/* 召唤兽区块 */}
-          <div className="zg-pad-subhead">
-            <span>召唤兽 ({petSummaries.length})</span>
-            <span className="muted">P50/E · 上限(暴) · CV·覆盖</span>
-          </div>
-          {petSummaries.length === 0 ? (
-            <div className="zg-pad-stats-empty">暂无召唤兽样本（仅录入通过防串台门控的高置信度数据）</div>
-          ) : (
-            <div className="zg-pad-dense-table">
-              {petSummaries.map((u) => (
-                <div key={u.unit.petId} className="zg-pad-dense-row">
-                  <span className="zg-pad-stat-name" title={u.unit.displayName}>
-                    {u.unit.displayName}
-                  </span>
-                  <span className="zg-pad-stat-val">
-                    {u.p50}/{u.exp}
-                  </span>
-                  <span className="zg-pad-stat-val">
-                    {u.maxCrit || u.maxNormal}({u.critRatePct}%)
-                  </span>
-                  <span className="zg-pad-stat-cov">
-                    {u.cv}·{u.coveragePct}%
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* 角色区块 */}
-          <div className="zg-pad-subhead">
-            <span>角色 ({charSummaries.length})</span>
-            <span className="muted">P50均 · 上限(暴) · 成/总</span>
-          </div>
-          {charSummaries.length === 0 ? (
-            <div className="zg-pad-stats-empty">暂无角色样本</div>
-          ) : (
-            <div className="zg-pad-dense-table">
-              {charSummaries.map((u) => (
-                <div key={u.unit.petId} className="zg-pad-dense-row">
-                  <span className="zg-pad-stat-name" title={u.unit.displayName}>
-                    {u.unit.displayName}
-                  </span>
-                  <span className="zg-pad-stat-val">{u.p50}</span>
-                  <span className="zg-pad-stat-val">
-                    {u.maxCrit || u.maxNormal}({u.critRatePct}%)
-                  </span>
-                  <span className="zg-pad-stat-cov">
-                    {u.accepted}/{u.accepted + u.rejected}({u.coveragePct}%)
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
       </div>
 
       <div className="zg-pad-foot" data-tauri-drag-region="false">
         {payload.lastEntry ? (
           <span>
             最近：{payload.lastEntry.kind === "small" ? "小鬼" : "大鬼"}·{ZHUAGUI_MAPS[payload.lastEntry.mapId]?.name ?? payload.lastEntry.mapId}·
-            {GHOST_ARCHETYPES[payload.lastEntry.archetype]?.name ?? "未知"}({formatDuration(payload.lastEntry.durationSec)})
+            {GHOST_ARCHETYPES[payload.lastEntry.archetype]?.name ?? "未识别"}({formatDuration(payload.lastEntry.durationSec)})
           </span>
         ) : (
           <span>{payload.statusText}</span>
