@@ -429,6 +429,26 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     ocrProfile.preprocess.contrast,
   ]);
 
+  const enqueueLogSave = useCallback((): Promise<boolean> => {
+    const task = logWriteQueueRef.current
+      .catch(() => undefined)
+      .then(async (): Promise<boolean> => {
+        try {
+          const file: ZhuaguiLogFile = { version: 1, entries: logEntriesRef.current };
+          await zhuagui.saveLog(JSON.stringify(file));
+          setLogSaveError(null);
+          return true;
+        } catch (e) {
+          const msg = String(e);
+          setLogSaveError(msg);
+          toast(`保存抓鬼日志失败：${msg}`, "err");
+          return false;
+        }
+      });
+    logWriteQueueRef.current = task.then(() => undefined);
+    return task;
+  }, [toast]);
+
   // 1. 启动时加载抓鬼日志、OCR 经验与样本统计（不再加载已下线的伤害档案）
   useEffect(() => {
     let alive = true;
@@ -446,31 +466,18 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             if (pendingInMemory.length > 0) {
               const seen = new Set(pendingInMemory.map((e) => e.id));
               merged = [...pendingInMemory, ...parsed.entries.filter((e) => !seen.has(e.id))].slice(0, 2000);
-              void zhuagui
-                .saveLog(JSON.stringify({ version: 1, entries: merged }))
-                .then(() => {
-                  if (alive) setLogSaveError(null);
-                })
-                .catch((err) => {
-                  if (alive) setLogSaveError(String(err));
-                });
             }
             logEntriesRef.current = merged;
             setLogEntries(merged);
             setLogReady(true);
+            if (pendingInMemory.length > 0) {
+              void enqueueLogSave();
+            }
           }
         } else if (alive) {
           setLogReady(true);
-          const pendingInMemory = logEntriesRef.current;
-          if (pendingInMemory.length > 0) {
-            void zhuagui
-              .saveLog(JSON.stringify({ version: 1, entries: pendingInMemory }))
-              .then(() => {
-                if (alive) setLogSaveError(null);
-              })
-              .catch((err) => {
-                if (alive) setLogSaveError(String(err));
-              });
+          if (logEntriesRef.current.length > 0) {
+            void enqueueLogSave();
           }
         }
       } catch (e) {
@@ -542,11 +549,26 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             const normalized = normalizeCombatSessionFile(JSON.parse(rawSession));
             const recovered = recoverInterruptedCombatSession(normalized);
             if (alive) {
-              roundTrackerRef.current.setSessionId(recovered.sessionId);
-              combatSessionRef.current = recovered;
-              setCombatSession(recovered);
+              const live = combatSessionRef.current;
+              const liveHasData = live.events.length > 0 || live.battles.length > 0 || live.rejectedCount > 0;
+              if (!liveHasData) {
+                roundTrackerRef.current.setSessionId(recovered.sessionId);
+                combatSessionRef.current = recovered;
+                setCombatSession(recovered);
+              }
               if (recovered !== normalized) {
-                void zhuagui.saveCombatSession(recovered.sessionId, JSON.stringify(recovered, null, 2)).catch(() => {});
+                const snapJson = JSON.stringify(recovered, null, 2);
+                const snapId = recovered.sessionId;
+                const task = combatWriteQueueRef.current
+                  .catch(() => undefined)
+                  .then(async () => {
+                    try {
+                      await zhuagui.saveCombatSession(snapId, snapJson);
+                    } catch (saveErr) {
+                      if (alive) setCombatSaveError(String(saveErr));
+                    }
+                  });
+                combatWriteQueueRef.current = task;
               }
             }
           } catch (recoverErr) {
@@ -589,7 +611,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
-  }, [toast]);
+  }, [enqueueLogSave, toast]);
 
   useEffect(() => {
     if (!lastAutoSettled) return;
@@ -611,25 +633,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         setLogSaveError("抓鬼日志尚未完成加载，当前变更暂未写入磁盘。");
         return Promise.resolve(false);
       }
-      const task = logWriteQueueRef.current
-        .catch(() => undefined)
-        .then(async (): Promise<boolean> => {
-          try {
-            const file: ZhuaguiLogFile = { version: 1, entries: logEntriesRef.current };
-            await zhuagui.saveLog(JSON.stringify(file));
-            setLogSaveError(null);
-            return true;
-          } catch (e) {
-            const msg = String(e);
-            setLogSaveError(msg);
-            toast(`保存抓鬼日志失败：${msg}`, "err");
-            return false;
-          }
-        });
-      logWriteQueueRef.current = task.then(() => undefined);
-      return task;
+      return enqueueLogSave();
     },
-    [logReady, toast],
+    [enqueueLogSave, logReady],
   );
 
   const retrySaveLog = useCallback(async () => {
@@ -1217,6 +1223,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       const next: ActiveGhostTask = {
         ...prev,
         coordRefined: !prev.coordRefined,
+        coordPrecision: !prev.coordRefined ? "exact" : "range",
         ...(prev.coordRefined ? { initialX: prev.x, initialY: prev.y } : {}),
         source: "manual",
       };
@@ -1229,7 +1236,12 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   );
 
   const settleTask = useCallback(
-    (kind: GhostKind, mode: "manual" | "auto_vanished" | "auto_replaced", overrideTask?: ActiveGhostTask) => {
+    (
+      kind: GhostKind,
+      mode: "manual" | "auto_vanished" | "auto_replaced",
+      overrideTask?: ActiveGhostTask,
+      confirmedReplace = true,
+    ) => {
       const ref = kind === "small" ? smallRef : bigRef;
       const current = overrideTask ?? ref.current;
       if (!current) return;
@@ -1242,7 +1254,16 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const finalized = roundTrackerRef.current.finalizeNow("task_settled", now);
         applyRoundOutcome(finalized);
       }
+      const outcome: "confirmed" | "unverified" =
+        mode === "manual" ? "confirmed" : mode === "auto_replaced" && confirmedReplace ? "confirmed" : "unverified";
       const matchedBattle = roundTrackerRef.current.consumeCompletedBattleForTask(current, now);
+      if (matchedBattle && outcome === "confirmed" && matchedBattle.completionSource !== "settled") {
+        const confirmedBattle = { ...matchedBattle, completionSource: "settled" as const };
+        const nextSession = upsertBattleInSession(combatSessionRef.current, confirmedBattle);
+        combatSessionRef.current = nextSession;
+        setCombatSession(nextSession);
+        scheduleCombatSessionSave(nextSession);
+      }
       const resolvedArchetype =
         current.archetype !== "unknown"
           ? current.archetype
@@ -1267,7 +1288,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         ...(matchedBattle ? { battleRounds: matchedBattle.totalRounds, battleId: matchedBattle.battleId } : {}),
         source: current.source,
         settleMode: mode,
-        outcome: mode === "auto_vanished" ? "unverified" : "confirmed",
+        outcome,
       };
       autoSettleTracker.current.reset(kind);
       if (lastCombatSampleRef.current?.kind === kind) {
@@ -1306,7 +1327,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         `${mode === "manual" ? "已记录" : "已自动结算"} ${kind === "small" ? "小鬼" : "大鬼"} · ${ZHUAGUI_MAPS[current.mapId].name}`,
       );
     },
-    [applyRoundOutcome, emitEvent, logReady, persistLog, toast],
+    [applyRoundOutcome, emitEvent, logReady, persistLog, scheduleCombatSessionSave, toast],
   );
 
   const markDone = useCallback(
@@ -1354,7 +1375,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       const ref = kind === "small" ? smallRef : bigRef;
       const prev = ref.current;
       if (!manual && prefsRef.current.autoSettle && shouldSettleOnReplace(prev, parsed, now)) {
-        settleTask(kind, "auto_replaced", prev!);
+        const confirmedReplace = Boolean(
+          prev &&
+            prev.round !== null &&
+            parsed.round !== null &&
+            (parsed.round === prev.round + 1 || (prev.round === 10 && parsed.round === 1)),
+        );
+        settleTask(kind, "auto_replaced", prev!, confirmedReplace);
       }
       const next = mergeGhostTaskUpdate(
         prev,

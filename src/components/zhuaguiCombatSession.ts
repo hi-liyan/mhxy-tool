@@ -73,6 +73,8 @@ export interface CombatBattleRecord {
   totalRounds: number;
   roundBucket: RoundBucket;
   status: "in_progress" | "completed" | "aborted";
+  /** 完成来源：settled=由抓鬼完成/替换结算关联；hud_exit=仅靠 HUD 消失推算退战 */
+  completionSource?: "settled" | "hud_exit";
   rounds: CombatRoundRecord[];
   simulated?: boolean;
 }
@@ -399,6 +401,9 @@ export function normalizeCombatSessionFile(raw: unknown): CombatStatsSessionFile
         totalRounds,
         roundBucket: totalRounds <= 1 ? "one_round" : "multi_round",
         status: b.status === "completed" || b.status === "aborted" ? b.status : "in_progress",
+        ...(b.completionSource === "settled" || b.completionSource === "hud_exit"
+          ? { completionSource: b.completionSource }
+          : {}),
         rounds,
         ...(b.simulated ? { simulated: true } : {}),
       });
@@ -877,7 +882,11 @@ export class CombatRoundTracker {
     journal.push(makeJournalEntry("round_settled", this.active, cur, now));
   }
 
-  private finalizeActive(status: "completed" | "aborted", now: number): { settled: CombatBattleRecord; journal: CombatRoundJournalEntry[] } | null {
+  private finalizeActive(
+    status: "completed" | "aborted",
+    now: number,
+    completionSource?: "settled" | "hud_exit",
+  ): { settled: CombatBattleRecord; journal: CombatRoundJournalEntry[] } | null {
     if (!this.active) return null;
     const journal: CombatRoundJournalEntry[] = [];
     const endAt = Math.max(this.active.startedAt, Math.min(now, this.lastCombatSeenAt || now));
@@ -888,6 +897,9 @@ export class CombatRoundTracker {
     this.active.totalRounds = Math.max(1, maxR);
     this.active.roundBucket = this.active.totalRounds <= 1 ? "one_round" : "multi_round";
     this.active.status = status;
+    if (status === "completed" && completionSource) {
+      this.active.completionSource = completionSource;
+    }
     const finalRound = this.active.rounds[this.active.rounds.length - 1];
     if (finalRound) {
       journal.push(makeJournalEntry("battle_completed", this.active, finalRound, endAt));
@@ -908,7 +920,7 @@ export class CombatRoundTracker {
 
   finalizeNow(reason: "task_settled" | "stopped" | "new_session", now = Date.now()): RoundObserveOutcome {
     const status = reason === "task_settled" ? "completed" : "aborted";
-    const res = this.finalizeActive(status, now);
+    const res = this.finalizeActive(status, now, status === "completed" ? "settled" : undefined);
     if (!res) {
       return { inCombat: false, battleChanged: false, activeBattle: null, settledBattle: null, journalEntries: [] };
     }
@@ -937,7 +949,7 @@ export class CombatRoundTracker {
       }
       this.nonCombatStreak += 1;
       if (this.nonCombatStreak >= 2 && now - this.lastCombatSeenAt >= 1800) {
-        const res = this.finalizeActive("completed", now);
+        const res = this.finalizeActive("completed", now, "hud_exit");
         if (res) {
           return {
             inCombat: false,

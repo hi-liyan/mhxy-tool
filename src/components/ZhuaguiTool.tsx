@@ -502,7 +502,11 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
 
           <div className="zg-col">
             <div className="zg-stats-row">
-              <Stat label="近 1 小时" value={`${zg.stats.hourCount}`} sub="完成只数" />
+              <Stat
+                label="近 1 小时"
+                value={`${zg.stats.hourCount}`}
+                sub={`已确认完成${zg.stats.unverifiedHourCount > 0 ? ` · 待核 ${zg.stats.unverifiedHourCount}` : ""}`}
+              />
               <Stat
                 label="一回合率"
                 value={zg.roundStats.totalBattles > 0 ? `${zg.roundStats.oneRoundRatePct}%` : "-"}
@@ -512,14 +516,14 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                     : "进战自动统计"
                 }
               />
-              <Stat label="平均耗时" value={formatDuration(zg.stats.avgDurationSec)} sub="单只均值" />
+              <Stat label="平均耗时" value={formatDuration(zg.stats.avgDurationSec)} sub="已确认均值" />
               <Stat
-              label="累计抓鬼"
-              value={`${zg.stats.total}`}
-              sub={`小 ${zg.stats.smallCount} / 大 ${zg.stats.bigCount}${
-                zg.stats.unverifiedCount > 0 ? ` · 待核 ${zg.stats.unverifiedCount}` : ""
-              }`}
-            />
+                label="累计抓鬼"
+                value={`${zg.stats.confirmedCount}`}
+                sub={`小 ${zg.stats.smallCount} / 大 ${zg.stats.bigCount}${
+                  zg.stats.unverifiedCount > 0 ? ` · 待核 ${zg.stats.unverifiedCount}` : ""
+                }`}
+              />
             </div>
 
             <div className="card zg-panel">

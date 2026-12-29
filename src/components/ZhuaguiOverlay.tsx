@@ -274,6 +274,11 @@ export function ZhuaguiOverlay() {
                       <span className="zg-pad-pane-meta">
                         {kindText}
                         {task.round !== null ? `·${task.round}环` : ""}
+                        {task.coordPrecision === "unknown"
+                          ? task.coordRefined
+                            ? "·点位待核"
+                            : "·范围待核"
+                          : ""}
                       </span>
                     </span>
                     <button

@@ -740,6 +740,8 @@ export interface ActiveGhostTask {
   initialX: number;
   initialY: number;
   coordRefined: boolean;
+  /** OCR 原文坐标语义：range=附近，exact=处，unknown=未识别出后缀（待核） */
+  coordPrecision?: "range" | "exact" | "unknown";
   archetype: GhostArchetypeId;
   /** 完整任务名号（如：巳时二刻浇虚鬼、未时三刻胎卵鬼王） */
   ghostTitle?: string;
@@ -849,6 +851,12 @@ export function mergeGhostTaskUpdate(
       incoming.coordRefined !== undefined
         ? incoming.coordRefined
         : precisionToRefined(incoming.coordPrecision) ?? false;
+    const initialPrecision: "range" | "exact" | "unknown" =
+      isManual || incoming.coordRefined !== undefined
+        ? initialRefined
+          ? "exact"
+          : "range"
+        : incoming.coordPrecision ?? "unknown";
     return {
       kind: incoming.kind,
       mapId: incoming.mapId,
@@ -857,6 +865,7 @@ export function mergeGhostTaskUpdate(
       initialX: incoming.x,
       initialY: incoming.y,
       coordRefined: initialRefined,
+      coordPrecision: initialPrecision,
       archetype: incoming.archetype,
       ghostTitle: incoming.ghostTitle,
       ghostName: incoming.ghostName,
@@ -868,17 +877,19 @@ export function mergeGhostTaskUpdate(
     };
   }
 
-  const movedFromInitial = incoming.x !== prev.initialX || incoming.y !== prev.initialY;
-  const revertedToInitial = !isManual && prev.coordRefined && incoming.x === prev.initialX && incoming.y === prev.initialY;
   const explicitFromText = !isManual ? precisionToRefined(incoming.coordPrecision) : undefined;
   const coordRefined =
     isManual && incoming.coordRefined !== undefined
       ? incoming.coordRefined
       : explicitFromText !== undefined
         ? explicitFromText
-        : revertedToInitial
-          ? false
-          : prev.coordRefined || movedFromInitial;
+        : prev.coordRefined;
+  const coordPrecision: "range" | "exact" | "unknown" =
+    isManual && incoming.coordRefined !== undefined
+      ? coordRefined
+        ? "exact"
+        : "range"
+      : incoming.coordPrecision ?? (isManual ? (coordRefined ? "exact" : "range") : "unknown");
   const archetype = isManual
     ? incoming.archetype
     : incoming.archetype !== "unknown"
@@ -898,6 +909,7 @@ export function mergeGhostTaskUpdate(
     prev.initialX === initialX &&
     prev.initialY === initialY &&
     prev.coordRefined === coordRefined &&
+    prev.coordPrecision === coordPrecision &&
     prev.archetype === archetype &&
     prev.round === round &&
     prev.ghostTitle === ghostTitle &&
@@ -914,6 +926,7 @@ export function mergeGhostTaskUpdate(
     initialX,
     initialY,
     coordRefined,
+    coordPrecision,
     archetype,
     ghostTitle,
     ghostName,

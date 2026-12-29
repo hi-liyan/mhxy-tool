@@ -211,7 +211,7 @@ test("坐标演进与 ±50 几何不变量：同图收敛切点位，超 ±50 �
   assert.equal(init.coordRefined, false);
   assert.deepEqual([init.initialX, init.initialY, init.x, init.y], [100, 80, 100, 80]);
 
-  // 同图同环且在 ±50 内更新坐标 -> 自动切换为点位，保留 initial 与 acceptedAt
+  // 同图同环且带「处」语义更新坐标 -> 自动切换为点位，保留 initial 与 acceptedAt
   const refined = mergeGhostTaskUpdate(init, {
     kind: "small",
     mapId: "al",
@@ -219,9 +219,11 @@ test("坐标演进与 ±50 几何不变量：同图收敛切点位，超 ±50 �
     y: 65,
     round: 3,
     archetype: "mamian",
+    coordPrecision: "exact",
     source: "ocr",
   }, 2000);
   assert.equal(refined.coordRefined, true);
+  assert.equal(refined.coordPrecision, "exact");
   assert.deepEqual([refined.initialX, refined.initialY, refined.x, refined.y], [100, 80, 132, 65]);
   assert.equal(refined.acceptedAt, 1000);
   assert.equal(refined.archetype, "mamian");
@@ -574,36 +576,43 @@ test("名号冲突需两帧一致才确认、同坐标不同环/名号不被抑�
   tracker.dismiss("small|al|38|122", 2000, { round: 1, ghostName: "浇虚鬼" });
   assert.equal(tracker.isDismissed("small|al|38|122", 2000 + 300_000, { round: 2, ghostName: "温斯鬼" }), false);
 
-  // 坐标变化切精确点位，但若 OCR 稳定恢复回 initialX/initialY 则自动恢复 ±50 范围框
-  const init = mergeGhostTaskUpdate(null, {
+  // 先识别到「附近」范围，随后即使坐标微变但后缀未知（unknown），不得仅凭数值变化误切为精确点位
+  const initNear = mergeGhostTaskUpdate(null, {
     kind: "small",
     mapId: "al",
     x: 38,
     y: 122,
     round: 1,
     archetype: "unknown",
+    coordPrecision: "range",
     source: "ocr",
   }, 1000);
-  const shifted = mergeGhostTaskUpdate(init, {
+  const shiftedUnknown = mergeGhostTaskUpdate(initNear, {
     kind: "small",
     mapId: "al",
     x: 39,
     y: 122,
     round: 1,
     archetype: "unknown",
+    coordPrecision: "unknown",
     source: "ocr",
   }, 2000);
-  assert.equal(shifted.coordRefined, true);
-  const reverted = mergeGhostTaskUpdate(shifted, {
+  assert.equal(shiftedUnknown.x, 39);
+  assert.equal(shiftedUnknown.coordRefined, false);
+  assert.equal(shiftedUnknown.coordPrecision, "unknown");
+  // 若文本明确变为「处」，立即切换精确点位
+  const becameExact = mergeGhostTaskUpdate(shiftedUnknown, {
     kind: "small",
     mapId: "al",
-    x: 38,
-    y: 122,
+    x: 42,
+    y: 118,
     round: 1,
     archetype: "unknown",
+    coordPrecision: "exact",
     source: "ocr",
   }, 3000);
-  assert.equal(reverted.coordRefined, false);
+  assert.equal(becameExact.coordRefined, true);
+  assert.equal(becameExact.coordPrecision, "exact");
 });
 
 test("解析识别「附近 / 处」坐标语义、碗子山/波月洞鬼王地图、北俱传送女娲坐标与待核日志统计", () => {
@@ -640,7 +649,7 @@ test("解析识别「附近 / 处」坐标语义、碗子山/波月洞鬼王地�
   assert.equal(unknownMap.mapId, null);
   assert.equal(unknownMap.rawMapToken, "蓬莱仙岛");
 
-  // 自动消失待核日志统计
+  // 自动消失待核日志不计入完成数、近一小时完成数、地图分布及主怪分布，仅单独统计待核数
   const st = computeZhuaguiStats(
     [
       { id: "1", ts: 1000, kind: "small", round: 1, mapId: "al", x: 38, y: 122, archetype: "mamian", source: "ocr", outcome: "confirmed" },
@@ -648,7 +657,14 @@ test("解析识别「附近 / 处」坐标语义、碗子山/波月洞鬼王地�
     ],
     3000,
   );
-  assert.equal(st.total, 2);
+  assert.equal(st.totalEntries, 2);
+  assert.equal(st.total, 1);
   assert.equal(st.confirmedCount, 1);
   assert.equal(st.unverifiedCount, 1);
+  assert.equal(st.hourCount, 1);
+  assert.equal(st.unverifiedHourCount, 1);
+  assert.equal(st.smallCount, 1);
+  assert.equal(st.bigCount, 0);
+  assert.equal(st.mapCounts.length, 1);
+  assert.equal(st.mapCounts[0].mapId, "al");
 });

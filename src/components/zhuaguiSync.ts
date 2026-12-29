@@ -237,11 +237,13 @@ export function formatDuration(sec?: number): string {
 
 export interface ZhuaguiStats {
   total: number;
+  totalEntries: number;
   confirmedCount: number;
   unverifiedCount: number;
   smallCount: number;
   bigCount: number;
   hourCount: number;
+  unverifiedHourCount: number;
   avgDurationSec: number;
   validDurationCount: number;
   excludedLongDurationCount: number;
@@ -254,12 +256,13 @@ export interface ZhuaguiStats {
 }
 
 export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs = Date.now()): ZhuaguiStats {
-  const total = entries.length;
+  const totalEntries = entries.length;
   let confirmedCount = 0;
   let unverifiedCount = 0;
   let smallCount = 0;
   let bigCount = 0;
   let hourCount = 0;
+  let unverifiedHourCount = 0;
   let durSum = 0;
   let durCnt = 0;
   let excludedLongDurationCount = 0;
@@ -273,11 +276,17 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
 
   const oneHourAgo = nowMs - 3600 * 1000;
   for (const e of entries) {
-    if (e.outcome === "unverified") unverifiedCount += 1;
-    else confirmedCount += 1;
+    const inHour = e.ts >= oneHourAgo && e.ts <= nowMs;
+    if (e.outcome === "unverified") {
+      unverifiedCount += 1;
+      if (inHour) unverifiedHourCount += 1;
+      // 待核记录仅在日志列表中单独统计，不计入完成只数、均耗时、分布或建议基线
+      continue;
+    }
+    confirmedCount += 1;
     if (e.kind === "small") smallCount += 1;
     else bigCount += 1;
-    if (e.ts >= oneHourAgo && e.ts <= nowMs) hourCount += 1;
+    if (inHour) hourCount += 1;
     if (e.durationSec && e.durationSec > 0) {
       if (e.durationSec < 3600) {
         durSum += e.durationSec;
@@ -303,6 +312,7 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
     mapAgg.set(e.mapId, cur);
   }
 
+  const total = confirmedCount;
   const archetypeCounts = [...archMap.entries()]
     .map(([id, count]) => ({
       id,
@@ -323,11 +333,13 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
 
   return {
     total,
+    totalEntries,
     confirmedCount,
     unverifiedCount,
     smallCount,
     bigCount,
     hourCount,
+    unverifiedHourCount,
     avgDurationSec: durCnt > 0 ? Math.round(durSum / durCnt) : 0,
     validDurationCount: durCnt,
     excludedLongDurationCount,
