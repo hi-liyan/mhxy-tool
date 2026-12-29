@@ -101,7 +101,7 @@ export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
   autoSettle: true,
   combatAutoRecognize: true,
   autoSaveSamples: true,
-  cropRect: { x: 0.72, y: 0.16, w: 0.27, h: 0.34 },
+  cropRect: { x: 0.68, y: 0.12, w: 0.31, h: 0.46 },
   ocrModelId: "ocr-small",
   visionModelId: "embed-mnv3s",
   gpuEnabled: true,

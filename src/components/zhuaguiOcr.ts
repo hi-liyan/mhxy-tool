@@ -212,12 +212,12 @@ export function normalizeOcrProfile(raw: unknown): ZhuaguiOcrProfile {
         r.x < 0 ||
         r.y < 0 ||
         r.w < 0.08 ||
-        r.w > 0.56 ||
+        r.w > 0.65 ||
         r.h < 0.08 ||
-        r.h > 0.72 ||
+        r.h > 0.85 ||
         r.x + r.w > 1.000001 ||
         r.y + r.h > 1.000001 ||
-        r.w * r.h > 0.28
+        r.w * r.h > 0.45
       ) {
         continue;
       }

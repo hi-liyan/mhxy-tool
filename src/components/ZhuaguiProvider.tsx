@@ -2345,13 +2345,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           setHasSavedPanel(Boolean(mem) || readPanel(key) !== undefined);
           setPanelStatus(!curPrefs.autoLocate ? "手动裁剪" : panel.verified ? "正在复查已保存的位置" : "本地搜索任务栏");
         }
-        // Tier 2: 已保存/已定位框连续 2 次失败时先自动扩框，避免立刻触发全图扫描
+        // Tier 2: 已保存/已定位框连续 2~3 次失败时先自动扩框，避免立刻触发全图扫描
         let expandedTemp: PanelRect | null = null;
-        if (curPrefs.autoLocate && panel.rect && panel.misses === 2 && !panel.rescan) {
+        if (curPrefs.autoLocate && panel.rect && (panel.misses === 2 || panel.misses === 3) && !panel.rescan) {
           expandedTemp = expandPanel(panel.rect);
           setPanelStatus("未读全任务，自动扩框重试（Tier 2）");
         }
-        if (curPrefs.autoLocate && (!panel.rect || panel.misses >= 3 || panel.rescan) && (!fromLive || started >= panel.nextScan)) {
+        if (curPrefs.autoLocate && (!panel.rect || panel.misses >= 4 || panel.rescan) && (!fromLive || started >= panel.nextScan)) {
           panel.nextScan = started + 8000;
           const ocrOpts = getOcrOpts();
           const found = await scanPanel(img, (b64) => zhuagui.recognize(b64, ocrOpts)).catch(() => null);
@@ -2498,7 +2498,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           }
           ocrProfileRef.current = updatedProf;
         }
-        if (panel.misses >= 3 && curPrefs.autoLocate) {
+        if (panel.misses >= 4 && curPrefs.autoLocate) {
           setPanelStatus("未读到完整任务，将重新定位");
         } else if (stable && panel.verified) {
           setPanelStatus("已复用核对过的任务栏位置");

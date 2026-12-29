@@ -28,12 +28,12 @@ export function validPanel(r: PanelRect | undefined): r is PanelRect {
     r.x >= 0 &&
     r.y >= 0 &&
     r.w >= 0.08 &&
-    r.w <= 0.56 &&
+    r.w <= 0.65 &&
     r.h >= 0.08 &&
-    r.h <= 0.72 &&
+    r.h <= 0.85 &&
     r.x + r.w <= 1.000001 &&
     r.y + r.h <= 1.000001 &&
-    r.w * r.h <= 0.28
+    r.w * r.h <= 0.45
   );
 }
 
@@ -67,8 +67,8 @@ export function locatePanel(regions: OcrRegion[], width: number, height: number)
       (b) =>
         b.left >= anchor.left - 3 * line &&
         b.left < anchor.left + span &&
-        b.top >= anchor.top - line * 0.6 &&
-        b.top <= anchor.top + line * 14,
+        b.top >= anchor.top - line * 6 &&
+        b.top <= anchor.top + line * 20,
     );
     const relevant = near.filter(
       (b) => title.test(b.text) || coords.test(b.text) || matchMapNameInText(b.text, true) !== null,
@@ -78,10 +78,10 @@ export function locatePanel(regions: OcrRegion[], width: number, height: number)
     if (!map && !pair) continue;
     const rank = Number(map) * 3 + Number(pair) * 2 + relevant.filter((b) => title.test(b.text)).length;
     if (rank <= score) continue;
-    const left = Math.max(0, Math.min(...relevant.map((b) => b.left)) - line * 1.5);
-    const top = Math.max(0, anchor.top - line * 1.5);
-    const right = Math.min(width, Math.max(anchor.left + span, ...relevant.map((b) => b.right + line)));
-    const bottom = Math.min(height, Math.max(anchor.top + line * 8, ...relevant.map((b) => b.bottom + line * 2)));
+    const left = Math.max(0, Math.min(anchor.left, ...relevant.map((b) => b.left)) - line * 2);
+    const top = Math.max(0, Math.min(anchor.top, ...relevant.map((b) => b.top)) - line * 2);
+    const right = Math.min(width, Math.max(anchor.left + span, ...relevant.map((b) => b.right + line * 1.5)));
+    const bottom = Math.min(height, Math.max(anchor.top + line * 10, ...relevant.map((b) => b.bottom + line * 3.5)));
     const rect = { x: left / width, y: top / height, w: (right - left) / width, h: (bottom - top) / height };
     if (validPanel(rect)) {
       score = rank;
@@ -93,13 +93,13 @@ export function locatePanel(regions: OcrRegion[], width: number, height: number)
 
 export async function scanPanel(img: HTMLImageElement, recognize: (imgBase64: string) => Promise<OcrRegion[]>) {
   const canvas = document.createElement("canvas");
-  const scale = Math.min(1, 1280 / img.naturalWidth, 960 / img.naturalHeight);
+  const scale = Math.min(1, 1600 / img.naturalWidth, 1200 / img.naturalHeight);
   canvas.width = Math.round(img.naturalWidth * scale);
   canvas.height = Math.round(img.naturalHeight * scale);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("无法创建任务栏定位画布");
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  const boxes = await recognize(canvas.toDataURL("image/jpeg", 0.92).split(",")[1]);
+  const boxes = await recognize(canvas.toDataURL("image/png").split(",")[1]);
   return locatePanel(boxes, canvas.width, canvas.height);
 }
 
@@ -139,14 +139,14 @@ function entries(): Entry[] {
   }
 }
 
-export function expandPanel(rect: PanelRect, padX = 0.06, padY = 0.07): PanelRect {
+export function expandPanel(rect: PanelRect, padX = 0.08, padY = 0.11): PanelRect {
   const cx = rect.x + rect.w / 2;
   const cy = rect.y + rect.h / 2;
-  let w = Math.min(0.56, rect.w + padX * 2);
-  let h = Math.min(0.72, rect.h + padY * 2);
+  let w = Math.min(0.65, rect.w + padX * 2);
+  let h = Math.min(0.85, rect.h + padY * 2);
   // 面积超限时按原框中心等比缩放，避免裁掉右下角
-  if (w * h > 0.28) {
-    const k = Math.sqrt(0.275 / (w * h));
+  if (w * h > 0.45) {
+    const k = Math.sqrt(0.44 / (w * h));
     w = Math.max(0.08, w * k);
     h = Math.max(0.08, h * k);
   }
