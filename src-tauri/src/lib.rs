@@ -16,6 +16,7 @@ mod notes;
 mod ocr;
 mod updater;
 mod vault;
+mod vision;
 mod zhuagui;
 
 const DATA_FILE: &str = "data.json";
@@ -301,12 +302,15 @@ pub fn run() {
             desktop::zhuagui_overlay_hide,
             desktop::zhuagui_overlay_resize,
             ocr::zhuagui_ocr,
+            vision::zhuagui_embed,
             zhuagui::zhuagui_load_log,
             zhuagui::zhuagui_save_log,
             zhuagui::zhuagui_load_ocr_profile,
             zhuagui::zhuagui_save_ocr_profile,
             zhuagui::zhuagui_load_pet_stats,
             zhuagui::zhuagui_save_pet_stats,
+            zhuagui::zhuagui_load_templates,
+            zhuagui::zhuagui_save_templates,
             zhuagui::zhuagui_append_event,
             zhuagui::zhuagui_save_sample,
             zhuagui::zhuagui_samples_stats,

@@ -815,6 +815,7 @@ export const cixin = {
 const ZHUAGUI_LOG_LS_KEY = "xuanzhi-zhuagui-log";
 const ZHUAGUI_OCR_PROFILE_LS_KEY = "xuanzhi-zhuagui-ocr-profile";
 const ZHUAGUI_PET_STATS_LS_KEY = "xuanzhi-zhuagui-pet-stats";
+const ZHUAGUI_TEMPLATES_LS_KEY = "xuanzhi-zhuagui-templates";
 
 export interface ZhuaguiSamplesStats {
   count: number;
@@ -925,5 +926,28 @@ export const zhuagui = {
   locatePanel: async (imageDataUrl: string): Promise<string> => {
     requireTauri("AI 全图定位任务栏");
     return invoke<string>("zhuagui_ai_calibrate", { imageDataUrl, ocrText: "", locatePanel: true });
+  },
+  embedMonster: async (imageBase64: string): Promise<number[]> => {
+    requireTauri("主怪视觉特征提取");
+    return invoke<number[]>("zhuagui_embed", { imageBase64 });
+  },
+  identifyCombatBoss: async (imageDataUrl: string, taskContext: string): Promise<string> => {
+    requireTauri("AI 辨认战斗主怪");
+    return invoke<string>("zhuagui_ai_calibrate", {
+      imageDataUrl,
+      ocrText: taskContext,
+      identifyCombatBoss: true,
+    });
+  },
+  loadTemplates: async (): Promise<string | null> => {
+    if (!inTauri) return localStorage.getItem(ZHUAGUI_TEMPLATES_LS_KEY);
+    return invoke<string | null>("zhuagui_load_templates");
+  },
+  saveTemplates: async (json: string): Promise<void> => {
+    if (!inTauri) {
+      localStorage.setItem(ZHUAGUI_TEMPLATES_LS_KEY, json);
+      return;
+    }
+    return invoke<void>("zhuagui_save_templates", { json });
   },
 };

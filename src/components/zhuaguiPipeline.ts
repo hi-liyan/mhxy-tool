@@ -1,5 +1,5 @@
 import type { OcrRegion } from "../storage";
-import { ZHUAGUI_MAPS, type GhostKind } from "./zhuaguiData";
+import { isSameGhostInstance, ZHUAGUI_MAPS, type ActiveGhostTask, type GhostKind } from "./zhuaguiData";
 import { signatureDiffRatio, type ParsedGhostResult } from "./zhuaguiOcr";
 
 export const kinds = ["small", "big"] as const;
@@ -81,6 +81,10 @@ export class TaskTracker {
     this.dismissedMap.set(key, now);
   }
 
+  undismiss(key: string) {
+    this.dismissedMap.delete(key);
+  }
+
   isDismissed(key: string, now = Date.now()) {
     const at = this.dismissedMap.get(key);
     if (at === undefined) return false;
@@ -151,5 +155,85 @@ export class TaskTracker {
     this.stableSignature = live && !missing && !waiting ? signature : "";
     this.delay = waiting ? 350 : missing ? [350, 700, 1400][this.misses - 1] ?? 3000 : 1500;
     return { ready, waiting, retryAi: !live || this.misses >= 2 || (!missing && !waiting) };
+  }
+}
+
+export const AUTO_SETTLE_MIN_VANISH_ALIVE_MS = 10_000;
+export const AUTO_SETTLE_MIN_REPLACE_ALIVE_MS = 15_000;
+export const AUTO_SETTLE_VANISH_FRAMES = 3;
+export const AUTO_SETTLE_VANISH_MS = 3_500;
+
+export function shouldSettleOnReplace(
+  prev: ActiveGhostTask | null,
+  incoming: Pick<ParsedGhostResult, "mapId" | "x" | "y" | "round" | "ghostTitle" | "ghostName">,
+  now = Date.now(),
+): boolean {
+  if (!prev || !incoming.mapId || incoming.x === null || incoming.y === null) return false;
+  if (
+    isSameGhostInstance(prev, {
+      mapId: incoming.mapId,
+      x: incoming.x,
+      y: incoming.y,
+      round: incoming.round,
+      ghostTitle: incoming.ghostTitle,
+      ghostName: incoming.ghostName,
+    })
+  ) {
+    return false;
+  }
+  if (now - prev.acceptedAt < AUTO_SETTLE_MIN_REPLACE_ALIVE_MS) return false;
+  if (prev.round !== null && incoming.round !== null) {
+    return incoming.round === prev.round + 1 || (prev.round === 10 && incoming.round === 1);
+  }
+  return true;
+}
+
+export class AutoSettleTracker {
+  private missing = new Map<GhostKind, { streak: number; firstAt: number }>();
+
+  reset(kind?: GhostKind) {
+    if (kind) this.missing.delete(kind);
+    else this.missing.clear();
+  }
+
+  observe(opts: {
+    activeSmall: ActiveGhostTask | null;
+    activeBig: ActiveGhostTask | null;
+    parsedTasks: ParsedGhostResult[];
+    panelVisible: boolean;
+    fromLive: boolean;
+    now: number;
+  }): GhostKind[] {
+    if (!opts.fromLive) return [];
+    const activeByKind: Record<GhostKind, ActiveGhostTask | null> = {
+      small: opts.activeSmall,
+      big: opts.activeBig,
+    };
+    const settled: GhostKind[] = [];
+    for (const kind of kinds) {
+      const active = activeByKind[kind];
+      if (!active) {
+        this.missing.delete(kind);
+        continue;
+      }
+      const stillPresent = opts.parsedTasks.some((t) => t.kind === kind);
+      if (stillPresent) {
+        this.missing.delete(kind);
+        continue;
+      }
+      // 画面完全被遮挡（如 Tab 大地图盖住任务栏）时不计数，等待画面恢复
+      if (!opts.panelVisible) continue;
+      if (opts.now - active.acceptedAt < AUTO_SETTLE_MIN_VANISH_ALIVE_MS) continue;
+
+      const cur = this.missing.get(kind);
+      const streak = cur ? cur.streak + 1 : 1;
+      const firstAt = cur ? cur.firstAt : opts.now;
+      this.missing.set(kind, { streak, firstAt });
+      if (streak >= AUTO_SETTLE_VANISH_FRAMES && opts.now - firstAt >= AUTO_SETTLE_VANISH_MS) {
+        this.missing.delete(kind);
+        settled.push(kind);
+      }
+    }
+    return settled;
   }
 }

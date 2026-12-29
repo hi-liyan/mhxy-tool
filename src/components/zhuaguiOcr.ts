@@ -120,6 +120,9 @@ export interface ParsedGhostResult {
   x: number | null;
   y: number | null;
   archetype: GhostArchetypeId;
+  ghostTitle?: string;
+  ghostName?: string;
+  timePrefix?: string;
   round: number | null;
   confidence: number;
   rawText: string;
@@ -421,13 +424,45 @@ function detectArchetype(text: string, profile: ZhuaguiOcrProfile, kind: GhostKi
 }
 
 function detectKind(text: string, mapId: ZhuaguiMapId | null): GhostKind | null {
-  if (/黑无常|鬼王|大鬼|轮回司/.test(text)) return "big";
+  if (/黑无常|鬼王|大鬼|轮回司|千年厉鬼/.test(text)) return "big";
   if (/钟馗|捉鬼|抓鬼|小鬼/.test(text)) return "small";
   if (mapId) {
     const m = ZHUAGUI_MAPS[mapId];
     if (m.ghostKinds.length === 1) return m.ghostKinds[0];
   }
   return null;
+}
+
+const INVALID_GHOST_NAMES = new Set(["捉鬼", "抓鬼", "小鬼", "大鬼", "鬼王", "千年厉鬼", "一对鬼"]);
+
+export function extractGhostTitle(text: string): {
+  ghostTitle?: string;
+  ghostName?: string;
+  timePrefix?: string;
+} {
+  const normalized = compactOcrText(text).replace(/[·.，,、]/g, "");
+  // 1. 优先匹配带「子丑寅卯...时(一二三四刻)」锚点的完整名号（兼容「已/己」误识为「巳」）
+  const timed = normalized.match(
+    /(?:抓回?|捉回?|降服|打败)?([子丑寅卯辰巳已己午未申酉戌亥]时(?:[一二三四]刻)?)([\u4e00-\u9fa5]{1,5}(?:鬼王|鬼|马面|牛头|僵尸|骷髅怪?|吸血鬼|夜罗刹|幽灵|鬼将|炎魔神))/,
+  );
+  if (timed) {
+    const timePrefix = timed[1].replace(/^[已己]时/, "巳时");
+    const ghostName = timed[2];
+    if (!INVALID_GHOST_NAMES.has(ghostName)) {
+      return { timePrefix, ghostName, ghostTitle: `${timePrefix}${ghostName}` };
+    }
+  }
+  // 2. 无时辰前缀时，仅在「抓 / 捉 / 降服」动词后提取（剥离残余时辰前缀）
+  const untimed = normalized.match(
+    /(?:抓回?(?:一对)?|捉回?(?:一对)?|降服)([\u4e00-\u9fa5]{2,8}(?:鬼王|鬼|马面|牛头|僵尸|骷髅怪?|吸血鬼|夜罗刹|幽灵|鬼将|炎魔神))/,
+  );
+  if (untimed) {
+    const ghostName = untimed[1].replace(/^[子丑寅卯辰巳已己午未申酉戌亥]时(?:[一二三四]刻)?/, "");
+    if (ghostName.length >= 2 && !INVALID_GHOST_NAMES.has(ghostName)) {
+      return { ghostName, ghostTitle: ghostName };
+    }
+  }
+  return {};
 }
 
 function compactOcrText(rawText: string): string {
@@ -482,6 +517,7 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
   }
 
   const kind = detectKind(cleaned, mapRes.mapId);
+  const { ghostTitle, ghostName, timePrefix } = extractGhostTitle(cleaned);
   const archetype = detectArchetype(cleaned, profile, kind);
   const roundMatch = cleaned.match(/第?\s*(\d{1,2})\s*[环/个]/);
   const round = roundMatch ? Math.max(1, Math.min(10, Number(roundMatch[1]))) : null;
@@ -499,6 +535,9 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
     x,
     y,
     archetype,
+    ghostTitle,
+    ghostName,
+    timePrefix,
     round,
     confidence: Math.min(1, Number(confidence.toFixed(2))),
     rawText: cleaned,
@@ -511,7 +550,7 @@ export function parseGhostOcrTasks(rawText: string, profile: ZhuaguiOcrProfile):
   if (!cleaned) return [];
 
   const blocks = new Map<GhostKind, string>();
-  const header = /钟馗|捉鬼|抓鬼|小鬼|黑无常|鬼王|大鬼|轮回司/g;
+  const header = /钟馗|捉鬼|抓鬼|小鬼|黑无常|鬼王|大鬼|轮回司|千年厉鬼/g;
   let start = 0;
   let kind: GhostKind | null = null;
   for (const match of cleaned.matchAll(header)) {
@@ -581,12 +620,17 @@ export function parseAiCalibrationResponse(rawReply: string): AiCalibrationPaylo
     const archetype: GhostArchetypeId = isGhostArchetypeId(archRaw) ? archRaw : "unknown";
     const roundNum = Number(t.round);
     const round = Number.isFinite(roundNum) && roundNum >= 1 && roundNum <= 10 ? Math.round(roundNum) : null;
+    const rawTitle = typeof t.ghostTitle === "string" ? t.ghostTitle.trim() : "";
+    const parsedTitle = rawTitle ? extractGhostTitle(rawTitle) : {};
     tasks.push({
       kind,
       mapId: matchedMap.id,
       x,
       y,
       archetype,
+      ghostTitle: parsedTitle.ghostTitle ?? (rawTitle || undefined),
+      ghostName: parsedTitle.ghostName,
+      timePrefix: parsedTitle.timePrefix,
       round,
       confidence: 0.9,
       rawText: "",

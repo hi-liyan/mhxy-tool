@@ -5,6 +5,7 @@ import {
   DEFAULT_MOON_MAPS,
   GHOST_ARCHETYPES,
   ZHUAGUI_MAPS,
+  getGhostLore,
   getQuickPickArchetypes,
   rankGhostTasks,
   type GhostArchetypeId,
@@ -120,11 +121,16 @@ export function ZhuaguiOverlay() {
     const bodyPad = 14;
     const footH = showFoot ? 20 : 0;
     const panesChrome = ranked.reduce((sum, item, idx) => {
-      const stratH =
+      const hasLore = item.task.archetype === "unknown" && Boolean(item.task.ghostName);
+      const infoText =
         item.task.archetype !== "unknown"
-          ? Math.ceil(GHOST_ARCHETYPES[item.task.archetype].strategy.length / charsPerLine) * 15 + 12
-          : 0;
-      const pickerH = pickOpenKind === item.task.kind ? 34 : 0;
+          ? GHOST_ARCHETYPES[item.task.archetype].strategy +
+            (item.task.ghostTitle ? ` · ${item.task.ghostTitle}` : "")
+          : hasLore
+            ? `${item.task.ghostTitle ?? item.task.ghostName} · ${getGhostLore(item.task.ghostName, item.task.kind)?.summary ?? ""}`
+            : "";
+      const stratH = infoText ? Math.ceil(infoText.length / charsPerLine) * 15 + 12 : 0;
+      const pickerH = pickOpenKind === item.task.kind ? (item.task.kind === "small" ? 56 : 34) : 0;
       return sum + 32 + pickerH + stratH + (idx > 0 ? 8 : 0);
     }, 0);
     const usable = Math.max(88, viewportH - headH - bodyPad - footH - panesChrome);
@@ -196,6 +202,7 @@ export function ZhuaguiOverlay() {
             const { task, rank } = item;
             const map = ZHUAGUI_MAPS[task.mapId];
             const arch = GHOST_ARCHETYPES[task.archetype];
+            const lore = getGhostLore(task.ghostName, task.kind);
             const kindText = task.kind === "small" ? "小鬼" : "大鬼";
             const showPicker = pickOpenKind === task.kind;
             return (
@@ -207,6 +214,11 @@ export function ZhuaguiOverlay() {
                   <span className="zg-pad-pane-title">
                     {ranked.length === 2 ? (rank === 1 ? "① " : "② ") : ""}
                     <b>{map.name}</b> ({task.x},{task.y})
+                    {task.ghostTitle && (
+                      <b className="zg-pad-ghost-title" title={task.ghostTitle}>
+                        {task.ghostTitle}
+                      </b>
+                    )}
                     <span className="zg-pad-pane-meta">
                       {kindText}
                       {task.round !== null ? `·${task.round}环` : ""}
@@ -256,7 +268,18 @@ export function ZhuaguiOverlay() {
                   />
                 </div>
 
-                {task.archetype !== "unknown" && <div className="zg-pad-strat">{arch.strategy}</div>}
+                {task.archetype !== "unknown" ? (
+                  <div className="zg-pad-strat">
+                    {arch.strategy}
+                    {task.ghostTitle && <span className="zg-pad-strat-name"> · {task.ghostTitle}</span>}
+                  </div>
+                ) : (
+                  lore && (
+                    <div className="zg-pad-strat">
+                      <b className="zg-pad-ghost-title-inline">{task.ghostTitle ?? lore.name}</b> · {lore.summary}
+                    </div>
+                  )
+                )}
               </section>
             );
           })}

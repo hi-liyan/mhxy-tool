@@ -36,8 +36,11 @@ export interface ZhuaguiLogEntry {
   hintY?: number;
   usedEye?: boolean;
   archetype: GhostArchetypeId;
+  ghostTitle?: string;
+  ghostName?: string;
   durationSec?: number;
   source: "manual" | "ocr" | "ai";
+  settleMode?: "manual" | "auto_vanished" | "auto_replaced";
 }
 
 export interface ZhuaguiLogFile {
@@ -53,6 +56,10 @@ export interface ZhuaguiPrefs {
   verifyPanelWithAi: boolean;
   /** 是否允许在本地全图搜框连续失败时发送低分辨率全图给 AI 定位任务栏 */
   locatePanelWithAi: boolean;
+  /** 抓完交任务或接下一只时自动结算记入日志 */
+  autoSettle: boolean;
+  /** 进战斗后自动识别主怪造型（本地 ONNX 模板库优先，未命中且开启 AI 时自动学习） */
+  combatAutoRecognize: boolean;
   /** 是否在低置信度/标记不准时保存裁剪小图样本 */
   autoSaveSamples: boolean;
   /** 截图目录（可与慈心渡鬼共用） */
@@ -67,6 +74,8 @@ export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
   autoLocate: true,
   verifyPanelWithAi: false,
   locatePanelWithAi: false,
+  autoSettle: true,
+  combatAutoRecognize: true,
   autoSaveSamples: true,
   watchDirs: [],
   cropRect: { x: 0.72, y: 0.16, w: 0.27, h: 0.34 },
@@ -163,6 +172,8 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
       autoLocate: p.autoLocate !== false,
       verifyPanelWithAi: p.verifyPanelWithAi === true,
       locatePanelWithAi: p.locatePanelWithAi === true,
+      autoSettle: p.autoSettle !== false,
+      combatAutoRecognize: p.combatAutoRecognize !== false,
       autoSaveSamples: typeof p.autoSaveSamples === "boolean" ? p.autoSaveSamples : true,
       watchDirs,
       cropRect,

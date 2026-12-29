@@ -14,8 +14,10 @@ import {
   SMALL_GHOST_MAPS,
   ZHUAGUI_MAPS,
   ZHUAGUI_MAP_LIST,
+  computeNameArchetypeTendency,
   getArchetypesForKind,
   getCoordAdvice,
+  getGhostLore,
   getQuickPickArchetypes,
   type GhostArchetypeId,
   type GhostKind,
@@ -166,6 +168,22 @@ export function ZhuaguiTool() {
         <span className="zg-status-line">{zg.statusText}</span>
       </div>
 
+      {/* 自动结算 8 秒可撤销提示条 */}
+      {zg.lastAutoSettled && (
+        <div className="card zg-panel">
+          <div className="zg-panel-head">
+            <span className="small">
+              已自动结算：{ZHUAGUI_MAPS[zg.lastAutoSettled.entry.mapId]?.name ?? zg.lastAutoSettled.entry.mapId}
+              {zg.lastAutoSettled.entry.ghostTitle ? ` · ${zg.lastAutoSettled.entry.ghostTitle}` : ""}（
+              {formatDuration(zg.lastAutoSettled.entry.durationSec)}）
+            </span>
+            <button type="button" className="btn sm" onClick={zg.undoAutoSettle}>
+              撤销本次结算
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* AI 候选纠错规则轻量确认条 */}
       {zg.pendingAliases.length > 0 && (
         <div className="card zg-panel">
@@ -209,6 +227,9 @@ export function ZhuaguiTool() {
                 {zg.ranked.map(({ task, rank, reason }) => {
                   const map = ZHUAGUI_MAPS[task.mapId];
                   const arch = GHOST_ARCHETYPES[task.archetype];
+                  const lore = getGhostLore(task.ghostName, task.kind);
+                  const tendency =
+                    task.archetype === "unknown" ? computeNameArchetypeTendency(zg.logEntries, task.ghostName) : null;
                   return (
                     <div key={task.kind} className={`zg-task-card ${rank === 1 ? "is-top" : ""}`}>
                       <div className="zg-task-head">
@@ -218,6 +239,7 @@ export function ZhuaguiTool() {
                             {task.round !== null ? ` · 第${task.round}环` : ""}
                           </b>{" "}
                           {map.name} ({task.x}, {task.y})
+                          {task.ghostTitle && <span className="zg-ghost-title-pill">{task.ghostTitle}</span>}
                         </span>
                         <span className={`zg-badge ${task.coordRefined ? "exact" : "range"}`}>
                           {task.coordRefined ? "点位" : "±50 范围"}
@@ -248,16 +270,46 @@ export function ZhuaguiTool() {
 
                       <div className="zg-task-meta">
                         <span className={`zg-arch-tag tone-${arch.tone}`}>{arch.short}</span>
-                        <span>{arch.strategy}</span>
+                        <span>
+                          {task.archetype !== "unknown"
+                            ? arch.strategy
+                            : lore
+                              ? `${lore.origin}：${lore.summary}`
+                              : arch.strategy}
+                        </span>
                       </div>
+                      {lore && task.archetype !== "unknown" && (
+                        <div className="muted small">
+                          目标名号：<b className="zg-ghost-title-inline">{task.ghostTitle ?? lore.name}</b>（{lore.origin}）
+                        </div>
+                      )}
+                      {tendency && (
+                        <div className="muted small">
+                          历史经验倾向：「{task.ghostName}」近 {tendency.samples} 次中 {tendency.pct}% 为{" "}
+                          <b>{GHOST_ARCHETYPES[tendency.archetype].name}</b>
+                        </div>
+                      )}
 
                       <div className="zg-task-foot">
                         <span className="muted">
                           {getCoordAdvice(task)} · {reason}
                         </span>
-                        <button type="button" className="btn sm primary" onClick={() => zg.markDone(task.kind)}>
-                          ✓ 已抓
-                        </button>
+                        <div className="zg-task-btns">
+                          {zhuagui.available && (
+                            <button
+                              type="button"
+                              className="btn sm"
+                              disabled={zg.combatBusy || !zg.hasLastFullFrame}
+                              onClick={() => void zg.recognizeCombatBossManual()}
+                              title="从当前战斗画面辨认主怪造型（本地 ONNX + AI 学习）"
+                            >
+                              {zg.combatBusy ? "识怪中…" : "识主怪"}
+                            </button>
+                          )}
+                          <button type="button" className="btn sm primary" onClick={() => zg.markDone(task.kind)}>
+                            ✓ 已抓
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -435,6 +487,7 @@ export function ZhuaguiTool() {
                   <th>环</th>
                   <th>地图</th>
                   <th>坐标</th>
+                  <th>名号</th>
                   <th>主怪</th>
                   <th>耗时</th>
                 </tr>
@@ -449,6 +502,7 @@ export function ZhuaguiTool() {
                     <td>
                       {e.x}, {e.y}
                     </td>
+                    <td>{e.ghostTitle ?? e.ghostName ?? "-"}</td>
                     <td>{GHOST_ARCHETYPES[e.archetype]?.name ?? "未识别"}</td>
                     <td>{formatDuration(e.durationSec)}</td>
                   </tr>
@@ -743,6 +797,51 @@ export function ZhuaguiTool() {
                   </div>
                 </>
               )}
+            </section>
+
+            <section className="zg-diag-sec">
+              <h4>自动结算与战斗识怪（MobileNetV3 ONNX）</h4>
+              <div className="zg-inline-controls">
+                <label className="zg-check">
+                  <input
+                    type="checkbox"
+                    checked={zg.prefs.autoSettle}
+                    onChange={(e) => zg.updatePrefs((p) => ({ ...p, autoSettle: e.target.checked }))}
+                  />
+                  任务完成或接新鬼时自动结算
+                </label>
+                <label className="zg-check">
+                  <input
+                    type="checkbox"
+                    checked={zg.prefs.combatAutoRecognize}
+                    onChange={(e) => zg.updatePrefs((p) => ({ ...p, combatAutoRecognize: e.target.checked }))}
+                  />
+                  进战斗后自动识别主怪造型
+                </label>
+              </div>
+              <div className="zg-inline-controls">
+                <span className="muted small">已沉淀战斗主怪 ONNX 模板：{zg.templateCount} 条</span>
+                {zhuagui.available && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={zg.combatBusy || !zg.hasLastFullFrame}
+                      onClick={() => void zg.recognizeCombatBossManual()}
+                    >
+                      {zg.combatBusy ? "识怪中…" : "测试识别当前战斗主怪"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={zg.templateCount === 0}
+                      onClick={() => void zg.clearTemplates()}
+                    >
+                      清空视觉模板库
+                    </button>
+                  </>
+                )}
+              </div>
             </section>
 
             <section className="zg-diag-sec">

@@ -9,6 +9,26 @@ pub struct Region {
 }
 
 #[cfg(windows)]
+pub(crate) fn ensure_ort_initialized(
+    ocr_dir: &std::path::Path,
+) -> Result<ort::environment::Environment, String> {
+    static ORT_ENV: std::sync::OnceLock<Result<ort::environment::Environment, String>> =
+        std::sync::OnceLock::new();
+    ORT_ENV
+        .get_or_init(|| {
+            let environment = ort::init_from(ocr_dir.join("onnxruntime.dll"))
+                .map_err(|e| format!("加载本地识别运行库失败：{e}"))?
+                .with_telemetry(false)
+                .build()
+                .map_err(|e| format!("初始化本地识别环境失败：{e}"))?;
+            oar_ocr::core::inference::set_ort_environment(environment.clone())
+                .map_err(|e| format!("共享本地识别环境失败：{e}"))?;
+            Ok(environment)
+        })
+        .clone()
+}
+
+#[cfg(windows)]
 mod paddle {
     use super::Region;
     use base64::{engine::general_purpose::STANDARD, Engine};
@@ -21,13 +41,7 @@ mod paddle {
     use std::{path::Path, sync::OnceLock};
 
     fn load(dir: &Path) -> Result<OAROCR, String> {
-        let environment = ort::init_from(dir.join("onnxruntime.dll"))
-            .map_err(|e| format!("加载本地识别运行库失败：{e}"))?
-            .with_telemetry(false)
-            .build()
-            .map_err(|e| format!("初始化本地识别环境失败：{e}"))?;
-        oar_ocr::core::inference::set_ort_environment(environment)
-            .map_err(|e| format!("共享本地识别环境失败：{e}"))?;
+        super::ensure_ort_initialized(dir)?;
         OAROCRBuilder::new(
             dir.join("pp-ocrv6_small_det.onnx"),
             dir.join("pp-ocrv6_small_rec.onnx"),

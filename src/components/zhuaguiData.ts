@@ -624,6 +624,80 @@ export const DEFAULT_MOON_MAPS: ZhuaguiMapId[] = ["dm3", "tg", "jw"];
  * - 初始接取坐标保存在 initialX / initialY，地图展示 ±50 范围框与点位；
  * - 同一任务（同图、同环且新坐标仍在 initial ±50 内）坐标更新时，自动切换为最新精确点位（coordRefined = true）。
  */
+export interface GhostLoreEntry {
+  name: string;
+  kind: GhostKind;
+  origin: string;
+  summary: string;
+}
+
+/**
+ * 任务栏常见鬼怪名号知识库（出处典故与说明；名号不直接绑定战斗造型，进战后按造型切打法）。
+ */
+export const GHOST_LORE_CATALOG: Record<string, GhostLoreEntry> = {
+  浇虚鬼: { name: "浇虚鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "好说虚话、做作吹嘘之鬼；捉鬼随机 5 种造型之一，进战后看造型切打法。" },
+  恶赖鬼: { name: "恶赖鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "撒泼耍赖、纠缠不休之鬼；进战后看造型切换物理/法术/固伤。" },
+  急赖鬼: { name: "急赖鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "性急赖皮之鬼；进战后按实际造型应对。" },
+  幽冥鬼: { name: "幽冥鬼", kind: "small", origin: "地府幽冥称谓", summary: "游荡阴间之幽魂；进战后按实际主怪造型点杀。" },
+  温斯鬼: { name: "温斯鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "性情拖沓磨蹭之鬼；民间常与血厚僵尸联系，仍以进场造型为准。" },
+  冒失鬼: { name: "冒失鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "鲁莽冲撞之鬼；与温斯鬼在原著中成对出现，进场看造型应对。" },
+  丢谎鬼: { name: "丢谎鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "满口谎言之鬼；常被调侃身形滑溜，进战后看造型切换必中或法术。" },
+  诓骗鬼: { name: "诓骗鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "惯于欺瞒狡诈之鬼；进战后按主怪造型应对。" },
+  抠掏鬼: { name: "抠掏鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "小气算计、爱占便宜之鬼；进战后看造型切打法。" },
+  撩桥鬼: { name: "撩桥鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "生事挑拨之鬼；进战后按主怪造型应对。" },
+  邋遢鬼: { name: "邋遢鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "邋遢不修边幅之鬼；进战后看造型切打法。" },
+  讨吃鬼: { name: "讨吃鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "乞讨贪食之鬼；进战后按主怪造型应对。" },
+  叫街鬼: { name: "叫街鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "沿街喧闹之鬼；进战后按主怪造型应对。" },
+  黑眼鬼: { name: "黑眼鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "贪婪眼红之鬼；进战后按主怪造型应对。" },
+  醉死鬼: { name: "醉死鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "嗜酒醉亡之鬼；进战后按主怪造型应对。" },
+  心病鬼: { name: "心病鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "心怀执念郁结之鬼；进战后按主怪造型应对。" },
+  捣大鬼: { name: "捣大鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "虚张声势之鬼；进战后按主怪造型应对。" },
+  寒碜鬼: { name: "寒碜鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "窘迫寒酸之鬼；进战后按主怪造型应对。" },
+  轻薄鬼: { name: "轻薄鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "浮躁轻佻之鬼；进战后按主怪造型应对。" },
+  急急鬼: { name: "急急鬼", kind: "small", origin: "民间捉鬼称谓", summary: "急促催命之鬼；进战后按主怪造型应对。" },
+  毒鬼王: { name: "毒鬼王", kind: "big", origin: "《地藏经》摄毒鬼王", summary: "出自《地藏菩萨本愿经》，司掌毒瘴；大鬼共吸血鬼/夜罗刹/幽灵/鬼将/炎魔神 5 种造型，进战后辨认。" },
+  摄毒鬼王: { name: "摄毒鬼王", kind: "big", origin: "《地藏经》诸大鬼王", summary: "出自《地藏菩萨本愿经》，大鬼随机 5 种造型之一，进战后按实际造型应对。" },
+  胎卵鬼王: { name: "胎卵鬼王", kind: "big", origin: "《地藏经》啖胎卵鬼王", summary: "出自《地藏菩萨本愿经》；大鬼共 5 种战斗造型，进战后看造型或自动识怪切换打法。" },
+  血鬼王: { name: "血鬼王", kind: "big", origin: "《地藏经》啖血鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，注意吸血鬼带高鬼魂需驱鬼。" },
+  行病鬼王: { name: "行病鬼王", kind: "big", origin: "《地藏经》诸大鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，进战后辨认。" },
+  恶目鬼王: { name: "恶目鬼王", kind: "big", origin: "《地藏经》诸大鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，进战后辨认。" },
+  精气鬼王: { name: "精气鬼王", kind: "big", origin: "《地藏经》啖精气鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，进战后辨认。" },
+  主命鬼王: { name: "主命鬼王", kind: "big", origin: "《地藏经》诸大鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，进战后辨认。" },
+  慈心鬼王: { name: "慈心鬼王", kind: "big", origin: "《地藏经》诸大鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，进战后辨认。" },
+  福利鬼王: { name: "福利鬼王", kind: "big", origin: "《地藏经》诸大鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，进战后辨认。" },
+};
+
+export function getGhostLore(ghostName: string | undefined, kind: GhostKind): GhostLoreEntry | null {
+  if (!ghostName) return null;
+  const clean = ghostName.trim();
+  if (!clean) return null;
+  if (GHOST_LORE_CATALOG[clean]) return GHOST_LORE_CATALOG[clean];
+  return {
+    name: clean,
+    kind,
+    origin: kind === "big" ? "黑无常 · 千年厉鬼" : "钟馗 · 捉鬼名号",
+    summary:
+      kind === "big"
+        ? "大鬼名号不固定绑定造型（吸血鬼/夜罗刹/幽灵/鬼将/炎魔神），进战后识别造型切打法。"
+        : "小鬼名号不固定绑定造型（马面/牛头/僵尸/野鬼/骷髅），进战后识别造型切打法。",
+  };
+}
+
+export function computeNameArchetypeTendency(
+  entries: readonly { ghostName?: string; archetype: GhostArchetypeId }[],
+  ghostName?: string,
+): { archetype: GhostArchetypeId; pct: number; samples: number } | null {
+  if (!ghostName) return null;
+  const matched = entries.filter((e) => e.ghostName === ghostName && e.archetype !== "unknown");
+  if (matched.length < 5) return null;
+  const counts = new Map<GhostArchetypeId, number>();
+  for (const m of matched) counts.set(m.archetype, (counts.get(m.archetype) ?? 0) + 1);
+  const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (!top) return null;
+  const pct = Math.round((top[1] / matched.length) * 100);
+  return pct >= 80 ? { archetype: top[0], pct, samples: matched.length } : null;
+}
+
 export interface ActiveGhostTask {
   kind: GhostKind;
   mapId: ZhuaguiMapId;
@@ -633,6 +707,12 @@ export interface ActiveGhostTask {
   initialY: number;
   coordRefined: boolean;
   archetype: GhostArchetypeId;
+  /** 完整任务名号（如：巳时二刻浇虚鬼、未时三刻胎卵鬼王） */
+  ghostTitle?: string;
+  /** 去掉时辰刻数后的主怪名号（如：浇虚鬼、胎卵鬼王） */
+  ghostName?: string;
+  /** 时辰刻数前缀（如：巳时二刻） */
+  timePrefix?: string;
   round: number | null;
   acceptedAt: number;
   source: "manual" | "ocr" | "ai";
@@ -668,11 +748,17 @@ export function computeSearchBox(map: ZhuaguiMapDef, x: number, y: number): Sear
  */
 export function isSameGhostInstance(
   prev: ActiveGhostTask | null,
-  next: { mapId: ZhuaguiMapId; x: number; y: number; round: number | null },
+  next: { mapId: ZhuaguiMapId; x: number; y: number; round: number | null; ghostTitle?: string; ghostName?: string },
 ): boolean {
   if (!prev) return false;
   if (prev.mapId !== next.mapId) return false;
   if (prev.round !== null && next.round !== null && prev.round !== next.round) return false;
+  // 若两边均识别出主怪名号，以去掉时辰前缀的 ghostName 为准（避免前缀缺失或单帧抖动误拆分）
+  if (prev.ghostName && next.ghostName) {
+    if (prev.ghostName !== next.ghostName) return false;
+  } else if (prev.ghostTitle && next.ghostTitle && prev.ghostTitle !== next.ghostTitle) {
+    return false;
+  }
   return (
     Math.abs(next.x - prev.initialX) <= GHOST_OFFSET_RADIUS &&
     Math.abs(next.y - prev.initialY) <= GHOST_OFFSET_RADIUS
@@ -682,7 +768,7 @@ export function isSameGhostInstance(
 /**
  * 合并新识别或手工输入的任务状态，返回 null 表示无变化无需刷新。
  * - 自动源（ocr / ai）不会覆盖用户手工锁定后的同一只鬼（包括手工修正的坐标与主怪）；
- *   新任务到来（换图 / 环数冲突 / 超出 ±50）会自动解除锁定。
+ *   新任务到来（换图 / 环数冲突 / 超出 ±50 / 名号变化）会自动解除锁定。
  */
 export function mergeGhostTaskUpdate(
   prev: ActiveGhostTask | null,
@@ -693,6 +779,9 @@ export function mergeGhostTaskUpdate(
     y: number;
     round: number | null;
     archetype: GhostArchetypeId;
+    ghostTitle?: string;
+    ghostName?: string;
+    timePrefix?: string;
     source: "manual" | "ocr" | "ai";
     rawText?: string;
     coordRefined?: boolean;
@@ -703,14 +792,18 @@ export function mergeGhostTaskUpdate(
   const same = isSameGhostInstance(prev, incoming);
 
   if (!isManual && prev?.source === "manual" && same) {
-    // 同一只鬼若已手工锁定，仅在主怪未知且新识别补全时填入主怪，绝不覆盖手工坐标与已选主怪
+    // 同一只鬼若已手工锁定，仅在主怪未知/环数缺失/名号缺失且新识别补全时填入，绝不覆盖手工坐标与已选主怪
     const canFillArch = prev.archetype === "unknown" && incoming.archetype !== "unknown";
     const canFillRound = prev.round === null && incoming.round !== null;
-    if (!canFillArch && !canFillRound) return null;
+    const canFillTitle = !prev.ghostTitle && Boolean(incoming.ghostTitle);
+    if (!canFillArch && !canFillRound && !canFillTitle) return null;
     return {
       ...prev,
       archetype: canFillArch ? incoming.archetype : prev.archetype,
       round: canFillRound ? incoming.round : prev.round,
+      ghostTitle: prev.ghostTitle ?? incoming.ghostTitle,
+      ghostName: prev.ghostName ?? incoming.ghostName,
+      timePrefix: prev.timePrefix ?? incoming.timePrefix,
     };
   }
 
@@ -724,6 +817,9 @@ export function mergeGhostTaskUpdate(
       initialY: incoming.y,
       coordRefined: incoming.coordRefined === true,
       archetype: incoming.archetype,
+      ghostTitle: incoming.ghostTitle,
+      ghostName: incoming.ghostName,
+      timePrefix: incoming.timePrefix,
       round: incoming.round,
       acceptedAt: now,
       source: incoming.source,
@@ -742,6 +838,9 @@ export function mergeGhostTaskUpdate(
       ? incoming.archetype
       : prev.archetype;
   const round = incoming.round ?? prev.round;
+  const ghostTitle = incoming.ghostTitle ?? prev.ghostTitle;
+  const ghostName = incoming.ghostName ?? prev.ghostName;
+  const timePrefix = incoming.timePrefix ?? prev.timePrefix;
   // 手工修正坐标时以手工坐标作为新锚点，避免旧 OCR 帧立刻判定为偏移并回盖
   const initialX = isManual ? incoming.x : prev.initialX;
   const initialY = isManual ? incoming.y : prev.initialY;
@@ -754,6 +853,8 @@ export function mergeGhostTaskUpdate(
     prev.coordRefined === coordRefined &&
     prev.archetype === archetype &&
     prev.round === round &&
+    prev.ghostTitle === ghostTitle &&
+    prev.ghostName === ghostName &&
     (!isManual || prev.source === "manual")
   ) {
     return null;
@@ -767,6 +868,9 @@ export function mergeGhostTaskUpdate(
     initialY,
     coordRefined,
     archetype,
+    ghostTitle,
+    ghostName,
+    timePrefix,
     round,
     source: isManual ? "manual" : incoming.source,
     rawText: incoming.rawText ?? prev.rawText,

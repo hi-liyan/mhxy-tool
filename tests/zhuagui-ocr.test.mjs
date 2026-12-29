@@ -4,7 +4,7 @@ import { registerHooks } from "node:module";
 
 registerHooks({
   resolve(specifier, context, next) {
-    return next(/^\.\/zhuagui(Data|Ocr|Pipeline)$/.test(specifier) ? specifier + ".ts" : specifier, context);
+    return next(/^\.\/zhuagui(Data|Ocr|Pipeline|Vision)$/.test(specifier) ? specifier + ".ts" : specifier, context);
   },
 });
 const {
@@ -360,4 +360,192 @@ test("P2 panels 位置记忆与旧版 profile 兼容性", () => {
   assert.equal(getPanelMemory(p, "src:1920x1080")?.fails, 0);
   p = removePanelMemory(p, "src:1920x1080");
   assert.equal(getPanelMemory(p, "src:1920x1080"), undefined);
+});
+
+const { computeNameArchetypeTendency, getGhostLore } = await import("../src/components/zhuaguiData.ts");
+const { AutoSettleTracker, shouldSettleOnReplace } = await import("../src/components/zhuaguiPipeline.ts");
+const {
+  EMPTY_MONSTER_TEMPLATES,
+  isCombatHudText,
+  locateCombatBossCropRect,
+  matchMonsterEmbedding,
+  parseCombatBossAiResponse,
+  recordTemplateFeedback,
+  upsertMonsterTemplate,
+} = await import("../src/components/zhuaguiVision.ts");
+
+test("实机任务名号提取、典故简介与同图不同名号防误合并", () => {
+  const [s1] = parse("钟馗抓鬼（第8个）：去大唐境外620,17附近抓巳时二刻浇虚鬼。");
+  assert.equal(s1.kind, "small");
+  assert.equal(s1.mapId, "jw");
+  assert.equal(s1.round, 8);
+  assert.deepEqual([s1.x, s1.y], [620, 17]);
+  assert.equal(s1.timePrefix, "巳时二刻");
+  assert.equal(s1.ghostName, "浇虚鬼");
+  assert.equal(s1.ghostTitle, "巳时二刻浇虚鬼");
+
+  const [b1] = parse("降服千年厉鬼（第8个）：去北俱芦洲的182,100附近降服亥时二刻毒鬼王，剩余(36)分钟");
+  assert.equal(b1.kind, "big");
+  assert.equal(b1.mapId, "bjlz");
+  assert.equal(b1.round, 8);
+  assert.equal(b1.ghostName, "毒鬼王");
+  assert.equal(b1.ghostTitle, "亥时二刻毒鬼王");
+  assert.ok(getGhostLore(b1.ghostName, "big")?.origin.includes("地藏经"));
+
+  // 同图同邻近坐标但名号改变时必须判定为新任务
+  const first = mergeGhostTaskUpdate(null, {
+    kind: "small",
+    mapId: "cs",
+    x: 112,
+    y: 66,
+    round: null,
+    archetype: "unknown",
+    ghostTitle: "酉时一刻幽冥鬼",
+    ghostName: "幽冥鬼",
+    source: "ocr",
+  }, 1000);
+  // 名号相同但一侧少了时辰前缀，仍视为同一只鬼（不重置 acceptedAt）
+  const sameWithoutPrefix = mergeGhostTaskUpdate(first, {
+    kind: "small",
+    mapId: "cs",
+    x: 115,
+    y: 68,
+    round: null,
+    archetype: "unknown",
+    ghostTitle: "幽冥鬼",
+    ghostName: "幽冥鬼",
+    source: "ocr",
+  }, 5000);
+  assert.equal(sameWithoutPrefix.acceptedAt, 1000);
+  // OCR 把「巳时」误识为「已时」仍能还原为「巳时」
+  const [typoTimed] = parse("钟馗抓鬼：去大唐境外620,17附近抓已时二刻浇虚鬼");
+  assert.equal(typoTimed.timePrefix, "巳时二刻");
+  assert.equal(typoTimed.ghostName, "浇虚鬼");
+  const nextSameArea = mergeGhostTaskUpdate(first, {
+    kind: "small",
+    mapId: "cs",
+    x: 120,
+    y: 70,
+    round: null,
+    archetype: "unknown",
+    ghostTitle: "卯时一刻恶赖鬼",
+    ghostName: "恶赖鬼",
+    source: "ocr",
+  }, 20000);
+  assert.equal(nextSameArea.acceptedAt, 20000);
+  assert.equal(nextSameArea.ghostTitle, "卯时一刻恶赖鬼");
+
+  const logs = Array.from({ length: 5 }, (_, i) => ({
+    ghostName: "温斯鬼",
+    archetype: i < 4 ? "jiangshi" : "mamian",
+  }));
+  assert.equal(computeNameArchetypeTendency(logs, "温斯鬼")?.archetype, "jiangshi");
+  assert.equal(computeNameArchetypeTendency(logs.slice(0, 4), "温斯鬼"), null);
+});
+
+test("自动结算状态机：遮挡不误结、双鬼独立、新鬼顶替与环数防切号", () => {
+  const activeSmall = mergeGhostTaskUpdate(null, {
+    kind: "small",
+    mapId: "al",
+    x: 100,
+    y: 80,
+    round: 7,
+    archetype: "unknown",
+    ghostTitle: "酉时一刻幽冥鬼",
+    ghostName: "幽冥鬼",
+    source: "ocr",
+  }, 0);
+  const activeBig = mergeGhostTaskUpdate(null, {
+    kind: "big",
+    mapId: "tg",
+    x: 210,
+    y: 39,
+    round: 8,
+    archetype: "unknown",
+    ghostTitle: "未时三刻胎卵鬼王",
+    ghostName: "胎卵鬼王",
+    source: "ocr",
+  }, 0);
+
+  const settle = new AutoSettleTracker();
+  // 被遮挡（panelVisible=false）时不推进消失计数
+  for (let i = 0; i < 4; i++) {
+    assert.deepEqual(
+      settle.observe({ activeSmall, activeBig, parsedTasks: [], panelVisible: false, fromLive: true, now: 20000 + i * 1500 }),
+      [],
+    );
+  }
+  // 任务栏可见但只剩大鬼：前 2 帧或不足 3.5s 不结算，第 3 帧满 3.5s 只结算小鬼
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 25000 }), []);
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 27000 }), []);
+  assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 29000 }), ["small"]);
+
+  // 新鬼顶替：7 -> 8 环合法顶替结算；7 -> 3 环（切五开窗口）不结算
+  assert.equal(shouldSettleOnReplace(activeSmall, { mapId: "jw", x: 620, y: 17, round: 8, ghostTitle: "巳时二刻浇虚鬼", ghostName: "浇虚鬼" }, 20000), true);
+  assert.equal(shouldSettleOnReplace(activeSmall, { mapId: "jw", x: 620, y: 17, round: 3, ghostTitle: "巳时二刻浇虚鬼", ghostName: "浇虚鬼" }, 20000), false);
+});
+
+test("方案 B 战斗态识别：名号脚标锚定主怪排除小怪、ONNX 模板库双门控与纠偏", () => {
+  assert.equal(isCombatHudText("剩余回合: 7\n人物: 阎罗令\n召唤兽: 物理攻击"), true);
+  assert.equal(isCombatHudText("大唐境外 620, 17"), false);
+
+  const combatRegions = [
+    region("马面", 120, 320, 60), // 干扰小怪名
+    region("浇虚鬼", 680, 500, 70), // 已裁剪敌方半区右下偏远位置也能锚定（不再重复乘 0.72/0.78）
+  ];
+  const loc = locateCombatBossCropRect(combatRegions, 800, 600, "浇虚鬼");
+  assert.equal(loc.anchored, true);
+  assert.ok(loc.rect.x + loc.rect.w / 2 > 0.75 && loc.rect.y < 500 / 600);
+  assert.equal(locateCombatBossCropRect([], 800, 600, "浇虚鬼").anchored, false);
+
+  // 构造两类夹角向量测试双门控（高相似但差距不足 -> ambiguous_margin）与纠偏淘汰
+  const norm = (a, b) => {
+    const len = Math.hypot(a, b);
+    return Array.from({ length: 64 }, (_, i) => (i === 0 ? a / len : i === 1 ? b / len : 0));
+  };
+  const vecA = norm(0.92, 0.39);
+  const vecB = norm(0.39, 0.92);
+  const vecMid = norm(1, 1); // 与 vecA / vecB 相似度均约为 0.926 >= 0.84，且 margin = 0
+
+  let store = upsertMonsterTemplate(EMPTY_MONSTER_TEMPLATES, {
+    embedding: vecA,
+    archetype: "mamian",
+    kind: "small",
+    source: "ai",
+  });
+  store = upsertMonsterTemplate(store, {
+    embedding: vecB,
+    archetype: "niutou",
+    kind: "small",
+    source: "ai",
+  });
+  const okMatch = matchMonsterEmbedding(vecA, store, "small");
+  assert.equal(okMatch.matched, true);
+  assert.equal(okMatch.archetype, "mamian");
+  // 模糊中间向量同时接近两个类别 -> margin 不足必须拒识
+  const ambig = matchMonsterEmbedding(vecMid, store, "small");
+  assert.equal(ambig.matched, false);
+  assert.equal(ambig.reason, "ambiguous_margin");
+
+  // 连续 3 次负反馈自动淘汰错误模板
+  const id = okMatch.templateId;
+  store = recordTemplateFeedback(store, id, false);
+  store = recordTemplateFeedback(store, id, false);
+  store = recordTemplateFeedback(store, id, false);
+  assert.equal(store.entries.some((e) => e.id === id), false);
+
+  // 满 12 条高命中模板时新入库样本仍保留（淘汰最弱旧条目）
+  let fullStore = EMPTY_MONSTER_TEMPLATES;
+  for (let i = 0; i < 12; i++) {
+    const v = Array.from({ length: 64 }, (_, idx) => (idx === i ? 1 : 0));
+    fullStore = upsertMonsterTemplate(fullStore, { embedding: v, archetype: "niutou", kind: "small", source: "ai" });
+    fullStore = upsertMonsterTemplate(fullStore, { embedding: v, archetype: "niutou", kind: "small", source: "ai" });
+  }
+  const v13 = Array.from({ length: 64 }, (_, idx) => (idx === 20 ? 1 : 0));
+  fullStore = upsertMonsterTemplate(fullStore, { embedding: v13, archetype: "niutou", kind: "small", source: "manual" });
+  assert.equal(fullStore.entries.filter((e) => e.archetype === "niutou").length, 12);
+  assert.ok(fullStore.entries.some((e) => e.embedding[20] === 1));
+
+  assert.equal(parseCombatBossAiResponse('{"archetype":"xixuegui","confidence":0.92}').archetype, "xixuegui");
+  assert.equal(parseCombatBossAiResponse('{"archetype":"unknown","confidence":0}'), null);
 });
