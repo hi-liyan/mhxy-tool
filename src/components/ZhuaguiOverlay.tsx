@@ -3,6 +3,7 @@ import { emitTo, listen } from "@tauri-apps/api/event";
 import { zhuagui } from "../storage";
 import { ZhuaguiDamageChart } from "./ZhuaguiDamageChart";
 import {
+  DEFAULT_FLAG_MAPS,
   DEFAULT_MOON_MAPS,
   GHOST_ARCHETYPES,
   ZHUAGUI_MAPS,
@@ -26,6 +27,7 @@ import {
 const EMPTY_PAYLOAD: ZhuaguiOverlayPayload = {
   smallGhost: null,
   bigGhost: null,
+  flagMaps: [...DEFAULT_FLAG_MAPS],
   moonMaps: [...DEFAULT_MOON_MAPS],
   sharing: false,
   canToggleCapture: false,
@@ -66,8 +68,8 @@ export function ZhuaguiOverlay() {
   }, []);
 
   const ranked = useMemo(
-    () => rankGhostTasks(payload.smallGhost, payload.bigGhost, payload.moonMaps),
-    [payload.smallGhost, payload.bigGhost, payload.moonMaps],
+    () => rankGhostTasks(payload.smallGhost, payload.bigGhost, payload.moonMaps, payload.flagMaps),
+    [payload.smallGhost, payload.bigGhost, payload.moonMaps, payload.flagMaps],
   );
 
   const combatStats = payload.combatStats;

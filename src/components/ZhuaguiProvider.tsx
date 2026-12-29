@@ -264,7 +264,10 @@ export interface ZhuaguiContextValue {
   updatePreprocess: (patch: Partial<OcrPreprocessConfig>) => void;
   clearSamples: () => Promise<void>;
   clearLogs: () => Promise<void>;
+  confirmLogEntry: (id: string) => void;
+  deleteLogEntry: (id: string) => void;
   exportCsv: () => void;
+  toggleFlagMap: (id: ZhuaguiMapId) => void;
   toggleMoonMap: (id: ZhuaguiMapId) => void;
 }
 
@@ -889,7 +892,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const stats = useMemo(() => computeZhuaguiStats(logEntries, statsNowMs), [logEntries, statsNowMs]);
-  const ranked = useMemo(() => rankGhostTasks(smallGhost, bigGhost, prefs.moonMaps), [smallGhost, bigGhost, prefs.moonMaps]);
+  const ranked = useMemo(
+    () => rankGhostTasks(smallGhost, bigGhost, prefs.moonMaps, prefs.flagMaps),
+    [smallGhost, bigGhost, prefs.moonMaps, prefs.flagMaps],
+  );
   const pendingAliases = useMemo(() => getPendingAliasCandidates(ocrProfile), [ocrProfile]);
   const combatStatsSummary = useMemo(
     () => buildOverlayCombatStatsSummary(combatSession, prefs.combatStatsEnabled),
@@ -1120,6 +1126,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       const payload: ZhuaguiOverlayPayload = {
         smallGhost,
         bigGhost,
+        flagMaps: prefs.flagMaps,
         moonMaps: prefs.moonMaps,
         sharing,
         canToggleCapture: Boolean(
@@ -1140,6 +1147,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     [
       smallGhost,
       bigGhost,
+      prefs.flagMaps,
       prefs.moonMaps,
       sharing,
       stats.hourCount,
@@ -1259,6 +1267,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         ...(matchedBattle ? { battleRounds: matchedBattle.totalRounds, battleId: matchedBattle.battleId } : {}),
         source: current.source,
         settleMode: mode,
+        outcome: mode === "auto_vanished" ? "unverified" : "confirmed",
       };
       autoSettleTracker.current.reset(kind);
       if (lastCombatSampleRef.current?.kind === kind) {
@@ -1361,6 +1370,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           timePrefix: parsed.timePrefix,
           source,
           rawText: parsed.rawText,
+          coordPrecision: parsed.coordPrecision,
         },
         now,
       );
@@ -2298,12 +2308,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         }
         const missing = multiTasks
           .filter((t) => !complete(t))
-          .map(
-            (t) =>
-              !t.kind
-                ? "缺少任务标题"
-                : (t.kind === "big" ? "大鬼" : "小鬼") + (!t.mapId ? "缺少地图" : t.x === null ? "缺少坐标" : "需复核"),
-          );
+          .map((t) => {
+            if (!t.mapId && t.rawMapToken) {
+              return `未收录或未识别地图「${t.rawMapToken}」`;
+            }
+            if (!t.kind) return "缺少任务标题";
+            return (t.kind === "big" ? "大鬼" : "小鬼") + (!t.mapId ? "缺少地图" : t.x === null ? "缺少坐标" : "需复核");
+          });
         const status =
           missing.join("、") || (!multiTasks.length ? (text ? "未找到抓鬼任务" : "未读到文字，请检查裁剪范围") : "");
         if (status) setStatusText(status + (fromLive ? "，自动重试中" : ""));
@@ -2796,13 +2807,33 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     if (saved) toast("已清空抓鬼日志");
   }, [confirm, persistLog, toast]);
 
+  const confirmLogEntry = useCallback(
+    (id: string) => {
+      const next = logEntriesRef.current.map((e) => (e.id === id ? { ...e, outcome: "confirmed" as const } : e));
+      void persistLog(next).then((ok) => {
+        if (ok) toast("已确认该条自动结算记录");
+      });
+    },
+    [persistLog, toast],
+  );
+
+  const deleteLogEntry = useCallback(
+    (id: string) => {
+      const next = logEntriesRef.current.filter((e) => e.id !== id);
+      void persistLog(next).then((ok) => {
+        if (ok) toast("已删除该条日志记录");
+      });
+    },
+    [persistLog, toast],
+  );
+
   const exportCsv = useCallback(() => {
     const entries = logEntriesRef.current;
     if (entries.length === 0) {
       toast("暂无抓鬼日志可导出", "err");
       return;
     }
-    const header = "时间,类型,环数,地图,坐标X,坐标Y,名号,主怪,战斗回合,耗时(秒),来源,结算";
+    const header = "时间,类型,环数,地图,坐标X,坐标Y,名号,主怪,战斗回合,耗时(秒),来源,结算,状态";
     const escapeCsvCell = (val: string | number | undefined | null): string => {
       const raw = val === undefined || val === null ? "" : String(val);
       const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
@@ -2822,6 +2853,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         e.durationSec ?? "",
         e.source,
         e.settleMode ?? "manual",
+        e.outcome === "unverified" ? "待核" : "已确认",
       ]
         .map(escapeCsvCell)
         .join(","),
@@ -2834,6 +2866,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     a.click();
     URL.revokeObjectURL(url);
   }, [toast]);
+
+  const toggleFlagMap = useCallback((id: ZhuaguiMapId) => {
+    setPrefs((p) => {
+      const exists = p.flagMaps.includes(id);
+      return { ...p, flagMaps: exists ? p.flagMaps.filter((m) => m !== id) : [...p.flagMaps, id] };
+    });
+  }, []);
 
   const toggleMoonMap = useCallback((id: ZhuaguiMapId) => {
     setPrefs((p) => {
@@ -2935,7 +2974,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       updatePreprocess,
       clearSamples,
       clearLogs,
+      confirmLogEntry,
+      deleteLogEntry,
       exportCsv,
+      toggleFlagMap,
       toggleMoonMap,
     }),
     [
@@ -3025,7 +3067,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       updatePreprocess,
       clearSamples,
       clearLogs,
+      confirmLogEntry,
+      deleteLogEntry,
       exportCsv,
+      toggleFlagMap,
       toggleMoonMap,
     ],
   );

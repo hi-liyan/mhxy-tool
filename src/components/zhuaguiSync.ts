@@ -1,4 +1,5 @@
 import {
+  DEFAULT_FLAG_MAPS,
   DEFAULT_MOON_MAPS,
   GHOST_ARCHETYPES,
   ZHUAGUI_MAPS,
@@ -46,6 +47,8 @@ export interface ZhuaguiLogEntry {
   battleId?: string;
   source: "manual" | "ocr" | "ai";
   settleMode?: "manual" | "auto_vanished" | "auto_replaced";
+  /** 结算可信状态：confirmed=确认完成；unverified=自动消失待核；缺省按 confirmed 兼容旧日志 */
+  outcome?: "confirmed" | "unverified";
 }
 
 export interface ZhuaguiLogFile {
@@ -54,6 +57,7 @@ export interface ZhuaguiLogFile {
 }
 
 export interface ZhuaguiPrefs {
+  flagMaps: ZhuaguiMapId[];
   moonMaps: ZhuaguiMapId[];
   /** 是否允许低置信度时异步调用现有 AI 供应商辅助校准 */
   aiAssistEnabled: boolean;
@@ -84,6 +88,7 @@ export interface ZhuaguiPrefs {
 }
 
 export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
+  flagMaps: [...DEFAULT_FLAG_MAPS],
   moonMaps: [...DEFAULT_MOON_MAPS],
   aiAssistEnabled: false,
   autoLocate: true,
@@ -104,6 +109,7 @@ export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
 export interface ZhuaguiOverlayPayload {
   smallGhost: ActiveGhostTask | null;
   bigGhost: ActiveGhostTask | null;
+  flagMaps: ZhuaguiMapId[];
   moonMaps: ZhuaguiMapId[];
   sharing: boolean;
   canToggleCapture: boolean;
@@ -163,6 +169,9 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return DEFAULT_ZHUAGUI_PREFS;
     const p = JSON.parse(raw) as Partial<ZhuaguiPrefs>;
+    const flagMaps = Array.isArray(p.flagMaps)
+      ? p.flagMaps.filter((id): id is ZhuaguiMapId => typeof id === "string" && id in ZHUAGUI_MAPS)
+      : [...DEFAULT_FLAG_MAPS];
     const moonMaps = Array.isArray(p.moonMaps)
       ? p.moonMaps.filter((id): id is ZhuaguiMapId => typeof id === "string" && id in ZHUAGUI_MAPS)
       : [...DEFAULT_MOON_MAPS];
@@ -184,6 +193,7 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
       cropRect = { x, y, w, h };
     }
     return {
+      flagMaps,
       moonMaps,
       aiAssistEnabled: typeof p.aiAssistEnabled === "boolean" ? p.aiAssistEnabled : false,
       autoLocate: p.autoLocate !== false,
@@ -227,6 +237,8 @@ export function formatDuration(sec?: number): string {
 
 export interface ZhuaguiStats {
   total: number;
+  confirmedCount: number;
+  unverifiedCount: number;
   smallCount: number;
   bigCount: number;
   hourCount: number;
@@ -243,6 +255,8 @@ export interface ZhuaguiStats {
 
 export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs = Date.now()): ZhuaguiStats {
   const total = entries.length;
+  let confirmedCount = 0;
+  let unverifiedCount = 0;
   let smallCount = 0;
   let bigCount = 0;
   let hourCount = 0;
@@ -259,6 +273,8 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
 
   const oneHourAgo = nowMs - 3600 * 1000;
   for (const e of entries) {
+    if (e.outcome === "unverified") unverifiedCount += 1;
+    else confirmedCount += 1;
     if (e.kind === "small") smallCount += 1;
     else bigCount += 1;
     if (e.ts >= oneHourAgo && e.ts <= nowMs) hourCount += 1;
@@ -307,6 +323,8 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
 
   return {
     total,
+    confirmedCount,
+    unverifiedCount,
     smallCount,
     bigCount,
     hourCount,

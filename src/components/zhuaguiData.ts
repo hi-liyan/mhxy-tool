@@ -95,13 +95,13 @@ export const GHOST_ARCHETYPES: Record<GhostArchetypeId, GhostArchetypeMeta> = {
     tone: "info",
   },
 
-  // ===== 变异小鬼（第 10 环特殊机制） =====
+  // ===== 变异小鬼（随机 / 高环特殊机制，不固定仅第10环） =====
   variant_mamian: {
     id: "variant_mamian",
     name: "变异马面",
     short: "变异马面",
     trait: "按台词单点·高奖励",
-    strategy: "首回合仅 1 人单点主怪台词对应小怪，其余全员与宠防御；次回合集火。",
+    strategy: "留意主怪首回合台词提示，按提示单点指定小怪或配合队友控制，避免盲目群秒。",
     kinds: ["small"],
     isVariant: true,
     keywords: ["变异马面"],
@@ -112,7 +112,7 @@ export const GHOST_ARCHETYPES: Record<GhostArchetypeId, GhostArchetypeMeta> = {
     name: "变异僵尸",
     short: "变异僵尸",
     trait: "杀牛头保幽灵",
-    strategy: "首回合按提示点杀牛头，勿伤幽灵；幽灵逃跑后再集火主怪。",
+    strategy: "留意主怪首回合台词，优先点杀牛头、勿伤幽灵；幽灵撤退后再集火主怪。",
     kinds: ["small"],
     isVariant: true,
     keywords: ["变异僵尸"],
@@ -123,7 +123,7 @@ export const GHOST_ARCHETYPES: Record<GhostArchetypeId, GhostArchetypeMeta> = {
     name: "变异骷髅怪",
     short: "变异骷髅",
     trait: "隐藏鬼机制",
-    strategy: "首回合全队防御，观察第一个出手的怪，次回合集火该目标。",
+    strategy: "留意隐藏机制提示（常见先观察首回合率先出手目标后再集火），切勿直接无脑挂机群秒。",
     kinds: ["small"],
     isVariant: true,
     keywords: ["变异骷髅怪", "变异骷髅"],
@@ -250,7 +250,9 @@ export type ZhuaguiMapId =
   | "qls"
   | "nwsj"
   | "hd1"
-  | "dm3";
+  | "dm3"
+  | "wzs"
+  | "byd";
 
 export interface ZhuaguiMapLandmark {
   name: string;
@@ -544,7 +546,7 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     routeHint: "花果山/长安传送到达，雪地视野尚可。",
     landmarks: [
       { name: "传送点", x: 20, y: 20, kind: "exit" },
-      { name: "女娲入口", x: 196, y: 148, kind: "exit" },
+      { name: "传送女娲", x: 14, y: 156, kind: "exit" },
     ],
     aliases: ["北俱"],
   },
@@ -604,6 +606,37 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
     landmarks: [{ name: "月光推荐", x: 65, y: 55, kind: "moon" }],
     aliases: ["地狱迷宫", "地迷三层", "地狱三层"],
   },
+  wzs: {
+    id: "wzs",
+    name: "碗子山",
+    width: 96,
+    height: 192,
+    ghostKinds: ["big"],
+    hasFlag: false,
+    moonRecommended: true,
+    complexity: 3,
+    baseTravelCost: 4,
+    routeHint: "宝象国(149,8)或境外驿站进入，山顶(63,173)通波月洞。",
+    landmarks: [
+      { name: "土地/无底洞", x: 28, y: 15, kind: "exit" },
+      { name: "波月洞口", x: 63, y: 173, kind: "moon" },
+    ],
+    aliases: ["碗子"],
+  },
+  byd: {
+    id: "byd",
+    name: "波月洞",
+    width: 80,
+    height: 120,
+    ghostKinds: ["big"],
+    hasFlag: false,
+    moonRecommended: true,
+    complexity: 3,
+    baseTravelCost: 5,
+    routeHint: "由碗子山山顶(63,173)进入，推荐门口设月光。",
+    landmarks: [{ name: "洞口", x: 14, y: 93, kind: "exit" }],
+    aliases: ["波月"],
+  },
 };
 
 export const ZHUAGUI_MAP_LIST: ZhuaguiMapDef[] = Object.values(ZHUAGUI_MAPS);
@@ -616,6 +649,7 @@ export const BIG_GHOST_MAPS: ZhuaguiMapDef[] = ZHUAGUI_MAP_LIST.filter((m) =>
   m.ghostKinds.includes("big"),
 );
 
+export const DEFAULT_FLAG_MAPS: ZhuaguiMapId[] = ["al", "cs"];
 export const DEFAULT_MOON_MAPS: ZhuaguiMapId[] = ["dm3", "tg", "jw"];
 
 /**
@@ -785,11 +819,14 @@ export function mergeGhostTaskUpdate(
     source: "manual" | "ocr" | "ai";
     rawText?: string;
     coordRefined?: boolean;
+    coordPrecision?: "range" | "exact" | "unknown";
   },
   now = Date.now(),
 ): ActiveGhostTask | null {
   const isManual = incoming.source === "manual";
   const same = isSameGhostInstance(prev, incoming);
+  const precisionToRefined = (p?: "range" | "exact" | "unknown"): boolean | undefined =>
+    p === "exact" ? true : p === "range" ? false : undefined;
 
   if (!isManual && prev?.source === "manual" && same) {
     // 同一只鬼若已手工锁定，仅在主怪未知/环数缺失/名号缺失且新识别补全时填入，绝不覆盖手工坐标与已选主怪
@@ -808,6 +845,10 @@ export function mergeGhostTaskUpdate(
   }
 
   if (!same || !prev) {
+    const initialRefined =
+      incoming.coordRefined !== undefined
+        ? incoming.coordRefined
+        : precisionToRefined(incoming.coordPrecision) ?? false;
     return {
       kind: incoming.kind,
       mapId: incoming.mapId,
@@ -815,7 +856,7 @@ export function mergeGhostTaskUpdate(
       y: incoming.y,
       initialX: incoming.x,
       initialY: incoming.y,
-      coordRefined: incoming.coordRefined === true,
+      coordRefined: initialRefined,
       archetype: incoming.archetype,
       ghostTitle: incoming.ghostTitle,
       ghostName: incoming.ghostName,
@@ -829,12 +870,15 @@ export function mergeGhostTaskUpdate(
 
   const movedFromInitial = incoming.x !== prev.initialX || incoming.y !== prev.initialY;
   const revertedToInitial = !isManual && prev.coordRefined && incoming.x === prev.initialX && incoming.y === prev.initialY;
+  const explicitFromText = !isManual ? precisionToRefined(incoming.coordPrecision) : undefined;
   const coordRefined =
     isManual && incoming.coordRefined !== undefined
       ? incoming.coordRefined
-      : revertedToInitial
-        ? false
-        : prev.coordRefined || movedFromInitial;
+      : explicitFromText !== undefined
+        ? explicitFromText
+        : revertedToInitial
+          ? false
+          : prev.coordRefined || movedFromInitial;
   const archetype = isManual
     ? incoming.archetype
     : incoming.archetype !== "unknown"
@@ -880,21 +924,21 @@ export function mergeGhostTaskUpdate(
   };
 }
 
-/** 生成简洁寻路/范围提示文案（不提“开眼”） */
+/** 生成简洁寻路/范围提示文案 */
 export function getCoordAdvice(task: ActiveGhostTask): string {
   const map = ZHUAGUI_MAPS[task.mapId];
   if (task.coordRefined) {
-    return "坐标已更新为最新点位，按图钉前往即可。";
+    return "坐标已标定为精确点位，按图钉前往即可。";
   }
   const box = computeSearchBox(map, task.x, task.y);
   const pct = Math.round(box.areaRatio * 100);
   if (box.areaRatio <= 0.65) {
-    return `靠边点位：有效搜索面积仅约 ${pct}%。`;
+    return `靠边参考框：±50 矩形裁剪后占完整框 ${pct}%（非概率）。`;
   }
   if (map.complexity === 3) {
-    return `大地图/复杂地形（有效范围约 ${pct}%）。`;
+    return `大地图参考框（±50 矩形裁剪后约 ${pct}%）。`;
   }
-  return `当前为 ±50 范围（约 ${pct}%）。`;
+  return `当前为 ±50 矩形参考框（约 ${pct}%）。`;
 }
 
 export interface RankedGhostTask {
@@ -913,18 +957,25 @@ const SYNERGY_PAIRS: readonly (readonly [ZhuaguiMapId, ZhuaguiMapId, string])[] 
   ["bjlz", "nwsj", "可顺路进女娲神迹"],
   ["gj", "jw", "可顺路进大唐境外"],
   ["jw", "wzg", "顺路去五庄观"],
+  ["bx", "wzs", "顺路去碗子山"],
+  ["wzs", "byd", "顺路进波月洞"],
 ];
 
-function scoreTask(task: ActiveGhostTask, moonMaps: readonly ZhuaguiMapId[]): { score: number; tags: string[] } {
+function scoreTask(
+  task: ActiveGhostTask,
+  moonMaps: readonly ZhuaguiMapId[],
+  flagMaps: readonly ZhuaguiMapId[],
+): { score: number; tags: string[] } {
   const map = ZHUAGUI_MAPS[task.mapId];
+  const hasFlag = flagMaps.includes(task.mapId);
   const hasMoon = moonMaps.includes(task.mapId);
   let score = 100;
   const tags: string[] = [];
 
-  const travelCost = hasMoon ? 1 : map.baseTravelCost;
+  const travelCost = hasFlag || hasMoon ? 1 : map.baseTravelCost;
   score -= travelCost * 10;
-  if (map.hasFlag) tags.push("导标旗直达");
-  else if (hasMoon) tags.push("月光直达");
+  if (hasFlag) tags.push("已配导标旗");
+  else if (hasMoon) tags.push("已配月光");
 
   if (task.coordRefined) {
     score += 20;
@@ -933,7 +984,7 @@ function scoreTask(task: ActiveGhostTask, moonMaps: readonly ZhuaguiMapId[]): { 
     const box = computeSearchBox(map, task.x, task.y);
     if (box.areaRatio <= 0.65) {
       score += 12;
-      tags.push("靠边小范围");
+      tags.push("靠边参考框");
     } else if (map.complexity === 3) {
       score -= 8;
     }
@@ -954,17 +1005,18 @@ export function rankGhostTasks(
   small: ActiveGhostTask | null,
   big: ActiveGhostTask | null,
   moonMaps: readonly ZhuaguiMapId[] = DEFAULT_MOON_MAPS,
+  flagMaps: readonly ZhuaguiMapId[] = DEFAULT_FLAG_MAPS,
 ): RankedGhostTask[] {
   const list = [small, big].filter((t): t is ActiveGhostTask => t !== null);
   if (list.length === 0) return [];
   if (list.length === 1) {
     const only = list[0];
-    const { score, tags } = scoreTask(only, moonMaps);
-    return [{ task: only, rank: 1, score, reason: tags.join(" + ") || "当前唯一任务" }];
+    const { score, tags } = scoreTask(only, moonMaps, flagMaps);
+    return [{ task: only, rank: 1, score, reason: tags.join(" + ") || "按预设估算" }];
   }
 
-  const sInfo = scoreTask(list[0], moonMaps);
-  const bInfo = scoreTask(list[1], moonMaps);
+  const sInfo = scoreTask(list[0], moonMaps, flagMaps);
+  const bInfo = scoreTask(list[1], moonMaps, flagMaps);
 
   for (const [from, to, label] of SYNERGY_PAIRS) {
     if (list[0].mapId === from && list[1].mapId === to) {
@@ -986,13 +1038,13 @@ export function rankGhostTasks(
       task: pairs[0].task,
       rank: 1,
       score: pairs[0].score,
-      reason: pairs[0].tags.slice(0, 2).join(" + ") || "综合距离更近",
+      reason: pairs[0].tags.slice(0, 2).join(" + ") || "按配置优先前往",
     },
     {
       task: pairs[1].task,
       rank: 2,
       score: pairs[1].score,
-      reason: pairs[1].tags.slice(0, 2).join(" + ") || "其次前往",
+      reason: pairs[1].tags.slice(0, 2).join(" + ") || "按配置其次前往",
     },
   ];
 }

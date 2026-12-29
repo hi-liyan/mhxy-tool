@@ -67,6 +67,10 @@ export const MAP_OCR_TYPOS: Record<string, ZhuaguiMapId> = {
   北俱卢洲: "bjlz",
   女蛙神迹: "nwsj",
   地狱迷言三层: "dm3",
+  烷子山: "wzs",
+  婉子山: "wzs",
+  波月东: "byd",
+  坡月洞: "byd",
 };
 
 /** 常见主怪名 OCR 混淆字映射 */
@@ -119,6 +123,7 @@ export interface ParsedGhostResult {
   mapId: ZhuaguiMapId | null;
   x: number | null;
   y: number | null;
+  coordPrecision?: "range" | "exact" | "unknown";
   archetype: GhostArchetypeId;
   ghostTitle?: string;
   ghostName?: string;
@@ -362,6 +367,8 @@ function detectMap(
         return { mapId: m.id, rawToken: slice, score: 0.78 };
       }
     }
+    const cleanToken = token.replace(/^(?:黑无常|钟馗|捉鬼|抓鬼|小鬼|鬼王|大鬼|轮回司|千年厉鬼|任务|前往|去|在)+/, "");
+    return { mapId: null, rawToken: cleanToken || token, score: 0 };
   }
 
   return { mapId: null, score: 0 };
@@ -497,10 +504,17 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
   let x: number | null = null;
   let y: number | null = null;
   let coordValid = false;
+  let coordPrecision: "range" | "exact" | "unknown" = "unknown";
 
   if (coordMatch) {
     const px = Number(fixCoordChars(coordMatch[1], profile.charFixes));
     const py = Number(fixCoordChars(coordMatch[2], profile.charFixes));
+    const afterCoord = nearMap.slice((coordMatch.index ?? 0) + coordMatch[0].length);
+    if (/^\s*(?:处|精确)/.test(afterCoord)) {
+      coordPrecision = "exact";
+    } else if (/^\s*(?:附近|一带|周围)/.test(afterCoord)) {
+      coordPrecision = "range";
+    }
     if (Number.isFinite(px) && Number.isFinite(py) && px >= 0 && py >= 0) {
       if (mapRes.mapId) {
         const m = ZHUAGUI_MAPS[mapRes.mapId];
@@ -534,6 +548,7 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
     mapId: mapRes.mapId,
     x,
     y,
+    coordPrecision,
     archetype,
     ghostTitle,
     ghostName,

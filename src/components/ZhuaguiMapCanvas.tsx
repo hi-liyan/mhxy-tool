@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { MAP_IMAGES } from "./cixinMaps";
 import bjlzImg from "../assets/maps/bjlz.jpg";
+import bydImg from "../assets/maps/byd.jpg";
 import dm3Img from "../assets/maps/dm3.jpg";
 import hd1Img from "../assets/maps/hd1.jpg";
 import necImg from "../assets/maps/nec.jpg";
@@ -9,11 +10,13 @@ import qlsImg from "../assets/maps/qls.jpg";
 import ptImg from "../assets/maps/pt.png";
 import tgImg from "../assets/maps/tg.jpg";
 import wzgImg from "../assets/maps/wzg.png";
+import wzsImg from "../assets/maps/wzs.jpg";
 import { computeSearchBox, type ZhuaguiMapDef, type ZhuaguiMapId } from "./zhuaguiData";
 
 const ZHUAGUI_MAP_IMAGES: Record<ZhuaguiMapId, string> = {
   ...MAP_IMAGES,
   bjlz: bjlzImg,
+  byd: bydImg,
   dm3: dm3Img,
   hd1: hd1Img,
   nec: necImg,
@@ -21,6 +24,7 @@ const ZHUAGUI_MAP_IMAGES: Record<ZhuaguiMapId, string> = {
   qls: qlsImg,
   pt: ptImg,
   wzg: wzgImg,
+  wzs: wzsImg,
   tg: tgImg,
 };
 

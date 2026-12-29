@@ -66,7 +66,10 @@ export function mergePasses(first: ParsedGhostResult[], second: ParsedGhostResul
 }
 
 export class TaskTracker {
-  private pending = new Map<GhostKind, { key: string; nameKey: string; at: number }>();
+  private pending = new Map<
+    GhostKind,
+    { key: string; nameKey: string; precision: "range" | "exact" | "unknown"; at: number }
+  >();
   private stableSignature = "";
   private checkedAt = 0;
   private misses = 0;
@@ -103,7 +106,7 @@ export class TaskTracker {
     if (incoming) {
       const inRound = incoming.round ?? null;
       const inName = (incoming.ghostName ?? "").trim();
-      if (entry.round !== null && inRound !== null && entry.round !== entry.round) {
+      if (entry.round !== null && inRound !== null && entry.round !== inRound) {
         this.dismissedMap.delete(key);
         return false;
       }
@@ -154,7 +157,7 @@ export class TaskTracker {
 
     const scene =
       tasks
-        .map((t) => (complete(t) ? `${taskKey(t)}#${t.ghostName ?? ""}` : taskKey(t) + t.rawText))
+        .map((t) => (complete(t) ? `${taskKey(t)}#${t.ghostName ?? ""}#${t.coordPrecision ?? "unknown"}` : taskKey(t) + t.rawText))
         .join("/") || signature;
     if (scene !== this.lastScene) {
       this.lastScene = scene;
@@ -171,14 +174,16 @@ export class TaskTracker {
       if (!t || !complete(t)) continue;
       const key = taskKey(t);
       const nameKey = (t.ghostName ?? "").trim();
+      const precision = t.coordPrecision ?? "unknown";
       for (const old of [...this.dismissedMap.keys()]) {
         if (old.startsWith(kind + "|") && old !== key && prev?.key === key) this.dismissedMap.delete(old);
       }
-      if (live) this.pending.set(kind, { key, nameKey, at: now });
+      if (live) this.pending.set(kind, { key, nameKey, precision, at: now });
       if (this.isDismissed(key, now, { round: t.round, ghostName: t.ghostName })) continue;
       const sameKeyAndWindow = prev?.key === key && now - prev.at < 6000;
       const nameConfirmed = prev ? prev.nameKey === nameKey : false;
-      if (!live || (sameKeyAndWindow && nameConfirmed)) ready.push(t);
+      const precisionConfirmed = prev ? prev.precision === precision : false;
+      if (!live || (sameKeyAndWindow && nameConfirmed && precisionConfirmed)) ready.push(t);
       else waiting = true;
     }
     const missing = !tasks.length || tasks.some((t) => !complete(t));

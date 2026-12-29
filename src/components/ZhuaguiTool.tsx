@@ -31,7 +31,8 @@ import { validPanel } from "./zhuaguiPanel";
 import { formatDuration } from "./zhuaguiSync";
 import { useZhuagui } from "./ZhuaguiProvider";
 
-const MOON_OPTIONS: ZhuaguiMapId[] = ["dm3", "tg", "jw", "nwsj", "bjlz", "hd1", "qls", "hgs"];
+const FLAG_OPTIONS: ZhuaguiMapId[] = ["al", "cs"];
+const MOON_OPTIONS: ZhuaguiMapId[] = ["dm3", "tg", "jw", "byd", "wzs", "nwsj", "bjlz", "hd1", "qls", "hgs"];
 
 type ZhuaguiViewTab = "live" | "analytics";
 const VIEW_TAB_OPTIONS: SegOption<ZhuaguiViewTab>[] = [
@@ -197,7 +198,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
           {zg.sharing ? "停止实时共享" : "实时共享"}
         </button>
         <button type="button" className="btn" onClick={() => setMoonOpen(true)}>
-          月光定点
+          旗/月光
         </button>
         <button type="button" className="btn" onClick={() => setDiagOpen(true)}>
           识别设置
@@ -512,7 +513,13 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                 }
               />
               <Stat label="平均耗时" value={formatDuration(zg.stats.avgDurationSec)} sub="单只均值" />
-              <Stat label="累计抓鬼" value={`${zg.stats.total}`} sub={`小 ${zg.stats.smallCount} / 大 ${zg.stats.bigCount}`} />
+              <Stat
+              label="累计抓鬼"
+              value={`${zg.stats.total}`}
+              sub={`小 ${zg.stats.smallCount} / 大 ${zg.stats.bigCount}${
+                zg.stats.unverifiedCount > 0 ? ` · 待核 ${zg.stats.unverifiedCount}` : ""
+              }`}
+            />
             </div>
 
             <div className="card zg-panel">
@@ -676,7 +683,13 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
 
           {/* 全局效率核心指标 */}
           <div className="zg-stats-row">
-            <Stat label="累计抓鬼" value={`${zg.stats.total}`} sub={`小 ${zg.stats.smallCount} / 大 ${zg.stats.bigCount}`} />
+            <Stat
+              label="累计抓鬼"
+              value={`${zg.stats.total}`}
+              sub={`小 ${zg.stats.smallCount} / 大 ${zg.stats.bigCount}${
+                zg.stats.unverifiedCount > 0 ? ` · 待核 ${zg.stats.unverifiedCount}` : ""
+              }`}
+            />
             <Stat label="近 1 小时" value={`${zg.stats.hourCount}`} sub="完成只数" />
             <Stat
               label="平均耗时"
@@ -1015,6 +1028,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                       <th>主怪</th>
                       <th>回合</th>
                       <th>耗时</th>
+                      <th>状态/操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1031,6 +1045,37 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                         <td>{GHOST_ARCHETYPES[e.archetype]?.name ?? "未识别"}</td>
                         <td>{e.battleRounds ? `${e.battleRounds}回合` : "-"}</td>
                         <td>{formatDuration(e.durationSec)}</td>
+                        <td>
+                          <div className="zg-task-btns">
+                            {e.outcome === "unverified" ? (
+                              <>
+                                <span className="muted small" title="任务在追踪栏消失触发自动结算，尚未核对奖励或击杀">
+                                  待核
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn sm"
+                                  onClick={() => zg.confirmLogEntry(e.id)}
+                                  title="确认为已完成"
+                                >
+                                  确认
+                                </button>
+                              </>
+                            ) : (
+                              <span className="muted small">
+                                {e.settleMode === "auto_replaced" ? "替换" : "已确认"}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              className="btn sm"
+                              onClick={() => zg.deleteLogEntry(e.id)}
+                              title="删除误记/取消或死亡未完成的记录"
+                            >
+                              删
+                            </button>
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1049,20 +1094,40 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
         </div>
       )}
 
-      {/* 轻量设置弹窗：月光宝匣定点 */}
+      {/* 轻量设置弹窗：导标旗与月光宝匣定点 */}
       {moonOpen && (
-        <Modal title="月光宝匣定点设置" onClose={() => setMoonOpen(false)}>
+        <Modal title="导标旗与月光定点设置" onClose={() => setMoonOpen(false)}>
           <div className="zg-settings">
-            <div className="muted small">勾选已绑定月光宝匣的地图后，双任务排序会优先考虑月光直达收益。</div>
-            <div className="zg-chip-group">
-              {MOON_OPTIONS.map((id) => {
-                const on = zg.prefs.moonMaps.includes(id);
-                return (
-                  <button key={id} type="button" className={`zg-chip ${on ? "on" : ""}`} onClick={() => zg.toggleMoonMap(id)}>
-                    {ZHUAGUI_MAPS[id].name}
-                  </button>
-                );
-              })}
+            <div className="muted small">仅对勾选的导标旗与月光地图按“直达参考”排序；女娲神迹等需视队伍剧情解锁情况为准。</div>
+            <div>
+              <div className="small" style={{ marginBottom: 6 }}>
+                已配导标旗（小鬼常见）
+              </div>
+              <div className="zg-chip-group">
+                {FLAG_OPTIONS.map((id) => {
+                  const on = zg.prefs.flagMaps.includes(id);
+                  return (
+                    <button key={id} type="button" className={`zg-chip ${on ? "on" : ""}`} onClick={() => zg.toggleFlagMap(id)}>
+                      {ZHUAGUI_MAPS[id].name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div>
+              <div className="small" style={{ marginBottom: 6 }}>
+                已配月光宝匣（大鬼/远图）
+              </div>
+              <div className="zg-chip-group">
+                {MOON_OPTIONS.map((id) => {
+                  const on = zg.prefs.moonMaps.includes(id);
+                  return (
+                    <button key={id} type="button" className={`zg-chip ${on ? "on" : ""}`} onClick={() => zg.toggleMoonMap(id)}>
+                      {ZHUAGUI_MAPS[id].name}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </Modal>

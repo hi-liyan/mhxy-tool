@@ -14,7 +14,8 @@ const {
   shouldInvokeAiCalibration,
   learnFromCorrection,
 } = await import("../src/components/zhuaguiOcr.ts");
-const { mergeGhostTaskUpdate } = await import("../src/components/zhuaguiData.ts");
+const { mergeGhostTaskUpdate, ZHUAGUI_MAPS } = await import("../src/components/zhuaguiData.ts");
+const { computeZhuaguiStats } = await import("../src/components/zhuaguiSync.ts");
 const profile = normalizeOcrProfile(null);
 const parse = text => parseGhostOcrTasks(text, profile);
 test("保留中文及数字间的 OCR 空格容错", () => {
@@ -566,9 +567,11 @@ test("名号冲突需两帧一致才确认、同坐标不同环/名号不被抑�
   assert.equal(confirmed.ready.length, 1);
   assert.equal(confirmed.ready[0].ghostName, "浇虚鬼");
 
-  // 已抓后 5 分钟内同坐标若出现新环数/新名号，不得被旧抑制吞掉
+  // 已抓后 5 分钟内同坐标若出现新环数/新名号，不得被旧抑制吞掉（包括同名同坐标仅环次变化）
   tracker.dismiss("small|al|38|122", 2000, { round: 1, ghostName: "浇虚鬼" });
   assert.equal(tracker.isDismissed("small|al|38|122", 2000 + 300_000, { round: 1, ghostName: "浇虚鬼" }), true);
+  assert.equal(tracker.isDismissed("small|al|38|122", 2000 + 300_000, { round: 2, ghostName: "浇虚鬼" }), false);
+  tracker.dismiss("small|al|38|122", 2000, { round: 1, ghostName: "浇虚鬼" });
   assert.equal(tracker.isDismissed("small|al|38|122", 2000 + 300_000, { round: 2, ghostName: "温斯鬼" }), false);
 
   // 坐标变化切精确点位，但若 OCR 稳定恢复回 initialX/initialY 则自动恢复 ±50 范围框
@@ -601,4 +604,51 @@ test("名号冲突需两帧一致才确认、同坐标不同环/名号不被抑�
     source: "ocr",
   }, 3000);
   assert.equal(reverted.coordRefined, false);
+});
+
+test("解析识别「附近 / 处」坐标语义、碗子山/波月洞鬼王地图、北俱传送女娲坐标与待核日志统计", () => {
+  const nearTask = parse("钟馗 傲来国(38,122)附近")[0];
+  const exactTask = parse("钟馗 傲来国(38,122)处")[0];
+  assert.equal(nearTask.coordPrecision, "range");
+  assert.equal(exactTask.coordPrecision, "exact");
+
+  // 首次即抓到「处」时直接展示精确点位，同坐标由「附近」变「处」也切换精确点位
+  const firstExact = mergeGhostTaskUpdate(null, { ...exactTask, archetype: "unknown", source: "ocr" }, 1000);
+  assert.equal(firstExact.coordRefined, true);
+  const firstNear = mergeGhostTaskUpdate(null, { ...nearTask, archetype: "unknown", source: "ocr" }, 1000);
+  assert.equal(firstNear.coordRefined, false);
+  // 若文本仍明确带「附近」，即便坐标出现 1 格抖动仍保留 ±50 范围
+  const nearJitter = mergeGhostTaskUpdate(
+    firstNear,
+    { ...nearTask, x: 39, coordPrecision: "range", archetype: "unknown", source: "ocr" },
+    2000,
+  );
+  assert.equal(nearJitter.coordRefined, false);
+
+  // 鬼王高等级场景：碗子山与波月洞，以及北俱芦洲传送女娲坐标 (14,156)
+  const wzsTask = parse("黑无常 鬼王 碗子山(63,173)附近")[0];
+  const bydTask = parse("鬼王 波月洞(14,93)处")[0];
+  assert.equal(wzsTask.mapId, "wzs");
+  assert.equal(wzsTask.kind, "big");
+  assert.equal(bydTask.mapId, "byd");
+  assert.equal(bydTask.kind, "big");
+  assert.equal(bydTask.coordPrecision, "exact");
+  assert.ok(ZHUAGUI_MAPS.bjlz.landmarks.some((l) => l.x === 14 && l.y === 156));
+
+  // 未收录地图应保留 rawMapToken 便于界面提示
+  const unknownMap = parse("黑无常 鬼王 蓬莱仙岛(20,30)")[0];
+  assert.equal(unknownMap.mapId, null);
+  assert.equal(unknownMap.rawMapToken, "蓬莱仙岛");
+
+  // 自动消失待核日志统计
+  const st = computeZhuaguiStats(
+    [
+      { id: "1", ts: 1000, kind: "small", round: 1, mapId: "al", x: 38, y: 122, archetype: "mamian", source: "ocr", outcome: "confirmed" },
+      { id: "2", ts: 2000, kind: "big", round: 2, mapId: "wzs", x: 63, y: 173, archetype: "xixuegui", source: "ocr", settleMode: "auto_vanished", outcome: "unverified" },
+    ],
+    3000,
+  );
+  assert.equal(st.total, 2);
+  assert.equal(st.confirmedCount, 1);
+  assert.equal(st.unverifiedCount, 1);
 });
