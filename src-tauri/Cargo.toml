@@ -8,6 +8,11 @@ edition = "2021"
 name = "xuanzhi_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[target.'cfg(windows)'.dependencies]
+oar-ocr = { version = "=0.12.0", default-features = false, features = ["simd"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "api-31"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

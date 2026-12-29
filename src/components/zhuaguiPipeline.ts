@@ -1,0 +1,107 @@
+import type { OcrRegion } from "../storage";
+import { ZHUAGUI_MAPS, type GhostKind } from "./zhuaguiData";
+import { signatureDiffRatio, type ParsedGhostResult } from "./zhuaguiOcr";
+
+export const kinds = ["small", "big"] as const;
+
+export function readRows(regions: OcrRegion[]) {
+  const rows = new Map<number, OcrRegion[]>();
+  for (const r of [...regions].sort((a,b) => a.row - b.row || a.bbox[0] - b.bbox[0])) {
+    const row = rows.get(r.row) ?? [];
+    row.push(r);
+    rows.set(r.row, row);
+  }
+  return [...rows.values()].map(row => row.map((r, i) => {
+    const prev = row[i - 1];
+    // 只在括号中的两组数字被独立检测且有明显间隔时补逗号。
+    const split = prev && /[（(]\d{1,3}$/.test(prev.text) && /^\d{1,3}[）)]/.test(r.text)
+      && r.bbox[0] - prev.bbox[2] > (r.bbox[3] - r.bbox[1]) * 0.2;
+    return (split ? "," : i ? " " : "") + r.text;
+  }).join("")).join("\n");
+}
+
+export function complete(t: ParsedGhostResult) {
+  return !!(t.kind && t.mapId && t.x !== null && t.y !== null &&
+    ZHUAGUI_MAPS[t.mapId].ghostKinds.includes(t.kind) && t.confidence >= 0.72);
+}
+
+export function taskKey(t: Pick<ParsedGhostResult, "kind" | "mapId" | "x" | "y">) {
+  return [t.kind, t.mapId, t.x, t.y].join("|");
+}
+
+// 同一截图的不同预处理结果只能作为一次观察，不能互相确认。
+export function mergePasses(first: ParsedGhostResult[], second: ParsedGhostResult[]) {
+  const result: ParsedGhostResult[] = [];
+  for (const kind of kinds) {
+    const a = first.find(t => t.kind === kind);
+    const b = second.find(t => t.kind === kind);
+    if (a && b && complete(a) && complete(b) && taskKey(a) !== taskKey(b)) {
+      result.push({ ...a, confidence: 0 });
+    } else {
+      const best = a && complete(a) ? a : b ?? a;
+      if (best) result.push(best);
+    }
+  }
+  for (const t of [...first, ...second]) {
+    if (!t.kind && !result.some(r => r.mapId === t.mapId && r.x === t.x && r.y === t.y)) result.push(t);
+  }
+  return result;
+}
+
+export class TaskTracker {
+  private pending = new Map<GhostKind, { key: string; at: number }>();
+  private stableSignature = "";
+  private checkedAt = 0;
+  private misses = 0;
+  private lastScene = "";
+  revision = 0;
+  private attempts = 0;
+  private resolved = false;
+  requestAi() {
+    if (this.resolved || this.attempts >= 2) return false;
+    this.attempts++;
+    return true;
+  }
+
+  resolveAi() {
+    this.resolved = true;
+  }
+  delay = 1500;
+  dismissed = new Set<string>();
+
+  skip(signature: string, now: number) {
+    return now - this.checkedAt < 3000 && signatureDiffRatio(this.stableSignature, signature) < 0.006;
+  }
+
+  observe(tasks: ParsedGhostResult[], signature: string, live: boolean, now: number) {
+    const scene = tasks.map(t => complete(t) ? taskKey(t) : taskKey(t) + t.rawText).join("/") || signature;
+    if (scene !== this.lastScene) {
+      this.lastScene = scene;
+      this.revision++;
+      this.attempts = 0;
+      this.resolved = false;
+    }
+    let waiting = false;
+    const ready: ParsedGhostResult[] = [];
+    for (const kind of kinds) {
+      const t = tasks.find(item => item.kind === kind);
+      const prev = this.pending.get(kind);
+      this.pending.delete(kind);
+      if (!t || !complete(t)) continue;
+      const key = taskKey(t);
+      for (const old of this.dismissed) {
+        if (old.startsWith(kind + "|") && old !== key && prev?.key === key) this.dismissed.delete(old);
+      }
+      if (live) this.pending.set(kind, { key, at: now });
+      if (this.dismissed.has(key)) continue;
+      if (!live || (prev?.key === key && now - prev.at < 6000)) ready.push(t);
+      else waiting = true;
+    }
+    const missing = !tasks.length || tasks.some(t => !complete(t));
+    this.misses = missing ? this.misses + 1 : 0;
+    this.checkedAt = now;
+    this.stableSignature = live && !missing && !waiting ? signature : "";
+    this.delay = waiting ? 350 : missing ? [350, 700, 1400][this.misses - 1] ?? 3000 : 1500;
+    return { ready, waiting, retryAi: !live || this.misses >= 2 || (!missing && !waiting) };
+  }
+}

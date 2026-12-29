@@ -34,6 +34,7 @@ import {
   type GhostKind,
   type ZhuaguiMapId,
 } from "./zhuaguiData";
+import { complete, mergePasses, readRows, TaskTracker, taskKey } from "./zhuaguiPipeline";
 import { ZhuaguiMapCanvas } from "./ZhuaguiMapCanvas";
 import {
   DEFAULT_OCR_PROFILE,
@@ -47,7 +48,7 @@ import {
   parseGhostOcrText,
   preprocessCropForOcr,
   shouldInvokeAiCalibration,
-  signatureDiffRatio,
+  type ParsedGhostResult,
   type OcrPreprocessConfig,
   type ZhuaguiOcrProfile,
 } from "./zhuaguiOcr";
@@ -99,7 +100,7 @@ export function ZhuaguiTool() {
   const [obsConnecting, setObsConnecting] = useState(false);
   const [obsConnected, setObsConnected] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
-  const [ocrDebug, setOcrDebug] = useState<{ raw: string; preview: string; conf: number; rawMapToken?: string; needAi?: boolean } | null>(null);
+  const [ocrDebug, setOcrDebug] = useState<{ raw: string; preview: string; processed: string; engine: string; ms: number; conf: number; rawMapToken?: string; needAi?: boolean } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [logFilter, setLogFilter] = useState<"all" | "small" | "big">("all");
 
@@ -121,19 +122,19 @@ export function ZhuaguiTool() {
   const obsClientRef = useRef<ObsWsClient | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const lastSigRef = useRef<string>("");
-  const lastConfirmRef = useRef<Record<GhostKind, { key: string; count: number }>>({
-    small: { key: "", count: 0 },
-    big: { key: "", count: 0 },
-  });
-  const pendingConfirmRef = useRef<Record<GhostKind, boolean>>({ small: false, big: false });
+  const tracker = useRef(new TaskTracker());
+  const queuedImage = useRef<string | null>(null);
+  const captureSession = useRef(0);
+  const resetRecognition = useCallback(() => {
+    tracker.current = new TaskTracker();
+    queuedImage.current = null;
+    setOcrDebug(null);
+  }, []);
+  useEffect(resetRecognition, [prefs.cropRect, ocrProfile.preprocess.mode, ocrProfile.preprocess.scale, resetRecognition]);
   const ocrBusyRef = useRef(false);
   const aiBusyRef = useRef(false);
   const lastAiAtRef = useRef(0);
-  const lastAiRawRef = useRef("");
   const lastEmptySampleAtRef = useRef(0);
-  const skippedCountRef = useRef(0);
-  const skippedFlushAtRef = useRef(Date.now());
   const sampleSeqRef = useRef(0);
   const sessionIdRef = useRef(`zg-${Date.now()}`);
   const combatAssignedRef = useRef<Set<string>>(new Set());
@@ -328,6 +329,7 @@ export function ZhuaguiTool() {
   // 5. 核心操作：标记开眼 / 标记已抓 / 写入日志
   const handleMarkEye = useCallback(
     (kind: GhostKind) => {
+      tracker.current.revision++;
       const setter = kind === "small" ? setSmallGhost : setBigGhost;
       setter((prev) => {
         if (!prev) return prev;
@@ -347,6 +349,8 @@ export function ZhuaguiTool() {
     (kind: GhostKind) => {
       const current = kind === "small" ? smallRef.current : bigRef.current;
       if (!current) return;
+      tracker.current.revision++;
+      tracker.current.dismissed.add(taskKey(current));
       const durationSec = Math.max(1, Math.round((Date.now() - current.acceptedAt) / 1000));
       const entry: ZhuaguiLogEntry = {
         id: makeEntryId(),
@@ -379,80 +383,49 @@ export function ZhuaguiTool() {
     [persistLog, toast],
   );
 
-  // 6. OCR 图像识别入口（含像素差异过滤与同框双任务独立两帧确认），返回是否实际更新了任务
-  const applyParsedTask = useCallback(
-    (parsed: ReturnType<typeof parseGhostOcrText>, fromLive: boolean): boolean => {
-      if (!parsed.mapId || parsed.x === null || parsed.y === null || !parsed.kind) return false;
-      const prev = parsed.kind === "small" ? smallRef.current : bigRef.current;
-      const nextArchetype = parsed.archetype !== "unknown" ? parsed.archetype : prev?.archetype ?? "unknown";
-      const nextRound = parsed.round ?? prev?.round ?? 1;
-      const sameTaskUpgrade =
-        Boolean(prev && prev.mapId === parsed.mapId && !prev.usedEye) &&
-        Boolean(prev && (parsed.usedEye || prev.x !== parsed.x || prev.y !== parsed.y));
-      const nextUsedEye = parsed.usedEye || (sameTaskUpgrade && !/附近|可能/.test(parsed.rawText));
-      const dedupeKey = `${parsed.kind}|${parsed.mapId}|${parsed.x}|${parsed.y}|${nextUsedEye ? 1 : 0}|${nextArchetype}|${nextRound}`;
-
-      if (fromLive) {
-        if (prev && prev.mapId === parsed.mapId && prev.x === parsed.x && prev.y === parsed.y && prev.usedEye === nextUsedEye && prev.archetype === nextArchetype && prev.round === nextRound) {
-          lastConfirmRef.current[parsed.kind] = { key: dedupeKey, count: 2 };
-          pendingConfirmRef.current[parsed.kind] = false;
-          return false;
-        }
-        const entry = lastConfirmRef.current[parsed.kind];
-        const nextCount = entry.key === dedupeKey ? entry.count + 1 : 1;
-        lastConfirmRef.current[parsed.kind] = { key: dedupeKey, count: nextCount };
-        // 连续 2 帧一致才更新，防止单帧动画/遮挡错字误触发坐标跳变或误判开眼
-        if (nextCount < 2) {
-          pendingConfirmRef.current[parsed.kind] = true;
-          return false;
-        }
-        pendingConfirmRef.current[parsed.kind] = false;
-      } else {
-        lastConfirmRef.current[parsed.kind] = { key: dedupeKey, count: 2 };
-        pendingConfirmRef.current[parsed.kind] = false;
-      }
-
-      const nextTask: ActiveGhostTask = {
-        kind: parsed.kind,
-        mapId: parsed.mapId,
-        x: parsed.x,
-        y: parsed.y,
-        usedEye: nextUsedEye,
-        archetype: nextArchetype,
-        round: nextRound,
-        acceptedAt: prev && prev.mapId === parsed.mapId ? prev.acceptedAt : Date.now(),
-        hintX: sameTaskUpgrade ? prev?.x : undefined,
-        hintY: sameTaskUpgrade ? prev?.y : undefined,
-        source: "ocr",
-        rawText: parsed.rawText,
-      };
-      if (parsed.kind === "small") setSmallGhost(nextTask);
-      else setBigGhost(nextTask);
-      setStatusText(`OCR 识别：${ZHUAGUI_MAPS[parsed.mapId].name}(${parsed.x}, ${parsed.y})`);
-      return true;
-    },
-    [],
-  );
+  // 本地和 AI 共用提交入口，保留人工修正和开眼前的提示坐标。
+  const applyParsedTask = useCallback((parsed: ParsedGhostResult, source: "ocr" | "ai", manual = false) => {
+    const { kind, mapId, x, y } = parsed;
+    if (!kind || !mapId || x === null || y === null || !complete(parsed)) return false;
+    const ref = kind === "small" ? smallRef : bigRef;
+    const prev = ref.current;
+    if (!manual && (prev?.source === "manual" || tracker.current.dismissed.has(taskKey(parsed)))) return false;
+    const same = prev?.mapId === mapId && (parsed.round === null || parsed.round === prev.round);
+    const usedEye = parsed.usedEye || !!(same && prev.usedEye);
+    const archetype = parsed.archetype !== "unknown" ? parsed.archetype : same ? prev.archetype : "unknown";
+    const round = parsed.round ?? (same ? prev.round : 1);
+    if (same && prev.x === x && prev.y === y && prev.usedEye === usedEye && prev.archetype === archetype && prev.round === round) return false;
+    const task: ActiveGhostTask = {
+      kind, mapId, x, y, usedEye, archetype, round, source,
+      acceptedAt: same ? prev.acceptedAt : Date.now(),
+      hintX: same && usedEye ? prev.hintX ?? prev.x : undefined,
+      hintY: same && usedEye ? prev.hintY ?? prev.y : undefined,
+      rawText: parsed.rawText,
+    };
+    ref.current = task;
+    if (kind === "small") setSmallGhost(task);
+    else setBigGhost(task);
+    setStatusText(`已识别：${ZHUAGUI_MAPS[mapId].name}（${x}, ${y}）`);
+    return true;
+  }, []);
 
   const runAiCalibration = useCallback(
-    async (previewDataUrl: string, rawText: string, manual: boolean) => {
+    async (previewDataUrl: string, rawText: string, manual: boolean, local: ParsedGhostResult[] = []) => {
       if (!zhuagui.available) {
         if (manual) toast("AI 校准仅桌面端可用", "err");
         return;
       }
       if (aiBusyRef.current) return;
       const now = Date.now();
-      const aiDedupKey = rawText.trim() || previewDataUrl.slice(-80);
-      if (!manual) {
-        if (now - lastAiAtRef.current < 15000) return;
-        if (aiDedupKey && aiDedupKey === lastAiRawRef.current) return;
-      }
+      const session = tracker.current;
+      const revision = session.revision;
+      if (!manual && (now - lastAiAtRef.current < 15000 || !session.requestAi())) return;
       aiBusyRef.current = true;
       lastAiAtRef.current = now;
-      lastAiRawRef.current = aiDedupKey;
       setAiBusy(true);
       try {
         const reply = await zhuagui.aiCalibrate(previewDataUrl, rawText);
+        if (tracker.current !== session || session.revision !== revision || (!manual && !prefsRef.current.aiAssistEnabled)) return;
         const parsed = parseAiCalibrationResponse(reply);
         if (!parsed || parsed.tasks.length === 0) {
           const sampleFile =
@@ -463,28 +436,21 @@ export function ZhuaguiTool() {
           if (manual) toast("AI 未能从当前图片解析出有效抓鬼任务", "err");
           return;
         }
-        for (const t of parsed.tasks) {
-          if (!t.mapId || t.x === null || t.y === null || !t.kind) continue;
-          const prev = t.kind === "small" ? smallRef.current : bigRef.current;
-          const nextTask: ActiveGhostTask = {
-            kind: t.kind,
-            mapId: t.mapId,
-            x: t.x,
-            y: t.y,
-            usedEye: t.usedEye,
-            archetype: t.archetype !== "unknown" ? t.archetype : prev?.archetype ?? "unknown",
-            round: t.round ?? prev?.round ?? 1,
-            acceptedAt: prev && prev.mapId === t.mapId ? prev.acceptedAt : Date.now(),
-            hintX: t.usedEye ? prev?.hintX ?? prev?.x : undefined,
-            hintY: t.usedEye ? prev?.hintY ?? prev?.y : undefined,
-            source: "ai",
-            rawText,
-          };
-          if (t.kind === "small") setSmallGhost(nextTask);
-          else setBigGhost(nextTask);
+        const updated = parsed.tasks.filter(t => {
+          if (!manual && local.some(item => item.kind === t.kind && complete(item) &&
+              !shouldInvokeAiCalibration(item, ocrProfileRef.current))) return false;
+          return applyParsedTask({ ...t, rawText }, "ai", manual);
+        });
+        session.resolveAi();
+        if (!updated.length) {
+          if (manual) toast("AI 结果与当前任务一致");
+          return;
         }
-        const nextProf = applyAiCalibrationToProfile(ocrProfileRef.current, parsed);
-        await persistProfile(nextProf);
+        const candidate = updated.find(t => t.rawMapToken)?.rawMapToken;
+        setOcrDebug(prev => prev && prev.preview === previewDataUrl
+          ? { ...prev, rawMapToken: candidate ?? prev.rawMapToken } : prev);
+        const nextProf = applyAiCalibrationToProfile(ocrProfileRef.current, { tasks: updated });
+        if (nextProf !== ocrProfileRef.current) void persistProfile(nextProf);
         const sampleFile =
           prefsRef.current.autoSaveSamples && zhuagui.available
             ? await saveCropSample("ai_ok", previewDataUrl, {
@@ -493,9 +459,8 @@ export function ZhuaguiTool() {
                 manual,
               })
             : null;
-        emitEvent("ai_calibrate", { ok: true, manual, taskCount: parsed.tasks.length, sampleFile });
-        setStatusText(`AI 校准完成：已更新 ${parsed.tasks.length} 条任务并沉淀经验`);
-        toast(`AI 校准成功（更新 ${parsed.tasks.length} 条任务，请确认准确以锁定毕业）`);
+        emitEvent("ai_calibrate", { ok: true, manual, taskCount: updated.length, sampleFile });
+        if (manual && tracker.current === session) toast(`AI 已校准 ${updated.length} 条任务`);
       } catch (e) {
         const sampleFile =
           prefsRef.current.autoSaveSamples && zhuagui.available
@@ -508,87 +473,77 @@ export function ZhuaguiTool() {
         setAiBusy(false);
       }
     },
-    [emitEvent, persistProfile, saveCropSample, toast],
+    [applyParsedTask, emitEvent, persistProfile, saveCropSample, toast],
   );
 
   const runOcrOnDataUrl = useCallback(
-    async (dataUrl: string, fromLive: boolean) => {
-      if (ocrBusyRef.current) return;
+    async function recognize(dataUrl: string, fromLive: boolean): Promise<void> {
+      if (!zhuagui.available) {
+        setStatusText("自动识别仅支持 Windows 桌面端，浏览器可手动录入。");
+        return;
+      }
+      if (ocrBusyRef.current) {
+        if (!fromLive) queuedImage.current = dataUrl;
+        return;
+      }
       ocrBusyRef.current = true;
+      const session = tracker.current;
+      if (!fromLive) session.revision++;
+      const revision = session.revision;
+      const stale = () => tracker.current !== session || session.revision !== revision;
+      const profile = ocrProfileRef.current;
+      const started = Date.now();
       try {
-        const { pngBase64, signature, previewDataUrl } = await preprocessCropForOcr(
-          dataUrl,
-          prefsRef.current.cropRect,
-          ocrProfileRef.current.preprocess,
+        const { original, signature, previewDataUrl } = await preprocessCropForOcr(
+          dataUrl, prefsRef.current.cropRect, profile.preprocess,
         );
-        const hasPendingConfirm = pendingConfirmRef.current.small || pendingConfirmRef.current.big;
-        if (fromLive && !hasPendingConfirm && signatureDiffRatio(lastSigRef.current, signature) < 0.006) {
-          skippedCountRef.current += 1;
-          if (Date.now() - skippedFlushAtRef.current >= 10000) {
-            emitEvent("frame_skipped_summary", { count: skippedCountRef.current });
-            skippedCountRef.current = 0;
-            skippedFlushAtRef.current = Date.now();
+        if (stale() || (fromLive && session.skip(signature, started))) return;
+        let engine = "PP-OCRv6 Small";
+        let hasBoxes = false;
+        const pass = async (png: string) => {
+          const payload = png.slice(png.indexOf(",") + 1);
+          try {
+            const regions = await zhuagui.recognize(payload);
+            hasBoxes ||= regions.length >= 2;
+            return readRows(regions.filter(r => r.confidence >= 0.45));
+          } catch (error) {
+            engine = "Windows OCR（备用）";
+            emitEvent("ocr_fallback", { error: String(error) });
+            return cixin.ocrHud(payload);
           }
-          return;
+        };
+        let text = await pass(original);
+        if (stale()) return;
+        let multiTasks = parseGhostOcrTasks(text, profile);
+        const needsHelp = (t: ParsedGhostResult) => !complete(t) || shouldInvokeAiCalibration(t, profile);
+        if (original !== previewDataUrl && (!multiTasks.length || multiTasks.some(needsHelp))) {
+          const enhanced = await pass(previewDataUrl);
+          if (stale()) return;
+          const more = parseGhostOcrTasks(enhanced, profile);
+          if (!text || more.filter(complete).length > multiTasks.filter(complete).length) text = enhanced;
+          multiTasks = mergePasses(multiTasks, more);
         }
-        lastSigRef.current = signature;
-        const ocrStart = Date.now();
-        const text = await cixin.ocrHud(pngBase64);
-        const ocrMs = Date.now() - ocrStart;
-        const multiTasks = parseGhostOcrTasks(text, ocrProfileRef.current);
-        const primary = multiTasks[0] ?? parseGhostOcrText(text, ocrProfileRef.current);
-        const needAi =
-          multiTasks.length === 0 ||
-          multiTasks.some((t) => shouldInvokeAiCalibration(t, ocrProfileRef.current)) ||
-          shouldInvokeAiCalibration(primary, ocrProfileRef.current);
-        setOcrDebug({
-          raw: text || "(未识别到文字)",
-          preview: previewDataUrl,
-          conf: primary.confidence,
-          rawMapToken: primary.rawMapToken,
-          needAi,
-        });
-        let sampleFile: string | null = null;
-        if (prefsRef.current.autoSaveSamples && zhuagui.available) {
-          if (needAi && text.trim()) {
-            sampleFile = await saveCropSample("ocr_low", previewDataUrl, {
-              rawText: text,
-              confidence: primary.confidence,
-              preprocess: ocrProfileRef.current.preprocess,
-            });
-          } else if (!text.trim() && (!fromLive || Date.now() - lastEmptySampleAtRef.current >= 10000)) {
-            lastEmptySampleAtRef.current = Date.now();
-            sampleFile = await saveCropSample("ocr_empty", previewDataUrl, {
-              rawText: "",
-              confidence: 0,
-              preprocess: ocrProfileRef.current.preprocess,
-            });
-          }
-        }
-        emitEvent("ocr_attempt", {
-          ocrMs,
-          rawText: text,
-          taskCount: multiTasks.length,
-          confidence: primary.confidence,
-          needAi,
-          sampleFile,
-          droppedReason: multiTasks.length === 0 ? "no_valid_task" : null,
-        });
-        let applied = 0;
-        let updatedAny = false;
-        for (const t of multiTasks) {
-          if (t.confidence >= 0.7 && t.mapId && t.x !== null && t.y !== null) {
-            if (applyParsedTask(t, fromLive)) updatedAny = true;
-            applied += 1;
-          }
-        }
-        if (updatedAny && prefsRef.current.autoSaveSamples && zhuagui.available) {
-          const okSample = await saveCropSample("task_ok", previewDataUrl, {
-            rawText: text,
-            tasks: multiTasks.map((t) => ({ kind: t.kind, mapId: t.mapId, x: t.x, y: t.y, usedEye: t.usedEye })),
-            preprocess: ocrProfileRef.current.preprocess,
-          });
-          emitEvent("task_applied", { taskCount: applied, sampleFile: okSample });
+        const primary = multiTasks[0] ?? parseGhostOcrText(text, profile);
+        const needAi = !multiTasks.length || multiTasks.some(needsHelp);
+        const ocrMs = Date.now() - started;
+        const { ready, waiting, retryAi } = session.observe(multiTasks, signature, fromLive, Date.now());
+        setOcrDebug({ raw: text, preview: original, processed: previewDataUrl, engine, ms: ocrMs,
+          conf: primary.confidence, rawMapToken: primary.rawMapToken, needAi });
+        const updated = ready.filter(t => applyParsedTask(t, "ocr"));
+        if (updated.length) emitEvent("task_applied", { taskCount: updated.length });
+        const missing = multiTasks.filter(t => !complete(t)).map(t =>
+          !t.kind ? "缺少任务标题" : (t.kind === "big" ? "大鬼" : "小鬼") +
+            (!t.mapId ? "缺少地图" : t.x === null ? "缺少坐标" : "需复核"));
+        const status = missing.join("、") || (!multiTasks.length ? (text ? "未找到抓鬼任务" : "未读到文字，请检查裁剪范围") : "");
+        if (status) setStatusText(status + (fromLive ? "，自动重试中" : ""));
+        else if (waiting) setStatusText("已读到任务，正在复核下一帧");
+        else if (!updated.length && ready.length) setStatusText("任务栏已复核，保留当前任务");
+        emitEvent("ocr_attempt", { engine, ocrMs, taskCount: ready.length, waiting, missing, needAi,
+          nextMs: session.delay, confidence: primary.confidence });
+        if (prefsRef.current.autoSaveSamples && (updated.length || (needAi && started - lastEmptySampleAtRef.current >= 10000))) {
+          if (needAi) lastEmptySampleAtRef.current = started;
+          void saveCropSample(updated.length ? "task_ok" : text ? "ocr_low" : "ocr_empty", original,
+            { rawText: text, tasks: multiTasks, engine, preprocess: profile.preprocess });
         }
         // 战斗伤害采集管线（按精确率优先 + 4 道防串台硬防线）
         if (prefsRef.current.combatCaptureEnabled && prefsRef.current.unitProfiles.length > 0 && text.trim()) {
@@ -642,27 +597,31 @@ export function ZhuaguiTool() {
             }
           }
         }
-        const hasQuestHint = /(?:任务追踪|追踪|剩余|分钟|捉鬼|抓鬼|钟馗|鬼王|降服|小鬼|大鬼|轮回司|附近|一带|\d{1,3}\s*[,，.·]\s*\d{1,3})/.test(text);
-        const canAutoAi = !fromLive || hasQuestHint;
-        if (needAi && prefsRef.current.aiAssistEnabled && canAutoAi) {
-          // 实时模式下仅当存在疑似任务文本时自动异步 AI 校准，避免战斗/切屏等空文本场景浪费额度
-          void runAiCalibration(previewDataUrl, text, false);
-        } else if (!fromLive && text && applied === 0) {
-          setStatusText(`OCR 置信度偏低（${Math.round(primary.confidence * 100)}%），可点 AI 校准或手动修正。`);
+        const questHint = /捉鬼|抓鬼|钟馗|鬼王|降服|小鬼|大鬼|轮回司|附近|一带/.test(text) || multiTasks.length > 0;
+        if (needAi && retryAi && prefsRef.current.aiAssistEnabled && (!fromLive || questHint || (!text && hasBoxes))) {
+          void runAiCalibration(original, text, false, multiTasks);
         }
       } catch (e) {
-        if (!fromLive) toast(`识别失败：${String(e)}`, "err");
+        if (tracker.current !== session) return;
+        session.observe([], "", fromLive, Date.now());
+        setStatusText(`识别失败：${String(e)}`);
+        emitEvent("ocr_error", { error: String(e) });
       } finally {
         ocrBusyRef.current = false;
+        const queued = queuedImage.current;
+        queuedImage.current = null;
+        if (queued) void recognize(queued, false);
       }
     },
-    [applyParsedTask, emitEvent, persistPetStats, runAiCalibration, saveCropSample, toast],
+    [applyParsedTask, emitEvent, persistPetStats, runAiCalibration, saveCropSample],
   );
 
   // 7. 实时共享（桌面端复用 cixin_capture；浏览器降级 getDisplayMedia）
   const stopShare = useCallback((silent = false) => {
+    captureSession.current++;
+    resetRecognition();
     if (shareTimerRef.current !== null) {
-      window.clearInterval(shareTimerRef.current);
+      window.clearTimeout(shareTimerRef.current);
       shareTimerRef.current = null;
     }
     if (mediaStreamRef.current) {
@@ -676,9 +635,11 @@ export function ZhuaguiTool() {
     activeObsSceneRef.current = null;
     setSharing(false);
     if (!silent) setStatusText("已停止实时共享。");
-  }, []);
+  }, [resetRecognition]);
 
-  const captureOneFrame = useCallback(async () => {
+  const captureOneFrame = useCallback(async function capture() {
+    const epoch = captureSession.current;
+    const session = tracker.current;
     try {
       const obsScene = activeObsSceneRef.current;
       const obsClient = obsClientRef.current;
@@ -691,12 +652,14 @@ export function ZhuaguiTool() {
           return;
         }
         const dataUrl = await obsClient.getSourceScreenshot(obsScene);
+        if (session !== tracker.current) return;
         await runOcrOnDataUrl(dataUrl, true);
         return;
       }
       const native = activeSourceRef.current;
       if (native && cixin.available) {
         const frame = await cixin.captureFrame(native.id);
+        if (session !== tracker.current) return;
         await runOcrOnDataUrl(`data:${frame.mime};base64,${frame.dataBase64}`, true);
         return;
       }
@@ -710,10 +673,17 @@ export function ZhuaguiTool() {
         ctx.drawImage(video, 0, 0);
         await runOcrOnDataUrl(cvs.toDataURL("image/png"), true);
       }
-    } catch {
-      // 忽略单帧失败
+    } catch (error) {
+      if (session !== tracker.current) return;
+      session.observe([], "", true, Date.now());
+      setStatusText(`截图失败，正在重试：${String(error)}`);
+      emitEvent("capture_error", { error: String(error) });
+    } finally {
+      if (epoch === captureSession.current) {
+        shareTimerRef.current = window.setTimeout(() => void capture(), tracker.current.delay);
+      }
     }
-  }, [runOcrOnDataUrl, stopShare, toast]);
+  }, [emitEvent, runOcrOnDataUrl, stopShare, toast]);
 
   const startNativeCapture = useCallback(
     (source: CixinCaptureSource) => {
@@ -721,14 +691,10 @@ export function ZhuaguiTool() {
       activeSourceRef.current = source;
       lastSourceRef.current = source;
       lastCaptureKindRef.current = "window";
-      lastSigRef.current = "";
       setSharing(true);
       setPickerOpen(false);
       setStatusText(`实时共享中：${source.title}`);
       void captureOneFrame();
-      shareTimerRef.current = window.setInterval(() => {
-        void captureOneFrame();
-      }, 1500);
     },
     [captureOneFrame, stopShare],
   );
@@ -751,12 +717,9 @@ export function ZhuaguiTool() {
         await video.play();
         mediaStreamRef.current = stream;
         stream.getVideoTracks()[0]?.addEventListener("ended", () => stopShare());
-        lastSigRef.current = "";
         setSharing(true);
-        setStatusText("浏览器实时共享中（1.5s 采样）");
-        shareTimerRef.current = window.setInterval(() => {
-          void captureOneFrame();
-        }, 1500);
+        setStatusText("浏览器仅预览，自动识别请使用 Windows 桌面端");
+        void captureOneFrame();
       } catch {
         toast("已取消屏幕共享", "err");
       }
@@ -800,14 +763,10 @@ export function ZhuaguiTool() {
       activeObsSceneRef.current = sceneName;
       lastObsSceneRef.current = sceneName;
       lastCaptureKindRef.current = "obs";
-      lastSigRef.current = "";
       setSharing(true);
       setPickerOpen(false);
       setStatusText(`OBS 实时共享中：${sceneName}`);
       void captureOneFrame();
-      shareTimerRef.current = window.setInterval(() => {
-        void captureOneFrame();
-      }, 1500);
     },
     [captureOneFrame, stopShare],
   );
@@ -932,6 +891,7 @@ export function ZhuaguiTool() {
 
   // 12. 手动录入/修正（并把地名修正沉淀进本地 zhuagui_ocr_profile.json）
   function handleApplyManual() {
+    tracker.current.revision++;
     const map = ZHUAGUI_MAPS[formMapId];
     const x = Math.max(0, Math.min(map.width, Math.round(Number(formX) || 0)));
     const y = Math.max(0, Math.min(map.height, Math.round(Number(formY) || 0)));
@@ -1109,7 +1069,7 @@ export function ZhuaguiTool() {
             </div>
           </div>
           <div className="zg-settings-row">
-            <span className="zg-settings-label">离线 OCR 参数：</span>
+            <span className="zg-settings-label">原图识别失败后增强：</span>
             <div className="zg-inline-controls">
               <select
                 value={ocrProfile.preprocess.mode}
@@ -1133,7 +1093,7 @@ export function ZhuaguiTool() {
                   checked={prefs.aiAssistEnabled}
                   onChange={(e) => setPrefs((p) => ({ ...p, aiAssistEnabled: e.target.checked }))}
                 />
-                <span>低置信度时启用 AI 辅助校准（经验沉淀到本地）</span>
+                <span>本地识别不完整时自动发送任务栏裁剪图和文字给 AI 校准</span>
               </label>
               <span className="muted">
                 已沉淀 {ocrProfile.learnedCount} · 确认准确 {ocrProfile.verifiedCount} · 待重校 {ocrProfile.flaggedCount}
@@ -1347,7 +1307,7 @@ export function ZhuaguiTool() {
           <div className="zg-settings-row">
             <span className="zg-settings-label">参数状态：</span>
             <span className="muted">
-              当前预处理参数来源于 zhuagui_ocr_profile.json（状态：{ocrProfile.preprocess.state ?? "default"}）。确认准确后不再调 AI；标记不准后下次继续 AI 校准。全量事件流追加写入 zhuagui_events.jsonl。
+              优先使用本地 PP-OCRv6 Small 识别彩色原图，任务不完整时再按上方设置处理。模型不可用时尝试 Windows OCR。
             </span>
           </div>
         </div>
@@ -1486,12 +1446,15 @@ export function ZhuaguiTool() {
               <div className="zg-panel-head">
                 <h3>最近 OCR 调试预览</h3>
                 <span className="muted">
-                  置信度 {Math.round(ocrDebug.conf * 100)}%
-                  {ocrDebug.needAi ? " · 待 AI 校准" : " · 本地已达标"}
+                  {ocrDebug.engine} · {ocrDebug.ms} ms · 规则评分 {Math.round(ocrDebug.conf * 100)}%
+                  {ocrDebug.needAi ? " · 需复核" : " · 本地已解析"}
                 </span>
               </div>
               <img src={ocrDebug.preview} alt="任务栏裁剪预览" className="zg-debug-img" />
-              <pre className="zg-debug-text">{ocrDebug.raw}</pre>
+              {ocrDebug.preview !== ocrDebug.processed && (
+                <details><summary>查看增强图</summary><img src={ocrDebug.processed} alt="任务栏增强图" className="zg-debug-img" /></details>
+              )}
+              <pre className="zg-debug-text">{ocrDebug.raw || "未读到文字"}</pre>
               <div className="zg-task-btns">
                 <button
                   type="button"
@@ -1501,7 +1464,7 @@ export function ZhuaguiTool() {
                     void persistProfile(next);
                     emitEvent("user_verify_ok", { rawText: ocrDebug.raw, rawMapToken: ocrDebug.rawMapToken, conf: ocrDebug.conf });
                     setOcrDebug((prev) => (prev ? { ...prev, needAi: false } : prev));
-                    toast("已标记准确，后续命中不再调用 AI 校准");
+                    toast("已标记准确");
                   }}
                 >
                   ✓ 识别准确
@@ -1521,7 +1484,7 @@ export function ZhuaguiTool() {
                       });
                     }
                     setOcrDebug((prev) => (prev ? { ...prev, needAi: true } : prev));
-                    toast("已标记不准确并留存样本，下次将继续通过 AI 辅助校准");
+                    toast("已标记不准确，下次识别时会重新检查");
                   }}
                 >
                   ✗ 不准确，待重校

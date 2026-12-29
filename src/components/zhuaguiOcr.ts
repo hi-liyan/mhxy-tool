@@ -1,13 +1,4 @@
-/**
- * 抓鬼 5 层离线 OCR 识别流水线 + 本地自学习经验沉淀（zhuagui_ocr_profile.json）。
- *
- * 1. 区域裁剪与像素变化过滤
- * 2. 图像预处理（放大 / 对比度 / 亮字提取，参数可由经验文件记忆）
- * 3. 调用现有 Windows.Media.Ocr（cixin.ocrHud，零额外依赖、离线运行）
- * 4. 结构化解析：白名单模糊匹配、字符混淆纠偏、地图边界校验
- * 5. 经验沉淀：手动修正 / 可选 AI 校准后写入本地 profile，关掉 AI 依然生效
- */
-
+// 抓鬼任务区域预处理、结构化解析与本地纠错。识别调度见 zhuaguiPipeline.ts。
 import {
   GHOST_ARCHETYPE_LIST,
   ZHUAGUI_MAPS,
@@ -205,18 +196,16 @@ function detectMap(
   text: string,
   profile: ZhuaguiOcrProfile,
 ): { mapId: ZhuaguiMapId | null; rawToken?: string; score: number } {
-  // 1. 优先命中本地自学习别名表（精确错字纠正）
-  for (const [alias, id] of Object.entries(profile.mapAliases)) {
-    if (alias && text.includes(alias)) {
-      return { mapId: id, rawToken: alias, score: 1 };
-    }
-  }
-
-  // 2. 命中标准地图全名与内置别名（按长度降序，避免“长寿”抢占“长寿郊外”）
+  // 命中标准地图全名与内置别名（按长度降序，避免“长寿”抢占“长寿郊外”）
   const candidates = [...ZHUAGUI_MAP_LIST].sort((a, b) => b.name.length - a.name.length);
   for (const m of candidates) {
     if (text.includes(m.name)) {
       return { mapId: m.id, rawToken: m.name, score: 1 };
+    }
+  }
+  for (const [alias, id] of Object.entries(profile.mapAliases)) {
+    if (alias && text.includes(alias) && !["flagged", "ai_candidate"].includes(profile.mapAliasMeta[alias]?.state)) {
+      return { mapId: id, rawToken: alias, score: 1 };
     }
   }
   for (const m of candidates) {
@@ -227,7 +216,7 @@ function detectMap(
     }
   }
 
-  // 3. 轻量模糊匹配：提取坐标前的 2~6 个汉字（兼容无括号的“去江南野外102,40处”“去地狱迷宫三层,83,54”）
+  // 轻量模糊匹配：提取坐标前的 2~6 个汉字（兼容无括号的“去江南野外102,40处”“去地狱迷宫三层,83,54”）
   const prefixMatch = text.match(/([\u4e00-\u9fa5]{2,6})\s*[(（[【,，]?\s*[0-9OoIlSsB]{1,3}\s*[,，.·]\s*[0-9OoIlSsB]{1,3}/);
   if (prefixMatch) {
     const token = prefixMatch[1];
@@ -276,7 +265,7 @@ function detectKind(text: string, mapId: ZhuaguiMapId | null): GhostKind | null 
 
 /** 压缩 Windows OCR 在中文字符与标点之间插入的多余空格 */
 function compactOcrText(rawText: string): string {
-  return rawText
+  return rawText.normalize("NFKC")
     .replace(/\s+/g, " ")
     .replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, "$1")
     .replace(/([\u4e00-\u9fa5])\s+(?=[0-9()（）【】[\],，.·:：])/g, "$1")
@@ -302,7 +291,9 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
   }
 
   const mapRes = detectMap(cleaned, profile);
-  const coordMatch = cleaned.match(/[(（[【]?\s*([0-9OoIlSsB]{1,3})\s*[,，.·]\s*([0-9OoIlSsB]{1,3})\s*[)）\]】]?/);
+  const mapAt = mapRes.rawToken ? cleaned.indexOf(mapRes.rawToken) : -1;
+  const nearMap = mapAt >= 0 ? cleaned.slice(mapAt + (mapRes.rawToken?.length ?? 0)) : cleaned;
+  const coordMatch = nearMap.match(/(?<![0-9])[(（[【]?\s*([0-9OoIlSsB]{1,3})\s*[,，.·]\s*([0-9OoIlSsB]{1,3})(?![0-9])\s*[)）\]】]?/);
   let x: number | null = null;
   let y: number | null = null;
   let coordValid = false;
@@ -365,31 +356,25 @@ export function parseGhostOcrTasks(rawText: string, profile: ZhuaguiOcrProfile):
   const cleaned = compactOcrText(rawText.replace(/\r/g, ""));
   if (!cleaned) return [];
 
-  // 按换行或任务标题前瞻切段
-  const splitRegex = /(?=(?:钟馗|捉鬼|抓鬼|小鬼|黑无常|鬼王|大鬼|轮回司))/;
-  const rawSegments = cleaned
-    .split(splitRegex)
-    .map((s) => s.replace(/\s+/g, " ").trim())
-    .filter((s) => s.length >= 4);
-
-  const segments = rawSegments.length > 0 ? rawSegments : [cleaned.replace(/\s+/g, " ").trim()];
-  const bestByKind = new Map<GhostKind, ParsedGhostResult>();
-
-  for (const seg of segments) {
-    const parsed = parseGhostOcrText(seg, profile);
-    if (!parsed.kind || !parsed.mapId || parsed.x === null || parsed.y === null) continue;
-    const prev = bestByKind.get(parsed.kind);
-    if (!prev || parsed.confidence >= prev.confidence) {
-      bestByKind.set(parsed.kind, parsed);
+  // 同一标题下重复出现的称呼仍属于同一任务。缺字段也保留，避免一条成功掩盖另一条失败。
+  const blocks = new Map<GhostKind, string>();
+  const header = /钟馗|捉鬼|抓鬼|小鬼|黑无常|鬼王|大鬼|轮回司/g;
+  let start = 0;
+  let kind: GhostKind | null = null;
+  for (const match of cleaned.matchAll(header)) {
+    const next = detectKind(match[0], null);
+    if (kind && next !== kind) {
+      blocks.set(kind, cleaned.slice(start, match.index));
+      start = match.index;
+    } else if (!kind) {
+      start = match.index;
     }
+    kind = next;
   }
-
-  if (bestByKind.size > 0) {
-    return [...bestByKind.values()];
-  }
-  // 兜底：若拆分后无完整匹配，尝试整段解析
-  const whole = parseGhostOcrText(cleaned, profile);
-  return whole.mapId && whole.x !== null && whole.y !== null ? [whole] : [];
+  if (kind) blocks.set(kind, cleaned.slice(start));
+  return [...(blocks.size ? blocks.values() : [cleaned])]
+    .map(block => parseGhostOcrText(block, profile))
+    .filter(t => t.kind || t.mapId);
 }
 
 export interface AiCalibrationPayload {
@@ -427,13 +412,10 @@ export function parseAiCalibrationResponse(rawReply: string): AiCalibrationPaylo
       (m) => m.name === mapName || m.aliases.includes(mapName),
     );
     if (!matchedMap) continue;
-    const x = Math.round(Number(t.x));
-    const y = Math.round(Number(t.y));
-    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > matchedMap.width || y > matchedMap.height) {
-      continue;
-    }
-    const kind: GhostKind =
-      t.kind === "big" ? "big" : t.kind === "small" ? "small" : matchedMap.ghostKinds[0] ?? "small";
+    const { x, y, kind } = t;
+    if (typeof x !== "number" || typeof y !== "number" || !Number.isInteger(x) || !Number.isInteger(y) ||
+        x < 0 || y < 0 || x > matchedMap.width || y > matchedMap.height ||
+        (kind !== "big" && kind !== "small") || !matchedMap.ghostKinds.includes(kind)) continue;
     const archRaw = typeof t.archetype === "string" ? t.archetype : "unknown";
     const archetype: GhostArchetypeId = GHOST_ARCHETYPE_LIST.some((g) => g.id === archRaw)
       ? (archRaw as GhostArchetypeId)
@@ -445,7 +427,7 @@ export function parseAiCalibrationResponse(rawReply: string): AiCalibrationPaylo
       mapId: matchedMap.id,
       x,
       y,
-      usedEye: Boolean(t.usedEye),
+      usedEye: t.usedEye === true,
       archetype,
       round,
       confidence: 0.9,
@@ -517,6 +499,7 @@ export function learnFromCorrection(
 
   const targetMap = ZHUAGUI_MAPS[opts.correctedMapId];
   const token = opts.rawMapToken?.trim();
+  if (token && opts.source === "ai" && next.mapAliasMeta[token]?.state === "verified") return profile;
   if (token && token.length >= 2 && token.length <= 6 && token !== targetMap.name && !targetMap.aliases.includes(token)) {
     const nextState: CalibrationState = opts.source === "ai" ? "ai_candidate" : "verified";
     if (next.mapAliases[token] !== opts.correctedMapId || next.mapAliasMeta[token]?.state === "flagged") {
@@ -593,7 +576,7 @@ export function markRuleFlagged(profile: ZhuaguiOcrProfile, rawMapToken?: string
  * - 若命中已标记不准（flagged）的规则、或参数待重校、或低置信度/缺失关键字段 → 返回 true。
  */
 export function shouldInvokeAiCalibration(parsed: ParsedGhostResult, profile: ZhuaguiOcrProfile): boolean {
-  if (!parsed.rawText) return false;
+  if (!parsed.kind || !parsed.mapId || parsed.x === null || parsed.y === null || !ZHUAGUI_MAPS[parsed.mapId].ghostKinds.includes(parsed.kind)) return true;
   if (parsed.rawMapToken && profile.mapAliasMeta[parsed.rawMapToken]?.state === "flagged") {
     return true;
   }
@@ -617,7 +600,7 @@ export async function preprocessCropForOcr(
   dataUrl: string,
   crop: { x: number; y: number; w: number; h: number },
   cfg: OcrPreprocessConfig,
-): Promise<{ pngBase64: string; signature: string; previewDataUrl: string }> {
+): Promise<{ original: string; signature: string; previewDataUrl: string }> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
@@ -630,9 +613,9 @@ export async function preprocessCropForOcr(
   const sw = Math.max(24, Math.min(img.naturalWidth - sx, Math.floor(img.naturalWidth * crop.w)));
   const sh = Math.max(24, Math.min(img.naturalHeight - sy, Math.floor(img.naturalHeight * crop.h)));
 
-  const scale = cfg.scale;
-  const dw = Math.min(1800, sw * scale);
-  const dh = Math.min(1400, sh * scale);
+  const scale = Math.min(cfg.scale, 1800 / sw, 1400 / sh);
+  const dw = Math.max(1, Math.round(sw * scale));
+  const dh = Math.max(1, Math.round(sh * scale));
 
   const canvas = document.createElement("canvas");
   canvas.width = dw;
@@ -643,6 +626,7 @@ export async function preprocessCropForOcr(
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
 
+  const original = canvas.toDataURL("image/png");
   const imageData = ctx.getImageData(0, 0, dw, dh);
   const d = imageData.data;
 
@@ -692,9 +676,8 @@ export async function preprocessCropForOcr(
     ctx.putImageData(imageData, 0, 0);
   }
 
-  const previewDataUrl = canvas.toDataURL("image/png");
-  const pngBase64 = previewDataUrl.replace(/^data:image\/png;base64,/, "");
-  return { pngBase64, signature: sig, previewDataUrl };
+  const previewDataUrl = cfg.mode === "raw" ? original : canvas.toDataURL("image/png");
+  return { original, signature: sig, previewDataUrl };
 }
 
 /** 比较两帧签名差异比例（0~1），高于阈值才触发 OCR */

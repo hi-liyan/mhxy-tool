@@ -13,6 +13,7 @@ mod data_path;
 #[cfg(desktop)]
 mod desktop;
 mod notes;
+mod ocr;
 mod updater;
 mod vault;
 mod zhuagui;
@@ -285,6 +286,7 @@ pub fn run() {
             desktop::cixin_overlay_hide,
             desktop::zhuagui_overlay_show,
             desktop::zhuagui_overlay_hide,
+            ocr::zhuagui_ocr,
             zhuagui::zhuagui_load_log,
             zhuagui::zhuagui_save_log,
             zhuagui::zhuagui_load_ocr_profile,

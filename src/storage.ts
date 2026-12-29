@@ -813,7 +813,18 @@ export interface ZhuaguiSamplesStats {
   dir: string;
 }
 
+export interface OcrRegion {
+  text: string;
+  confidence: number;
+  row: number;
+  bbox: [number, number, number, number];
+}
+
 export const zhuagui = {
+  recognize: async (imageBase64: string) => {
+    requireTauri("抓鬼识别");
+    return invoke<OcrRegion[]>("zhuagui_ocr", { imageBase64 });
+  },
   available: inTauri,
   openOverlay: async (size?: { width: number; height: number }): Promise<void> => {
     requireTauri("抓鬼悬浮窗");
