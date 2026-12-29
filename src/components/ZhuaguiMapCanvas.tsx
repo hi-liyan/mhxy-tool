@@ -2,15 +2,15 @@ import { useEffect, useRef } from "react";
 import { MAP_IMAGES } from "./cixinMaps";
 // 175LG 工具箱 https://cdn.175lg.com/map/ 下的 bj、d3、h1、ne、nw、qls、tg。
 // 上游扩展名为 .png，按实际 JPEG 编码保存，未重新压缩。
-import bjlzImg from "./maps/bjlz.jpg";
-import dm3Img from "./maps/dm3.jpg";
-import hd1Img from "./maps/hd1.jpg";
-import necImg from "./maps/nec.jpg";
-import nwsjImg from "./maps/nwsj.jpg";
-import qlsImg from "./maps/qls.jpg";
-import ptImg from "./maps/pt.png";
-import tgImg from "./maps/tg.jpg";
-import wzgImg from "./maps/wzg.png";
+import bjlzImg from "../assets/maps/bjlz.jpg";
+import dm3Img from "../assets/maps/dm3.jpg";
+import hd1Img from "../assets/maps/hd1.jpg";
+import necImg from "../assets/maps/nec.jpg";
+import nwsjImg from "../assets/maps/nwsj.jpg";
+import qlsImg from "../assets/maps/qls.jpg";
+import ptImg from "../assets/maps/pt.png";
+import tgImg from "../assets/maps/tg.jpg";
+import wzgImg from "../assets/maps/wzg.png";
 import { computeSearchBox, type ZhuaguiMapId, type ZhuaguiMapDef } from "./zhuaguiData";
 
 const ZHUAGUI_MAP_IMAGES: Record<ZhuaguiMapId, string> = {

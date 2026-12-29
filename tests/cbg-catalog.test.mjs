@@ -32,7 +32,7 @@ const VALID_SLOTS = new Set([
   "bracelet",
 ]);
 
-const ALLOWED_ASSETS_ROOT_ENTRIES = new Set(["items", "cbg", "mhxy-logo.png"]);
+const ALLOWED_ASSETS_ROOT_ENTRIES = new Set(["items", "cbg", "maps", "mhxy-logo.png"]);
 
 // 1. 禁止在 src/assets/ 下新建分散的未受管资源目录
 for (const entry of readdirSync(resolve("src/assets"))) {

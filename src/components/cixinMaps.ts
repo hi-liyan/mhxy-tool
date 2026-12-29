@@ -1,16 +1,16 @@
 import type { MapId } from "./cixinData";
-import alImg from "./maps/al.png";
-import bxImg from "./maps/bx.png";
-import csImg from "./maps/cs.png";
-import csjwImg from "./maps/csjw.png";
-import dhwImg from "./maps/dhw.png";
-import gjImg from "./maps/gj.png";
-import hgsImg from "./maps/hgs.png";
-import jnywImg from "./maps/jnyw.png";
-import jwImg from "./maps/jw.png";
-import jyImg from "./maps/jy.png";
-import xlImg from "./maps/xl.png";
-import zzImg from "./maps/zz.png";
+import alImg from "../assets/maps/al.png";
+import bxImg from "../assets/maps/bx.png";
+import csImg from "../assets/maps/cs.png";
+import csjwImg from "../assets/maps/csjw.png";
+import dhwImg from "../assets/maps/dhw.png";
+import gjImg from "../assets/maps/gj.png";
+import hgsImg from "../assets/maps/hgs.png";
+import jnywImg from "../assets/maps/jnyw.png";
+import jwImg from "../assets/maps/jw.png";
+import jyImg from "../assets/maps/jy.png";
+import xlImg from "../assets/maps/xl.png";
+import zzImg from "../assets/maps/zz.png";
 
 export const MAP_IMAGES: Record<MapId, string> = {
   cs: csImg,
