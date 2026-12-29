@@ -4,7 +4,7 @@ import { registerHooks } from "node:module";
 
 registerHooks({
   resolve(specifier, context, next) {
-    return next(/^\.\/zhuagui(Data|Ocr)$/.test(specifier) ? specifier + ".ts" : specifier, context);
+    return next(/^\.\/zhuagui(Data|Ocr|Pipeline)$/.test(specifier) ? specifier + ".ts" : specifier, context);
   },
 });
 const { normalizeOcrProfile, parseGhostOcrTasks, parseAiCalibrationResponse, shouldInvokeAiCalibration } =
@@ -91,4 +91,85 @@ test("AI 请求限次，切换任务使旧回复失效", () => {
   assert.ok(t.requestAi());
   t.resolveAi();
   assert.equal(t.requestAi(),false);
+});
+
+const { agrees, locatePanel, panelKey, PanelSession, readPanel, validPanel, writePanel } =
+  await import("../src/components/zhuaguiPanel.ts");
+
+const region = (text, x, y, width=150) => ({ text, confidence: 0.97, bbox: [x, y, x + width, y + 20] });
+const screen = [
+  region("世界：来捉鬼", 430, 480),
+  region("钟馗 捉鬼任务", 40, 110),
+  region("傲来国（123，45）", 40, 145),
+  region("鬼王任务", 40, 230),
+  region("花果山（80，20）", 40, 265),
+];
+const rect = locatePanel(screen, 1000, 600);
+test("左栏双任务的框包含标题和两条坐标，排除远处的聊天区", () => {
+  assert.ok(validPanel(rect));
+  assert.ok(rect.x < 0.04 && rect.y < 110/600);
+  assert.ok(rect.x + rect.w < 0.43 && rect.y + rect.h > 285/600);
+  const right = locatePanel([region("钟馗",890,30,100),region("傲来国(123,45)",880,60,120)],1000,600);
+  assert.ok(validPanel(right) && right.x > 0.8 && right.x + right.w <= 1);
+});
+test("聊天、孤立标题、低分锚点和异常框不能作为定位结果", () => {
+  assert.equal(locatePanel([region("世界 捉鬼 傲来国 (123,45)",5,5)],1000,600),null);
+  assert.equal(locatePanel([screen[1]],1000,600),null);
+  assert.equal(locatePanel([{...screen[1],confidence:0.1},screen[2]],1000,600),null);
+  assert.equal(validPanel({x:0,y:0,w:1,h:1}),false);
+  assert.equal(validPanel({...rect,x:NaN}),false);
+});
+test("AI 须明确确认完整且两条任务逐一匹配，不依赖返回顺序", () => {
+  const reply = (tasks,panelComplete=true) => JSON.stringify({tasks,panelComplete});
+  const a = {kind:"small",mapName:"傲来国",x:123,y:45};
+  const b = {kind:"big",mapName:"花果山",x:80,y:20};
+  assert.ok(agrees(reply([b,a]), [small,big]));
+  for (const invalid of [reply([a,b],false),reply([a]),reply([a,a]),reply([a,{...b,x:81}]),"无法判定"]) {
+    assert.equal(agrees(invalid,[small,big]),false);
+  }
+  assert.equal(agrees(reply([a]),parse("傲来国(123,45)")),false);
+});
+test("复核缓存按来源和分辨率隔离，仅保存位置，过期、损坏和清除后均失效", async () => {
+  let saved;
+  const storage = {getItem:()=>saved,setItem:(_,v)=>{saved=v;}};
+  Object.defineProperty(globalThis, "localStorage", {value:storage,configurable:true});
+  try {
+    const img = {naturalWidth:1000,naturalHeight:600};
+    const key = await panelKey("窗口甲",img);
+    assert.ok(writePanel(key,rect));
+    assert.deepEqual(readPanel(key),rect);
+    assert.ok(!saved.includes("窗口甲") && !saved.includes("tasks"));
+    assert.equal(readPanel(await panelKey("窗口乙",img)),undefined);
+    assert.equal(readPanel(await panelKey("窗口甲",{...img,naturalHeight:700})),undefined);
+    assert.equal(writePanel(key,{...rect,h:2}),false);
+    assert.deepEqual(readPanel(key),rect);
+    const stale = JSON.parse(saved);
+    stale[0].at = 0;
+    saved = JSON.stringify(stale);
+    assert.equal(readPanel(key),undefined);
+    saved = "bad";
+    assert.equal(readPanel(key),undefined);
+    writePanel(key,rect);
+    assert.ok(writePanel(key));
+    assert.equal(readPanel(key),undefined);
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+test("实时两帧一致才复核，任务变化、切源和连续失败使旧请求失效", () => {
+  const p = new PanelSession();
+  const e = {key:"来源",preview:"",rect,tasks:[small]};
+  p.begin(e.key,false);
+  assert.ok(!p.observe(e,true));
+  assert.ok(p.observe(e,true));
+  const version = p.generation;
+  assert.ok(!p.observe({...e,tasks:[big]},true));
+  assert.notEqual(p.generation,version);
+  for (let i=0;i<3;i++) p.observe({...e,tasks:[]},true);
+  assert.equal(p.misses,3);
+  const before = p.generation;
+  p.begin("其他",false);
+  assert.notEqual(p.generation,before);
+  assert.equal(p.evidence,undefined);
+  assert.ok(p.observe(e,false));
 });

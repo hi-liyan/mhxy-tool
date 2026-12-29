@@ -49,6 +49,8 @@ export interface ZhuaguiPrefs {
   moonMaps: ZhuaguiMapId[];
   /** 是否允许低置信度时异步调用现有 AI 供应商辅助校准 */
   aiAssistEnabled: boolean;
+  autoLocate: boolean;
+  verifyPanelWithAi: boolean;
   /** 是否在低置信度/标记不准时保存裁剪小图样本 */
   autoSaveSamples: boolean;
   /** 是否在 OCR 检测到战斗画面文本时按防串台门控采集伤害统计 */
@@ -64,6 +66,8 @@ export interface ZhuaguiPrefs {
 export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
   moonMaps: [...DEFAULT_MOON_MAPS],
   aiAssistEnabled: false,
+  autoLocate: true,
+  verifyPanelWithAi: false,
   autoSaveSamples: true,
   combatCaptureEnabled: true,
   unitProfiles: [],
@@ -164,6 +168,8 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
     return {
       moonMaps,
       aiAssistEnabled: typeof p.aiAssistEnabled === "boolean" ? p.aiAssistEnabled : false,
+      autoLocate: p.autoLocate !== false,
+      verifyPanelWithAi: p.verifyPanelWithAi === true,
       autoSaveSamples: typeof p.autoSaveSamples === "boolean" ? p.autoSaveSamples : true,
       combatCaptureEnabled: typeof p.combatCaptureEnabled === "boolean" ? p.combatCaptureEnabled : true,
       unitProfiles,

@@ -596,17 +596,20 @@ export function shouldInvokeAiCalibration(parsed: ParsedGhostResult, profile: Zh
 /**
  * 对图片 DataURL / Base64 做区域裁剪与离线预处理，返回 PNG base64 与用于变化检测的轻量签名。
  */
-export async function preprocessCropForOcr(
-  dataUrl: string,
-  crop: { x: number; y: number; w: number; h: number },
-  cfg: OcrPreprocessConfig,
-): Promise<{ original: string; signature: string; previewDataUrl: string }> {
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+export function decodeFrame(dataUrl: string) {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
     el.onerror = () => reject(new Error("图片解码失败"));
     el.src = dataUrl;
   });
+}
+
+export function preprocessCropForOcr(
+  img: HTMLImageElement,
+  crop: { x: number; y: number; w: number; h: number },
+  cfg: OcrPreprocessConfig,
+): { original: string; signature: string; previewDataUrl: string } {
 
   const sx = Math.max(0, Math.floor(img.naturalWidth * crop.x));
   const sy = Math.max(0, Math.floor(img.naturalHeight * crop.y));

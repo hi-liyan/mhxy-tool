@@ -35,9 +35,11 @@ import {
   type ZhuaguiMapId,
 } from "./zhuaguiData";
 import { complete, mergePasses, readRows, TaskTracker, taskKey } from "./zhuaguiPipeline";
+import { agrees, comparable, panelKey, PanelSession, scanPanel, validPanel, writePanel, type PanelEvidence } from "./zhuaguiPanel";
 import { ZhuaguiMapCanvas } from "./ZhuaguiMapCanvas";
 import {
   DEFAULT_OCR_PROFILE,
+  decodeFrame,
   applyAiCalibrationToProfile,
   learnFromCorrection,
   markRuleFlagged,
@@ -122,15 +124,19 @@ export function ZhuaguiTool() {
   const obsClientRef = useRef<ObsWsClient | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [panelStatus, setPanelStatus] = useState("等待游戏画面");
+  const panelRef = useRef(new PanelSession());
   const tracker = useRef(new TaskTracker());
-  const queuedImage = useRef<string | null>(null);
+  const queuedImage = useRef<{ dataUrl: string; source: string } | null>(null);
   const captureSession = useRef(0);
   const resetRecognition = useCallback(() => {
     tracker.current = new TaskTracker();
+    panelRef.current = new PanelSession();
+    setPanelStatus("等待游戏画面");
     queuedImage.current = null;
     setOcrDebug(null);
   }, []);
-  useEffect(resetRecognition, [prefs.cropRect, ocrProfile.preprocess.mode, ocrProfile.preprocess.scale, resetRecognition]);
+  useEffect(resetRecognition, [prefs.cropRect, prefs.autoLocate, ocrProfile.preprocess.mode, ocrProfile.preprocess.scale, resetRecognition]);
   const ocrBusyRef = useRef(false);
   const aiBusyRef = useRef(false);
   const lastAiAtRef = useRef(0);
@@ -476,14 +482,70 @@ export function ZhuaguiTool() {
     [applyParsedTask, emitEvent, persistProfile, saveCropSample, toast],
   );
 
+  const reviewPanel = useCallback(async (evidence: PanelEvidence, manual: boolean) => {
+    const panel = panelRef.current;
+    const generation = panel.generation;
+    const session = tracker.current;
+    const revision = session.revision;
+    const current = () => panel === panelRef.current && panel.generation === generation &&
+      session === tracker.current && session.revision === revision &&
+      (manual || prefsRef.current.verifyPanelWithAi);
+    if (!comparable(evidence.tasks)) {
+      if (manual) toast("本地尚未读全标题、地图和坐标，请先重新定位或在预览下方校准任务", "err");
+      return;
+    }
+    if (aiBusyRef.current || !validPanel(evidence.rect)) {
+      if (manual) toast("请等待 AI 空闲，或缩小任务栏范围后再校准", "err");
+      return;
+    }
+    if (manual) {
+      const ok = await confirm({
+        title: "AI 校准任务栏位置",
+        message: "将最近预览中的任务栏裁剪图发送给已配置的 AI。只有标题、地图和坐标完整且双方一致，才会保存位置。不会修改当前任务。",
+        okText: "发送裁剪图",
+      });
+      if (!ok) return;
+      if (!current() || aiBusyRef.current) {
+        toast("任务画面已改变或 AI 正忙，请重新校准", "err");
+        return;
+      }
+    }
+    aiBusyRef.current = true;
+    setAiBusy(true);
+    panel.nextReview = Date.now() + 60000;
+    setPanelStatus("AI 正在复核任务栏范围");
+    try {
+      const reply = await zhuagui.verifyPanel(evidence.preview);
+      if (!current()) return;
+      if (!agrees(reply, evidence.tasks)) {
+        setPanelStatus("AI 未确认完整任务或结果不一致，保留原设置");
+        if (!panel.verified) panel.rescan = true;
+        return;
+      }
+      if (!writePanel(evidence.key, evidence.rect)) {
+        setPanelStatus("位置已核对，本地保存失败");
+        return;
+      }
+      panel.verified = true;
+      panel.rect = evidence.rect;
+      setPanelStatus("AI 与本地识别一致，已记住任务栏位置");
+    } catch (e) {
+      if (current()) setPanelStatus(`AI 位置校准失败，继续本地识别：${String(e)}`);
+    } finally {
+      if (panel === panelRef.current && !current()) setPanelStatus("画面或设置已变化，已忽略旧校准");
+      aiBusyRef.current = false;
+      setAiBusy(false);
+    }
+  }, [confirm, toast]);
+
   const runOcrOnDataUrl = useCallback(
-    async function recognize(dataUrl: string, fromLive: boolean): Promise<void> {
+    async function recognize(dataUrl: string, fromLive: boolean, source = "截图"): Promise<void> {
       if (!zhuagui.available) {
         setStatusText("自动识别仅支持 Windows 桌面端，浏览器可手动录入。");
         return;
       }
       if (ocrBusyRef.current) {
-        if (!fromLive) queuedImage.current = dataUrl;
+        if (!fromLive) queuedImage.current = { dataUrl, source };
         return;
       }
       ocrBusyRef.current = true;
@@ -494,10 +556,32 @@ export function ZhuaguiTool() {
       const profile = ocrProfileRef.current;
       const started = Date.now();
       try {
-        const { original, signature, previewDataUrl } = await preprocessCropForOcr(
-          dataUrl, prefsRef.current.cropRect, profile.preprocess,
-        );
-        if (stale() || (fromLive && session.skip(signature, started))) return;
+        const img = await decodeFrame(dataUrl);
+        const native = activeSourceRef.current;
+        const sourceId = fromLive ? (native ? native.kind + ":" + native.title : "obs:" + activeObsSceneRef.current) : source;
+        const key = await panelKey(sourceId, img);
+        if (stale()) return;
+        const prefs = prefsRef.current;
+        const panel = panelRef.current;
+        if (key !== panel.key) {
+          panel.begin(key, prefs.autoLocate);
+          setPanelStatus(!prefs.autoLocate ? "手动裁剪" : panel.verified ? "正在复查已保存的位置" : "本地搜索任务栏");
+        }
+        if (prefs.autoLocate && (!panel.rect || panel.misses >= 3 || panel.rescan) && (!fromLive || started >= panel.nextScan)) {
+          panel.nextScan = started + 8000;
+          const found = await scanPanel(img, zhuagui.recognize).catch(() => null);
+          if (stale()) return;
+          panel.generation++;
+          panel.evidence = undefined;
+          panel.rect = found ?? undefined;
+          panel.verified = false;
+          panel.rescan = false;
+          panel.misses = 0;
+          setPanelStatus(found ? "PaddleOCR 已定位，正在核对任务" : "未定位到任务栏，暂用手动范围");
+        }
+        const rect = panel.rect ?? prefs.cropRect;
+        const { original, signature, previewDataUrl } = preprocessCropForOcr(img, rect, profile.preprocess);
+        if (stale() || (fromLive && panel.evidence && session.skip(signature, started))) return;
         let engine = "PP-OCRv6 Small";
         let hasBoxes = false;
         const pass = async (png: string) => {
@@ -527,6 +611,16 @@ export function ZhuaguiTool() {
         const needAi = !multiTasks.length || multiTasks.some(needsHelp);
         const ocrMs = Date.now() - started;
         const { ready, waiting, retryAi } = session.observe(multiTasks, signature, fromLive, Date.now());
+        const evidence = { key, rect, tasks: engine === "PP-OCRv6 Small" ? multiTasks : [], preview: original };
+        const stable = panel.observe(evidence, fromLive);
+        if (panel.misses >= 3 && prefs.autoLocate) {
+          setPanelStatus("未读到完整任务，将重新定位");
+        } else if (stable && panel.verified) {
+          setPanelStatus("已复用核对过的任务栏位置");
+        } else if (stable && panel.rect && !aiBusyRef.current && started >= panel.nextReview) {
+          setPanelStatus("本地已定位，尚未保存");
+          if (prefs.autoLocate && prefsRef.current.verifyPanelWithAi) void reviewPanel(evidence, false);
+        }
         setOcrDebug({ raw: text, preview: original, processed: previewDataUrl, engine, ms: ocrMs,
           conf: primary.confidence, rawMapToken: primary.rawMapToken, needAi });
         const updated = ready.filter(t => applyParsedTask(t, "ocr"));
@@ -610,10 +704,10 @@ export function ZhuaguiTool() {
         ocrBusyRef.current = false;
         const queued = queuedImage.current;
         queuedImage.current = null;
-        if (queued) void recognize(queued, false);
+        if (queued) void recognize(queued.dataUrl, false, queued.source);
       }
     },
-    [applyParsedTask, emitEvent, persistPetStats, runAiCalibration, saveCropSample],
+    [applyParsedTask, emitEvent, persistPetStats, reviewPanel, runAiCalibration, saveCropSample],
   );
 
   // 7. 实时共享（桌面端复用 cixin_capture；浏览器降级 getDisplayMedia）
@@ -805,7 +899,7 @@ export function ZhuaguiTool() {
     if (!cixin.available) return;
     const unImg = listen<CixinWatcherImage>(CIXIN_EV.watcherImage, (ev) => {
       if (!watching) return;
-      void runOcrOnDataUrl(`data:${ev.payload.mime};base64,${ev.payload.dataBase64}`, false);
+      void runOcrOnDataUrl(`data:${ev.payload.mime};base64,${ev.payload.dataBase64}`, false, "目录截图");
     });
     return () => {
       void unImg.then((fn) => fn());
@@ -824,7 +918,7 @@ export function ZhuaguiTool() {
           const reader = new FileReader();
           reader.onload = () => {
             if (typeof reader.result === "string") {
-              void runOcrOnDataUrl(reader.result, false);
+              void runOcrOnDataUrl(reader.result, false, "粘贴截图");
             }
           };
           reader.readAsDataURL(blob);
@@ -1052,6 +1146,32 @@ export function ZhuaguiTool() {
         <span className="zg-status-line">{statusText}</span>
       </div>
 
+      <div className="zg-toolbar" aria-label="任务栏定位">
+        <label className="zg-check">
+          <input type="checkbox" checked={prefs.autoLocate}
+            onChange={e => setPrefs(p => ({ ...p, autoLocate: e.target.checked }))} />
+          自动定位任务栏
+        </label>
+        <label className="zg-check" title="仅发送候选裁剪图给已配置的 AI，双方结果一致才保存范围">
+          <input type="checkbox" checked={prefs.verifyPanelWithAi} disabled={!prefs.autoLocate}
+            onChange={e => setPrefs(p => ({ ...p, verifyPanelWithAi: e.target.checked }))} />
+          自动发送裁剪图给 AI 复核
+        </label>
+        <button type="button" className="btn sm" disabled={!prefs.autoLocate || !sharing}
+          onClick={() => {
+            const key = panelRef.current.key;
+            resetRecognition();
+            panelRef.current.begin(key, false);
+            setPanelStatus("下一帧重新定位");
+          }}>重新定位</button>
+        <button type="button" className="btn sm" disabled={aiBusy || !ocrDebug}
+          onClick={() => {
+            const evidence = panelRef.current.evidence;
+            if (evidence) void reviewPanel(evidence, true);
+          }}>AI 校准位置</button>
+        <span className="zg-status-line" role="status">{panelStatus}</span>
+      </div>
+
       {/* 可折叠设置：月光定点 + OCR 预处理与经验沉淀 */}
       {showSettings && (
         <div className="card zg-settings">
@@ -1128,7 +1248,20 @@ export function ZhuaguiTool() {
             </div>
           </div>
           <div className="zg-settings-row">
-            <span className="zg-settings-label">任务栏裁剪框：</span>
+            <span className="zg-settings-label">位置记忆：</span>
+            <div className="zg-chip-group">
+              <span className="muted">按来源和分辨率保存 AI 复核通过的范围。关闭自动定位可固定使用手动框。</span>
+              <button type="button" className="btn sm" disabled={!ocrDebug}
+                onClick={() => {
+                  const key = panelRef.current.key;
+                  if (!writePanel(key)) return toast("清除位置失败", "err");
+                  resetRecognition();
+                  setPanelStatus("已清除该来源和分辨率的位置");
+                }}>忘记此位置</button>
+            </div>
+          </div>
+          <div className="zg-settings-row">
+            <span className="zg-settings-label">手动备用框：</span>
             <div className="zg-crop-box">
               <div className="zg-chip-group">
                 <button
