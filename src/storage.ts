@@ -821,10 +821,10 @@ export const cixin = {
 
 const ZHUAGUI_LOG_LS_KEY = "xuanzhi-zhuagui-log";
 const ZHUAGUI_OCR_PROFILE_LS_KEY = "xuanzhi-zhuagui-ocr-profile";
-const ZHUAGUI_PET_STATS_LS_KEY = "xuanzhi-zhuagui-pet-stats";
 const ZHUAGUI_TEMPLATES_LS_KEY = "xuanzhi-zhuagui-templates";
 const ZHUAGUI_COMBAT_PROFILES_LS_KEY = "xuanzhi-zhuagui-combat-profiles";
 const ZHUAGUI_COMBAT_SESSIONS_LS_KEY = "xuanzhi-zhuagui-combat-sessions";
+const ZHUAGUI_COMBAT_ROUNDS_LS_KEY = "xuanzhi-zhuagui-combat-rounds";
 
 export interface ZhuaguiSamplesStats {
   count: number;
@@ -900,20 +900,36 @@ export const zhuagui = {
     }
     return invoke<void>("zhuagui_save_ocr_profile", { json });
   },
-  loadPetStats: async (): Promise<string | null> => {
-    if (!inTauri) return localStorage.getItem(ZHUAGUI_PET_STATS_LS_KEY);
-    return invoke<string | null>("zhuagui_load_pet_stats");
-  },
-  savePetStats: async (json: string): Promise<void> => {
-    if (!inTauri) {
-      localStorage.setItem(ZHUAGUI_PET_STATS_LS_KEY, json);
-      return;
-    }
-    return invoke<void>("zhuagui_save_pet_stats", { json });
-  },
   appendEvent: async (eventObj: Record<string, unknown>): Promise<void> => {
     if (!inTauri) return;
     return invoke<void>("zhuagui_append_event", { line: JSON.stringify(eventObj) });
+  },
+  appendCombatRound: async (roundEntry: Record<string, unknown>): Promise<void> => {
+    const line = JSON.stringify(roundEntry);
+    if (!inTauri) {
+      try {
+        const raw = localStorage.getItem(ZHUAGUI_COMBAT_ROUNDS_LS_KEY);
+        const list = raw ? (JSON.parse(raw) as string[]) : [];
+        list.push(line);
+        localStorage.setItem(ZHUAGUI_COMBAT_ROUNDS_LS_KEY, JSON.stringify(list.slice(-300)));
+      } catch {
+        // 忽略预览存储上限
+      }
+      return;
+    }
+    return invoke<void>("zhuagui_append_combat_round", { line });
+  },
+  loadCombatRounds: async (limit = 200): Promise<string[]> => {
+    if (!inTauri) {
+      try {
+        const raw = localStorage.getItem(ZHUAGUI_COMBAT_ROUNDS_LS_KEY);
+        const list = raw ? (JSON.parse(raw) as string[]) : [];
+        return [...list].slice(-limit).reverse();
+      } catch {
+        return [];
+      }
+    }
+    return invoke<string[]>("zhuagui_load_combat_rounds", { limit });
   },
   saveSample: async (sampleId: string, imageDataUrl: string, meta: Record<string, unknown>): Promise<string | null> => {
     if (!inTauri) return null;
@@ -1025,7 +1041,7 @@ export const zhuagui = {
             };
             const events = Array.isArray(v.events) ? v.events : [];
             const units = new Set(events.map((e) => e.unitId).filter(Boolean));
-            return {
+              return {
               sessionId,
               startedAt: v.startedAt ?? 0,
               endedAt: v.endedAt ?? null,
@@ -1033,6 +1049,12 @@ export const zhuagui = {
               eventCount: events.length,
               unitCount: units.size,
               ghostCount: v.ghostCount ?? 0,
+              battleCount: Array.isArray((v as { battles?: unknown[] }).battles)
+                ? (v as { battles: unknown[] }).battles.length
+                : 0,
+              oneRoundCount: Array.isArray((v as { battles?: { totalRounds?: number }[] }).battles)
+                ? (v as { battles: { totalRounds?: number }[] }).battles.filter((b) => b?.totalRounds === 1).length
+                : 0,
               fileName: `${sessionId}.json`,
               bytes: txt.length,
             };

@@ -23,14 +23,14 @@ fn io_guard() -> std::sync::MutexGuard<'static, ()> {
 
 const LOG_FILE: &str = "zhuagui_log.json";
 const OCR_PROFILE_FILE: &str = "zhuagui_ocr_profile.json";
-const PET_STATS_FILE: &str = "zhuagui_pet_stats.json";
 const MONSTER_TEMPLATES_FILE: &str = "zhuagui_monster_templates.json";
 const COMBAT_PROFILES_FILE: &str = "zhuagui_combat_profiles.json";
 const COMBAT_SESSIONS_DIR: &str = "zhuagui_combat_sessions";
 const COMBAT_SESSIONS_MAX_FILES: usize = 100;
+const COMBAT_ROUNDS_FILE: &str = "zhuagui_combat_rounds.jsonl";
 const EVENTS_FILE: &str = "zhuagui_events.jsonl";
-const EVENTS_MAX_BYTES: u64 = 20 * 1024 * 1024;
-const EVENTS_MAX_ARCHIVES: usize = 5;
+const JSONL_MAX_BYTES: u64 = 20 * 1024 * 1024;
+const JSONL_MAX_ARCHIVES: usize = 5;
 const SAMPLES_DIR: &str = "zhuagui_samples";
 const SAMPLES_MAX_FILES: usize = 500;
 const SAMPLES_MAX_BYTES: u64 = 100 * 1024 * 1024;
@@ -43,41 +43,41 @@ pub struct SamplesStats {
     pub dir: String,
 }
 
-fn rotate_events_if_needed(path: &Path) -> Result<(), String> {
+fn rotate_jsonl_if_needed(path: &Path, base_name: &str, label: &str) -> Result<(), String> {
     let Ok(meta) = fs::metadata(path) else {
         return Ok(());
     };
-    if meta.len() < EVENTS_MAX_BYTES {
+    if meta.len() < JSONL_MAX_BYTES {
         return Ok(());
     }
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     // 滚动：.5 删除，.4 -> .5 ... .1 -> .2，当前 -> .1
-    for idx in (1..=EVENTS_MAX_ARCHIVES).rev() {
-        let src = parent.join(format!("{EVENTS_FILE}.{idx}"));
-        if idx == EVENTS_MAX_ARCHIVES {
+    for idx in (1..=JSONL_MAX_ARCHIVES).rev() {
+        let src = parent.join(format!("{base_name}.{idx}"));
+        if idx == JSONL_MAX_ARCHIVES {
             let _ = fs::remove_file(&src);
         } else if src.exists() {
-            let dst = parent.join(format!("{EVENTS_FILE}.{}", idx + 1));
+            let dst = parent.join(format!("{base_name}.{}", idx + 1));
             let _ = fs::rename(&src, &dst);
         }
     }
-    let first = parent.join(format!("{EVENTS_FILE}.1"));
-    fs::rename(path, &first).map_err(|e| format!("滚动归档抓鬼事件日志失败: {e}"))?;
+    let first = parent.join(format!("{base_name}.1"));
+    fs::rename(path, &first).map_err(|e| format!("滚动归档{label}失败: {e}"))?;
     Ok(())
 }
 
-fn append_jsonl_line(path: &Path, line: &str) -> Result<(), String> {
+fn append_jsonl_line(path: &Path, base_name: &str, line: &str, label: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建数据目录失败: {e}"))?;
     }
-    rotate_events_if_needed(path)?;
+    rotate_jsonl_if_needed(path, base_name, label)?;
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
-        .map_err(|e| format!("打开抓鬼事件日志失败: {e}"))?;
+        .map_err(|e| format!("打开{label}失败: {e}"))?;
     let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
-    writeln!(file, "{trimmed}").map_err(|e| format!("追加抓鬼事件日志失败: {e}"))?;
+    writeln!(file, "{trimmed}").map_err(|e| format!("追加{label}失败: {e}"))?;
     Ok(())
 }
 
@@ -209,21 +209,6 @@ pub fn zhuagui_save_ocr_profile(app: AppHandle, json: String) -> Result<(), Stri
     write_json_atomic(&path, &json, "抓鬼 OCR 经验文件")
 }
 
-/// 读取召唤兽长期伤害分桶档案（不存在返回 None）。
-#[tauri::command]
-pub fn zhuagui_load_pet_stats(app: AppHandle) -> Result<Option<String>, String> {
-    let path = crate::data_dir(&app)?.join(PET_STATS_FILE);
-    read_json_optional(&path, "召唤兽抓鬼伤害档案")
-}
-
-/// 原子写入召唤兽长期伤害分桶档案。
-#[tauri::command]
-pub fn zhuagui_save_pet_stats(app: AppHandle, json: String) -> Result<(), String> {
-    let _g = io_guard();
-    let path = crate::data_dir(&app)?.join(PET_STATS_FILE);
-    write_json_atomic(&path, &json, "召唤兽抓鬼伤害档案")
-}
-
 /// 读取本地战斗主怪视觉模板库（不存在返回 None）。
 #[tauri::command]
 pub fn zhuagui_load_templates(app: AppHandle) -> Result<Option<String>, String> {
@@ -264,6 +249,8 @@ pub struct CombatSessionListItem {
     pub event_count: usize,
     pub unit_count: usize,
     pub ghost_count: usize,
+    pub battle_count: usize,
+    pub one_round_count: usize,
     pub file_name: String,
     pub bytes: u64,
 }
@@ -370,6 +357,15 @@ pub fn zhuagui_list_combat_sessions(app: AppHandle) -> Result<Vec<CombatSessionL
         let ghost_count = val.get("ghostCount").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         let events = val.get("events").and_then(|v| v.as_array());
         let event_count = events.map(|a| a.len()).unwrap_or(0);
+        let battles = val.get("battles").and_then(|v| v.as_array());
+        let battle_count = battles.map(|a| a.len()).unwrap_or(0);
+        let one_round_count = battles
+            .map(|a| {
+                a.iter()
+                    .filter(|b| b.get("totalRounds").and_then(|r| r.as_u64()) == Some(1))
+                    .count()
+            })
+            .unwrap_or(0);
         let mut units = std::collections::HashSet::new();
         if let Some(arr) = events {
             for ev in arr {
@@ -391,6 +387,8 @@ pub fn zhuagui_list_combat_sessions(app: AppHandle) -> Result<Vec<CombatSessionL
             event_count,
             unit_count: units.len(),
             ghost_count,
+            battle_count,
+            one_round_count,
             file_name,
             bytes: meta.len(),
         });
@@ -436,7 +434,40 @@ pub fn zhuagui_open_combat_sessions_dir(app: AppHandle) -> Result<(), String> {
 pub fn zhuagui_append_event(app: AppHandle, line: String) -> Result<(), String> {
     let _g = io_guard();
     let path = crate::data_dir(&app)?.join(EVENTS_FILE);
-    append_jsonl_line(&path, &line)
+    append_jsonl_line(&path, EVENTS_FILE, &line, "抓鬼事件日志")
+}
+
+/// 追加写入一条每回合战斗记录到 `zhuagui_combat_rounds.jsonl`（单文件达 20MB 自动滚动）。
+#[tauri::command]
+pub fn zhuagui_append_combat_round(app: AppHandle, line: String) -> Result<(), String> {
+    let _g = io_guard();
+    let path = crate::data_dir(&app)?.join(COMBAT_ROUNDS_FILE);
+    append_jsonl_line(&path, COMBAT_ROUNDS_FILE, &line, "抓鬼每回合战斗记录")
+}
+
+/// 读取最近 N 条已落盘的每回合战斗记录（按文件顺序倒序返回 JSON 行列表）。
+#[tauri::command]
+pub fn zhuagui_load_combat_rounds(
+    app: AppHandle,
+    limit: Option<usize>,
+) -> Result<Vec<String>, String> {
+    let path = crate::data_dir(&app)?.join(COMBAT_ROUNDS_FILE);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let content = fs::read_to_string(&path).map_err(|e| format!("读取每回合战斗记录失败: {e}"))?;
+    let cap = limit.unwrap_or(200).clamp(1, 2000);
+    let mut lines: Vec<String> = content
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| l.to_string())
+        .collect();
+    if lines.len() > cap {
+        lines.drain(0..(lines.len() - cap));
+    }
+    lines.reverse();
+    Ok(lines)
 }
 
 /// 将低置信度/异常裁剪图及其元数据保存到独立目录 `zhuagui_samples/`，自动 FIFO 控制容量。
@@ -690,14 +721,50 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mhxy-zhuagui-ev-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join(EVENTS_FILE);
-        append_jsonl_line(&path, r#"{"event":"ocr_attempt","ok":false}"#).unwrap();
-        append_jsonl_line(&path, r#"{"event":"user_flag_bad"}"#).unwrap();
+        append_jsonl_line(
+            &path,
+            EVENTS_FILE,
+            r#"{"event":"ocr_attempt","ok":false}"#,
+            "抓鬼事件日志",
+        )
+        .unwrap();
+        append_jsonl_line(
+            &path,
+            EVENTS_FILE,
+            r#"{"event":"user_flag_bad"}"#,
+            "抓鬼事件日志",
+        )
+        .unwrap();
         let content = fs::read_to_string(&path).unwrap();
         let lines: Vec<&str> = content.lines().collect();
         assert_eq!(lines.len(), 2);
         assert!(lines[0].contains("ocr_attempt"));
         assert!(lines[1].contains("user_flag_bad"));
         let _ = fs::remove_dir_all(&dir);
+
+        let rdir = std::env::temp_dir().join(format!("mhxy-zhuagui-rounds-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&rdir);
+        let rpath = rdir.join(COMBAT_ROUNDS_FILE);
+        append_jsonl_line(
+            &rpath,
+            COMBAT_ROUNDS_FILE,
+            r#"{"battleId":"b1","round":1}"#,
+            "抓鬼每回合战斗记录",
+        )
+        .unwrap();
+        append_jsonl_line(
+            &rpath,
+            COMBAT_ROUNDS_FILE,
+            r#"{"battleId":"b1","round":2}"#,
+            "抓鬼每回合战斗记录",
+        )
+        .unwrap();
+        let rcontent = fs::read_to_string(&rpath).unwrap();
+        let rlines: Vec<&str> = rcontent.lines().collect();
+        assert_eq!(rlines.len(), 2);
+        assert!(rlines[0].contains("\"round\":1"));
+        assert!(rlines[1].contains("\"round\":2"));
+        let _ = fs::remove_dir_all(&rdir);
     }
 
     #[test]

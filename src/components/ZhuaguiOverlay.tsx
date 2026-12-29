@@ -27,7 +27,6 @@ const EMPTY_PAYLOAD: ZhuaguiOverlayPayload = {
   smallGhost: null,
   bigGhost: null,
   moonMaps: [...DEFAULT_MOON_MAPS],
-  watching: false,
   sharing: false,
   canToggleCapture: false,
   hourCount: 0,
@@ -76,7 +75,7 @@ export function ZhuaguiOverlay() {
   const hasTasks = ranked.length > 0;
   const isExpanded = hasTasks || hasDamageDock;
   isExpandedRef.current = isExpanded;
-  const isActive = payload.sharing || payload.watching;
+  const isActive = payload.sharing;
   const showToggleBtn = isActive || payload.canToggleCapture;
   const showFoot = hasTasks && payload.lastEntry !== null;
 
@@ -94,12 +93,16 @@ export function ZhuaguiOverlay() {
   const estimatedDockHeight = useMemo(() => {
     if (!hasDamageDock) return 0;
     if (dockCollapsed) return 38;
-    const rows = Math.min(6, Math.max(1, filteredUnits.length));
+    const hasRounds = Boolean(
+      combatStats && (combatStats.rounds.totalBattles > 0 || combatStats.rounds.activeBattleRound !== null),
+    );
+    const roundStripH = hasRounds ? 30 : filteredUnits.length === 0 ? 28 : 0;
+    const rows = Math.min(6, filteredUnits.length);
     const detailH = activeExpandedUnit ? 176 : 0;
-    return Math.min(340, 42 + rows * 34 + detailH);
-  }, [activeExpandedUnit, dockCollapsed, filteredUnits.length, hasDamageDock]);
+    return Math.min(368, 40 + roundStripH + rows * 34 + detailH);
+  }, [activeExpandedUnit, combatStats, dockCollapsed, filteredUnits.length, hasDamageDock]);
 
-  // 在待命胶囊、地图面板与底部粘连伤害窗之间自动切换真实窗口尺寸
+  // 在待命胶囊、地图面板与底部粘连统计窗之间自动切换真实窗口尺寸
   useEffect(() => {
     if (!zhuagui.available) return;
     const target = !isExpanded
@@ -112,7 +115,7 @@ export function ZhuaguiOverlay() {
           if (!hasTasks && hasDamageDock) {
             return {
               width: minW,
-              height: dockCollapsed ? 90 : Math.max(260, Math.min(480, 56 + estimatedDockHeight)),
+              height: dockCollapsed ? 90 : Math.max(126, Math.min(480, 52 + estimatedDockHeight)),
             };
           }
           const baseMinH = ranked.length === 2 ? 440 : 320;
@@ -216,9 +219,9 @@ export function ZhuaguiOverlay() {
     >
       <div className={mainShellClass} data-tauri-drag-region="deep">
         <header className="zg-pad-head">
-          <span className="zg-pad-status" title={payload.sharing ? "实时共享中" : payload.watching ? "目录监听中" : "待命"}>
+          <span className="zg-pad-status" title={payload.sharing ? "实时共享中" : "待命"}>
             <span className={isActive ? "cixin-watch-dot on" : "cixin-watch-dot zg-idle-dot"} />
-            <span>{payload.sharing ? "共享" : payload.watching ? "监听" : "待命"}</span>
+            <span>{payload.sharing ? "共享" : "待命"}</span>
           </span>
           {showToggleBtn && (
             <button
@@ -340,13 +343,24 @@ export function ZhuaguiOverlay() {
         )}
       </div>
 
-      {/* 底部粘连伤害统计面板（同透明窗壳下挂，零双窗拖拽滞后） */}
+      {/* 底部粘连战斗统计面板（同透明窗壳下挂，零双窗拖拽滞后） */}
       {hasDamageDock && combatStats && (
         <section className="zg-pad-damage-dock" data-tauri-drag-region="false">
           <div className="zg-pad-dock-head">
             <span className="zg-pad-dock-title">
-              伤害统计
-              <span className="zg-pad-dock-count"> · {combatStats.totalEvents}跳</span>
+              战斗统计
+              {combatStats.rounds.totalBattles > 0 && (
+                <span className="zg-pad-dock-count">
+                  {" "}
+                  · 1回 {combatStats.rounds.oneRoundBattles}/{combatStats.rounds.totalBattles}
+                </span>
+              )}
+              {combatStats.rounds.activeBattleRound !== null && (
+                <span className="zg-pad-dock-live"> · 第{combatStats.rounds.activeBattleRound}回</span>
+              )}
+              {combatStats.totalEvents > 0 && (
+                <span className="zg-pad-dock-count"> · {combatStats.totalEvents}跳</span>
+              )}
               {combatStats.rejectedCount > 0 && (
                 <span className="zg-pad-dock-rej" title="防串台门控已拦截的模糊帧数">
                   （拒{combatStats.rejectedCount}）
@@ -354,7 +368,7 @@ export function ZhuaguiOverlay() {
               )}
             </span>
             <div className="zg-pad-dock-actions">
-              {!dockCollapsed && (
+              {!dockCollapsed && combatStats.units.length > 0 && (
                 <div className="zg-pad-dock-filters">
                   {(
                     [
@@ -378,7 +392,7 @@ export function ZhuaguiOverlay() {
                 type="button"
                 className="zg-dark-btn"
                 onClick={() => setDockCollapsed((c) => !c)}
-                title={dockCollapsed ? "展开伤害统计" : "收起伤害统计"}
+                title={dockCollapsed ? "展开战斗统计" : "收起战斗统计"}
               >
                 {dockCollapsed ? "展开" : "收起"}
               </button>
@@ -387,11 +401,34 @@ export function ZhuaguiOverlay() {
 
           {!dockCollapsed && (
             <div className="zg-pad-dock-body">
-              {filteredUnits.length === 0 ? (
-                <div className="zg-pad-dock-empty">
-                  暂无统计样本（进入战斗或可在主窗「伤害统计」生成模拟数据预览）
+              {combatStats.rounds.totalBattles > 0 || combatStats.rounds.activeBattleRound !== null ? (
+                <div className="zg-pad-round-strip">
+                  <span className="zg-pad-round-kpi">
+                    {combatStats.rounds.activeBattleRound !== null
+                      ? `当前${combatStats.rounds.activeBattleArchetypeName ? `(${combatStats.rounds.activeBattleArchetypeName})` : ""}第${combatStats.rounds.activeBattleRound}回`
+                      : `均${combatStats.rounds.avgRounds}回`}
+                    {combatStats.rounds.totalBattles > 0 &&
+                      ` · 一回合率 ${combatStats.rounds.oneRoundRatePct}%`}
+                  </span>
+                  <div className="zg-pad-round-chips">
+                    {combatStats.rounds.oneRoundMonsters.slice(0, 3).map((m) => (
+                      <span key={`1-${m.kind}-${m.archetype}`} className="zg-round-chip is-one" title={`一回合率 ${m.oneRoundRatePct}%`}>
+                        1回:{m.name}
+                      </span>
+                    ))}
+                    {combatStats.rounds.multiRoundMonsters.slice(0, 3).map((m) => (
+                      <span key={`m-${m.kind}-${m.archetype}`} className="zg-round-chip is-multi" title={`多回合 ${m.multiRoundCount}/${m.battleCount} 场`}>
+                        多回:{m.name}({m.avgRounds})
+                      </span>
+                    ))}
+                  </div>
                 </div>
               ) : (
+                filteredUnits.length === 0 && (
+                  <div className="zg-pad-dock-empty">等待进入战斗后自动记录回合与统计</div>
+                )
+              )}
+              {filteredUnits.length > 0 && (
                 <div className="zg-pad-unit-list">
                   {filteredUnits.map((u) => {
                     const isOpen = activeExpandedUnit?.unitId === u.unitId;

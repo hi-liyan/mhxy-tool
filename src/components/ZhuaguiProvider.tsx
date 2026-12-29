@@ -22,19 +22,10 @@ import {
   cixin,
   zhuagui,
   type CixinCaptureSource,
-  type CixinWatcherImage,
   type ModelInferenceOpts,
   type OcrRegion,
   type ZhuaguiSamplesStats,
 } from "../storage";
-import {
-  CIXIN_EV,
-  WATCHER_OWNER_EV,
-  claimWatcher,
-  getWatcherOwner,
-  releaseWatcher,
-  type WatcherOwner,
-} from "./cixinSync";
 import { ObsWsClient, loadObsConfig } from "./obsClient";
 import { useUi } from "./ui";
 import {
@@ -79,14 +70,20 @@ import {
   type CombatProfilesStore,
 } from "./zhuaguiCombatProfile";
 import {
+  CombatRoundTracker,
   buildOverlayCombatStatsSummary,
   createEmptyCombatSession,
+  generateDemoCombatBattles,
   generateDemoCombatEvents,
   normalizeCombatSessionFile,
+  summarizeBattleRounds,
+  upsertBattleInSession,
   type CombatDamageEvent,
   type CombatSessionListItem,
   type CombatStatsSessionFile,
   type OverlayCombatStatsSummary,
+  type RoundObserveOutcome,
+  type RoundStatsSummary,
 } from "./zhuaguiCombatSession";
 import {
   agrees,
@@ -114,8 +111,6 @@ import {
   getPanelMemory,
   getPendingAliasCandidates,
   learnFromCorrection,
-  markRuleFlagged,
-  markRuleVerified,
   matchMapNameInText,
   normalizeOcrProfile,
   parseAiCalibrationResponse,
@@ -135,7 +130,6 @@ import {
   ZHUAGUI_EV,
   ZHUAGUI_OVERLAY_PILL_SIZE,
   ZHUAGUI_OVERLAY_PILL_WIDE_SIZE,
-  computeEfficiencyTips,
   computeZhuaguiStats,
   formatDuration,
   loadSavedZhuaguiOverlaySize,
@@ -173,7 +167,6 @@ export interface ZhuaguiContextValue {
   ranked: RankedGhostTask[];
   logEntries: ZhuaguiLogEntry[];
   stats: ZhuaguiStats;
-  tips: string[];
   ocrProfile: ZhuaguiOcrProfile;
   samplesStats: ZhuaguiSamplesStats;
   templateCount: number;
@@ -192,10 +185,11 @@ export interface ZhuaguiContextValue {
   partyProfileBusy: boolean;
   combatSession: CombatStatsSessionFile;
   combatStatsSummary: OverlayCombatStatsSummary;
+  roundStats: RoundStatsSummary;
   combatSessionList: CombatSessionListItem[];
+  combatRoundJournal: string[];
   inspectedSession: CombatStatsSessionFile | null;
   overlayOpen: boolean;
-  watching: boolean;
   sharing: boolean;
   backgroundActive: boolean;
   statusText: string;
@@ -215,7 +209,6 @@ export interface ZhuaguiContextValue {
   startObsCapture: (sceneName: string) => void;
   startBrowserCapture: () => Promise<void>;
   stopShare: (silent?: boolean) => void;
-  toggleWatchDirs: () => Promise<void>;
   markDone: (kind: GhostKind) => void;
   undoAutoSettle: () => void;
   setGhostArchetype: (kind: GhostKind, archetype: GhostArchetypeId) => void;
@@ -242,11 +235,12 @@ export interface ZhuaguiContextValue {
   clearCombatProfiles: () => Promise<void>;
   toggleCombatStats: () => Promise<void>;
   recordObservedCombatEvent: (ev: Omit<CombatDamageEvent, "id" | "ts">) => void;
-  appendDemoCombatEvents: () => Promise<void>;
+  previewDemoCombatSession: () => void;
   startNewCombatSession: (archiveCurrent?: boolean) => Promise<void>;
   loadHistoricalCombatSession: (sessionId: string) => Promise<void>;
   deleteHistoricalCombatSession: (sessionId: string) => Promise<void>;
   refreshCombatSessionList: () => Promise<void>;
+  refreshCombatRoundJournal: () => Promise<void>;
   clearInspectedSession: () => void;
   reviewCurrentPanel: (manual: boolean) => Promise<void>;
   locateCurrentPanelWithAi: (manual: boolean) => Promise<void>;
@@ -256,8 +250,6 @@ export interface ZhuaguiContextValue {
   requestRelocate: () => void;
   forgetPanelLocation: () => void;
   updatePreprocess: (patch: Partial<OcrPreprocessConfig>) => void;
-  verifyCurrentOcr: () => void;
-  flagCurrentOcr: () => void;
   clearSamples: () => Promise<void>;
   clearLogs: () => Promise<void>;
   exportCsv: () => void;
@@ -286,6 +278,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const [combatProfiles, setCombatProfiles] = useState<CombatProfilesStore>(EMPTY_COMBAT_PROFILES);
   const [combatSession, setCombatSession] = useState<CombatStatsSessionFile>(() => createEmptyCombatSession());
   const [combatSessionList, setCombatSessionList] = useState<CombatSessionListItem[]>([]);
+  const [combatRoundJournal, setCombatRoundJournal] = useState<string[]>([]);
   const [inspectedSession, setInspectedSession] = useState<CombatStatsSessionFile | null>(null);
   const [lastAutoSettled, setLastAutoSettled] = useState<AutoSettleUndoNotice | null>(null);
   const [combatBusy, setCombatBusy] = useState(false);
@@ -301,9 +294,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const [perfWarning, setPerfWarning] = useState<string | null>(null);
 
   const [overlayOpen, setOverlayOpen] = useState(false);
-  const [watching, setWatching] = useState(false);
   const [sharing, setSharing] = useState(false);
-  const [statusText, setStatusText] = useState("可选择实时共享、目录监听、Ctrl+V 粘贴或手动录入。");
+  const [statusText, setStatusText] = useState("可选择实时共享、Ctrl+V 粘贴截图或手动录入。");
   const [panelStatus, setPanelStatus] = useState("等待游戏画面");
   const [ocrDebug, setOcrDebug] = useState<OcrDebugSnapshot | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
@@ -317,7 +309,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const activeObsSceneRef = useRef<string | null>(null);
   const lastSourceRef = useRef<CixinCaptureSource | null>(null);
   const lastObsSceneRef = useRef<string | null>(null);
-  const lastCaptureKindRef = useRef<"window" | "obs" | "watch" | null>(null);
+  const lastCaptureKindRef = useRef<"window" | "obs" | null>(null);
   const obsClientRef = useRef<ObsWsClient | null>(null);
   const obsReconnectAttemptsRef = useRef(0);
   const lastAiLocateAtRef = useRef(0);
@@ -334,6 +326,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   combatProfilesRef.current = combatProfiles;
   const combatSessionRef = useRef<CombatStatsSessionFile>(combatSession);
   combatSessionRef.current = combatSession;
+  const roundTrackerRef = useRef<CombatRoundTracker>(new CombatRoundTracker(combatSession.sessionId));
+  roundTrackerRef.current.setSessionId(combatSession.sessionId);
+  const lastHudObserveAtRef = useRef(0);
   const combatSaveTimerRef = useRef<number | null>(null);
   const hardwareRef = useRef<SystemHardwareInfo | null>(null);
   hardwareRef.current = hardwareInfo;
@@ -371,8 +366,6 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   smallRef.current = smallGhost;
   const bigRef = useRef(bigGhost);
   bigRef.current = bigGhost;
-  const watchingRef = useRef(watching);
-  watchingRef.current = watching;
   const sharingRef = useRef(sharing);
   sharingRef.current = sharing;
 
@@ -487,6 +480,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         if (alive) setCombatSessionList(sessions);
       } catch {
         // 忽略历史统计阶段列表读取异常
+      }
+
+      try {
+        const rounds = await zhuagui.loadCombatRounds(120);
+        if (alive) setCombatRoundJournal(rounds);
+      } catch {
+        // 忽略每回合流水日志读取异常
       }
 
       if (zhuagui.available) {
@@ -645,10 +645,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
 
   const scheduleIdleUnload = useCallback(() => {
     cancelIdleUnload();
-    if (!zhuagui.available || sharingRef.current || watchingRef.current) return;
+    if (!zhuagui.available || sharingRef.current) return;
     idleUnloadTimerRef.current = window.setTimeout(() => {
       idleUnloadTimerRef.current = null;
-      if (!sharingRef.current && !watchingRef.current) {
+      if (!sharingRef.current) {
         void zhuagui.unloadModels().then(() => refreshRuntimeStatus());
       }
     }, 45_000);
@@ -751,7 +751,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       });
       setBenchmarkResult(res);
       await refreshRuntimeStatus();
-      if (!sharingRef.current && !watchingRef.current) {
+      if (!sharingRef.current) {
         scheduleIdleUnload();
       }
       toast(`测速完成：OCR ${res.ocrAvgMs} ms（${res.ocrBackend}）`);
@@ -791,13 +791,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const stats = useMemo(() => computeZhuaguiStats(logEntries), [logEntries]);
-  const tips = useMemo(() => computeEfficiencyTips(logEntries, prefs.moonMaps), [logEntries, prefs.moonMaps]);
   const ranked = useMemo(() => rankGhostTasks(smallGhost, bigGhost, prefs.moonMaps), [smallGhost, bigGhost, prefs.moonMaps]);
   const pendingAliases = useMemo(() => getPendingAliasCandidates(ocrProfile), [ocrProfile]);
   const combatStatsSummary = useMemo(
     () => buildOverlayCombatStatsSummary(combatSession, prefs.combatStatsEnabled),
     [combatSession, prefs.combatStatsEnabled],
   );
+  const roundStats = useMemo(() => summarizeBattleRounds(combatSession), [combatSession]);
 
   const refreshCombatSessionList = useCallback(async () => {
     try {
@@ -808,9 +808,18 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshCombatRoundJournal = useCallback(async () => {
+    try {
+      const lines = await zhuagui.loadCombatRounds(120);
+      setCombatRoundJournal(lines);
+    } catch {
+      // 忽略每回合流水刷新异常
+    }
+  }, []);
+
   const persistCombatSessionNow = useCallback(
     async (session: CombatStatsSessionFile) => {
-      if (session.events.length === 0 && session.rejectedCount === 0) return;
+      if (session.events.length === 0 && session.battles.length === 0 && session.rejectedCount === 0) return;
       try {
         await zhuagui.saveCombatSession(session.sessionId, JSON.stringify(session, null, 2));
         await refreshCombatSessionList();
@@ -839,19 +848,54 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     [persistCombatSessionNow],
   );
 
+  const applyRoundOutcome = useCallback(
+    (outcome: RoundObserveOutcome) => {
+      if (outcome.journalEntries.length > 0) {
+        const serialized: string[] = [];
+        for (const entry of outcome.journalEntries) {
+          serialized.push(JSON.stringify(entry));
+          void zhuagui.appendCombatRound(entry as unknown as Record<string, unknown>).catch(() => {});
+        }
+        setCombatRoundJournal((prev) => [...serialized.reverse(), ...prev].slice(0, 120));
+      }
+      const latestBattle = outcome.settledBattle ?? outcome.activeBattle;
+      if (!latestBattle) return;
+      const nextSession = upsertBattleInSession(combatSessionRef.current, latestBattle);
+      combatSessionRef.current = nextSession;
+      setCombatSession(nextSession);
+      if (outcome.journalEntries.length > 0 || outcome.settledBattle) {
+        if (combatSaveTimerRef.current !== null) {
+          window.clearTimeout(combatSaveTimerRef.current);
+          combatSaveTimerRef.current = null;
+        }
+        void persistCombatSessionNow(nextSession);
+      } else {
+        scheduleCombatSessionSave(nextSession);
+      }
+    },
+    [persistCombatSessionNow, scheduleCombatSessionSave],
+  );
+
   const recordObservedCombatEvent = useCallback(
     (input: Omit<CombatDamageEvent, "id" | "ts">) => {
       const now = Date.now();
+      const activeBattle = roundTrackerRef.current.getActiveBattle();
       const ev: CombatDamageEvent = {
         ...input,
+        battleId: input.battleId ?? activeBattle?.battleId,
+        round: input.round || activeBattle?.totalRounds || 1,
         id: `cd-${now}-${Math.random().toString(36).slice(2, 6)}`,
         ts: now,
       };
+      const updatedBattle = roundTrackerRef.current.attachDamageEvent(ev);
       setCombatSession((prev) => {
-        const next: CombatStatsSessionFile = {
+        let next: CombatStatsSessionFile = {
           ...prev,
           events: [...prev.events, ev],
         };
+        if (updatedBattle) {
+          next = upsertBattleInSession(next, updatedBattle);
+        }
         combatSessionRef.current = next;
         scheduleCombatSessionSave(next);
         return next;
@@ -860,7 +904,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     [scheduleCombatSessionSave],
   );
 
-  const appendDemoCombatEvents = useCallback(async () => {
+  const previewDemoCombatSession = useCallback(() => {
     const accounts = dbRef.current.accounts.map((a) => ({
       id: a.id,
       name: a.profile?.basic.nickname?.trim() || a.name,
@@ -871,17 +915,17 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       name: p.name,
       species: p.profile.basic.species,
     }));
-    const demoEvents = generateDemoCombatEvents(accounts, pets);
-    const next: CombatStatsSessionFile = {
-      ...combatSessionRef.current,
-      ghostCount: combatSessionRef.current.ghostCount + 5,
-      events: [...combatSessionRef.current.events, ...demoEvents],
-    };
-    combatSessionRef.current = next;
-    setCombatSession(next);
-    await persistCombatSessionNow(next);
-    toast(`已写入 ${demoEvents.length} 条抗性/点选/副秒模拟样本并落盘`);
-  }, [persistCombatSessionNow, toast]);
+    const now = Date.now();
+    const demoSession = createEmptyCombatSession(now);
+    demoSession.sessionId = `cs_demo_${now}`;
+    demoSession.endedAt = now;
+    demoSession.status = "archived";
+    demoSession.events = generateDemoCombatEvents(accounts, pets);
+    demoSession.battles = generateDemoCombatBattles(demoSession.sessionId);
+    demoSession.ghostCount = demoSession.battles.length;
+    setInspectedSession(demoSession);
+    toast(`已加载独立演示沙盒（${demoSession.battles.length} 场 · ${demoSession.events.length} 条），不影响真实记录`);
+  }, [toast]);
 
   const startNewCombatSession = useCallback(
     async (archiveCurrent = true) => {
@@ -889,8 +933,12 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(combatSaveTimerRef.current);
         combatSaveTimerRef.current = null;
       }
+      const finalized = roundTrackerRef.current.finalizeNow("new_session");
+      if (finalized.journalEntries.length > 0 || finalized.settledBattle) {
+        applyRoundOutcome(finalized);
+      }
       const cur = combatSessionRef.current;
-      if (archiveCurrent && (cur.events.length > 0 || cur.rejectedCount > 0)) {
+      if (archiveCurrent && (cur.events.length > 0 || cur.battles.length > 0 || cur.rejectedCount > 0)) {
         const archived: CombatStatsSessionFile = {
           ...cur,
           endedAt: Date.now(),
@@ -899,11 +947,12 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         await persistCombatSessionNow(archived);
       }
       const fresh = createEmptyCombatSession();
+      roundTrackerRef.current.setSessionId(fresh.sessionId);
       combatSessionRef.current = fresh;
       setCombatSession(fresh);
       toast("已开启新的战斗伤害统计阶段");
     },
-    [persistCombatSessionNow, toast],
+    [applyRoundOutcome, persistCombatSessionNow, toast],
   );
 
   const loadHistoricalCombatSession = useCallback(
@@ -944,15 +993,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         smallGhost,
         bigGhost,
         moonMaps: prefs.moonMaps,
-        watching,
         sharing,
         canToggleCapture: Boolean(
           activeSourceRef.current ||
             activeObsSceneRef.current ||
             lastSourceRef.current ||
             lastObsSceneRef.current ||
-            mediaStreamRef.current ||
-            prefs.watchDirs.length > 0,
+            mediaStreamRef.current,
         ),
         hourCount: stats.hourCount,
         lastEntry: logEntries[0] ?? null,
@@ -966,8 +1013,6 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       smallGhost,
       bigGhost,
       prefs.moonMaps,
-      prefs.watchDirs.length,
-      watching,
       sharing,
       stats.hourCount,
       logEntries,
@@ -989,6 +1034,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       ref.current = next;
       if (kind === "small") setSmallGhost(next);
       else setBigGhost(next);
+      const syncedBattle = roundTrackerRef.current.syncTask(next);
+      if (syncedBattle) {
+        const nextSession = upsertBattleInSession(combatSessionRef.current, syncedBattle);
+        combatSessionRef.current = nextSession;
+        setCombatSession(nextSession);
+        scheduleCombatSessionSave(nextSession);
+      }
       tracker.current.revision++;
       if (!silent) {
         // 仅使用已通过名号锚定且归属同一任务实例的战斗特征教导本地模板库
@@ -1026,10 +1078,26 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       const ref = kind === "small" ? smallRef : bigRef;
       const current = overrideTask ?? ref.current;
       if (!current) return;
-      const durationSec = Math.max(1, Math.round((Date.now() - current.acceptedAt) / 1000));
+      const now = Date.now();
+      const activeBattle = roundTrackerRef.current.getActiveBattle();
+      if (
+        activeBattle &&
+        (activeBattle.taskKey === taskKey(current) || (!activeBattle.taskKey && activeBattle.kind === current.kind))
+      ) {
+        const finalized = roundTrackerRef.current.finalizeNow("task_settled", now);
+        applyRoundOutcome(finalized);
+      }
+      const matchedBattle = roundTrackerRef.current.consumeCompletedBattleForTask(current, now);
+      const resolvedArchetype =
+        current.archetype !== "unknown"
+          ? current.archetype
+          : matchedBattle && matchedBattle.archetype !== "unknown"
+            ? matchedBattle.archetype
+            : current.archetype;
+      const durationSec = Math.max(1, Math.round((now - current.acceptedAt) / 1000));
       const entry: ZhuaguiLogEntry = {
         id: makeEntryId(),
-        ts: Date.now(),
+        ts: now,
         kind: current.kind,
         round: current.round ?? 1,
         mapId: current.mapId,
@@ -1037,10 +1105,11 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         y: current.y,
         hintX: current.coordRefined ? current.initialX : undefined,
         hintY: current.coordRefined ? current.initialY : undefined,
-        archetype: current.archetype,
+        archetype: resolvedArchetype,
         ghostTitle: current.ghostTitle,
         ghostName: current.ghostName,
         durationSec,
+        ...(matchedBattle ? { battleRounds: matchedBattle.totalRounds, battleId: matchedBattle.battleId } : {}),
         source: current.source,
         settleMode: mode,
       };
@@ -1076,7 +1145,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         `${mode === "manual" ? "已记录" : "已自动结算"} ${kind === "small" ? "小鬼" : "大鬼"} · ${ZHUAGUI_MAPS[current.mapId].name}`,
       );
     },
-    [emitEvent, persistLog, toast],
+    [applyRoundOutcome, emitEvent, persistLog, toast],
   );
 
   const markDone = useCallback(
@@ -1380,8 +1449,33 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     [confirm, emitEvent, toast],
   );
 
+  const observeCombatHudFromFrame = useCallback(
+    async (fullFrameUrl: string, fromLive: boolean): Promise<{ hudText: string; outcome: RoundObserveOutcome } | null> => {
+      if (!zhuagui.available) return null;
+      const now = Date.now();
+      if (fromLive && now - lastHudObserveAtRef.current < 850) return null;
+      lastHudObserveAtRef.current = now;
+      try {
+        const hudPng = await cropRectToPngDataUrl(fullFrameUrl, COMBAT_HUD_RECT, 420);
+        const hudRegions = await zhuagui
+          .recognize(hudPng.slice(hudPng.indexOf(",") + 1), getOcrOpts())
+          .catch(() => []);
+        const hudText = readRows(hudRegions.filter((r) => r.confidence >= 0.4));
+        const activeTasks = [smallRef.current, bigRef.current].filter((t): t is ActiveGhostTask => t !== null);
+        const outcome = roundTrackerRef.current.observeHud({ hudText, activeTasks, now: Date.now() });
+        if (outcome.journalEntries.length > 0 || outcome.settledBattle || outcome.activeBattle) {
+          applyRoundOutcome(outcome);
+        }
+        return { hudText, outcome };
+      } catch {
+        return null;
+      }
+    },
+    [applyRoundOutcome, getOcrOpts],
+  );
+
   const runCombatBossDetection = useCallback(
-    async (fullFrameUrl: string, manual: boolean) => {
+    async (fullFrameUrl: string, manual: boolean, preHudText?: string) => {
       if (!zhuagui.available || combatBusyRef.current) return;
       const now = Date.now();
       if (!manual && templatesRef.current.entries.length === 0 && !prefsRef.current.aiAssistEnabled) return;
@@ -1395,12 +1489,15 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       lastCombatCheckAtRef.current = now;
       if (manual) setCombatBusy(true);
       try {
-        // 1. 左上角战斗 HUD 检测（出现「剩余回合」或战斗指令才触发，平时零开销）
-        const hudPng = await cropRectToPngDataUrl(fullFrameUrl, COMBAT_HUD_RECT, 420);
-        const hudRegions = await zhuagui
-          .recognize(hudPng.slice(hudPng.indexOf(",") + 1), getOcrOpts())
-          .catch(() => []);
-        const hudText = readRows(hudRegions.filter((r) => r.confidence >= 0.4));
+        // 1. 左上角战斗 HUD 检测（优先复用当前帧已观测的 HUD 文本，避免重复 OCR）
+        let hudText = preHudText;
+        if (hudText === undefined) {
+          const hudPng = await cropRectToPngDataUrl(fullFrameUrl, COMBAT_HUD_RECT, 420);
+          const hudRegions = await zhuagui
+            .recognize(hudPng.slice(hudPng.indexOf(",") + 1), getOcrOpts())
+            .catch(() => []);
+          hudText = readRows(hudRegions.filter((r) => r.confidence >= 0.4));
+        }
         if (!isCombatHudText(hudText)) {
           if (manual) toast("当前画面未检测到战斗指令栏（需处于战斗中）", "err");
           return;
@@ -1628,7 +1725,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         aiBusyRef.current = false;
         setAiBusy(false);
         setPartyProfileBusy(false);
-        if (!sharingRef.current && !watchingRef.current) {
+        if (!sharingRef.current) {
           scheduleIdleUnload();
         }
       }
@@ -1756,7 +1853,19 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         }
         const rect = expandedTemp ?? panel.rect ?? curPrefs.cropRect;
         const { original, signature, previewDataUrl } = preprocessCropForOcr(img, rect, profile.preprocess);
-        if (stale() || (fromLive && panel.evidence && session.skip(signature, started))) return;
+        if (stale()) return;
+        if (fromLive && panel.evidence && session.skip(signature, started)) {
+          const liveHud = await observeCombatHudFromFrame(dataUrl, true);
+          if (
+            liveHud?.outcome.inCombat &&
+            curPrefs.combatAutoRecognize &&
+            ((smallRef.current && smallRef.current.archetype === "unknown") ||
+              (bigRef.current && bigRef.current.archetype === "unknown"))
+          ) {
+            await runCombatBossDetection(dataUrl, false, liveHud.hudText);
+          }
+          return;
+        }
         const selectedModelMeta = MODEL_CATALOG.find((m) => m.id === curPrefs.ocrModelId);
         let engine = selectedModelMeta?.name ?? curPrefs.ocrModelId;
         let usedLocalOcr = true;
@@ -1879,6 +1988,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             settleTask(k, "auto_vanished");
           }
         }
+        // 回合统计（轻量检测左上角战斗 HUD；每回合切换/结束立即落盘）
+        const liveHud = await observeCombatHudFromFrame(dataUrl, fromLive);
         // 战斗态自动识怪（方案 B）：串行等待本地检测完成，避免与下一帧主 OCR 争夺 ocr::BUSY
         if (
           fromLive &&
@@ -1886,7 +1997,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           ((smallRef.current && smallRef.current.archetype === "unknown") ||
             (bigRef.current && bigRef.current.archetype === "unknown"))
         ) {
-          await runCombatBossDetection(dataUrl, false);
+          await runCombatBossDetection(dataUrl, false, liveHud?.hudText);
         }
         // 慢线云 AI 战斗阵容冷启动建档（仅在开启授权且尚未建立槽位档案时异步旁路执行，绝不阻塞快线）
         if (
@@ -1898,7 +2009,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           void profileCombatPartyWithAi(dataUrl, false);
         }
         void refreshRuntimeStatus();
-        if (!fromLive && !sharingRef.current && !watchingRef.current) {
+        if (!fromLive && !sharingRef.current) {
           scheduleIdleUnload();
         }
         const missing = multiTasks
@@ -1954,6 +2065,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       emitEvent,
       getOcrOpts,
       locateCurrentPanelWithAi,
+      observeCombatHudFromFrame,
       profileCombatPartyWithAi,
       recordOcrLatency,
       refreshRuntimeStatus,
@@ -1989,13 +2101,15 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       sharingRef.current = false;
       setSharing(false);
       if (!silent) {
-        setStatusText("已停止实时共享。");
-        if (!watchingRef.current) {
-          void unloadModelsNow();
+        const finalized = roundTrackerRef.current.finalizeNow("stopped");
+        if (finalized.journalEntries.length > 0 || finalized.settledBattle) {
+          applyRoundOutcome(finalized);
         }
+        setStatusText("已停止实时共享。");
+        void unloadModelsNow();
       }
     },
-    [resetRecognitionState, unloadModelsNow],
+    [applyRoundOutcome, resetRecognitionState, unloadModelsNow],
   );
 
   const captureOneFrame = useCallback(
@@ -2134,68 +2248,6 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     }
   }, [cancelIdleUnload, captureOneFrame, stopShare, toast]);
 
-  const toggleWatchDirs = useCallback(async () => {
-    if (!cixin.available) {
-      toast("截图目录监听仅桌面端可用，请使用实时共享或手动录入。", "err");
-      return;
-    }
-    if (watchingRef.current) {
-      if (getWatcherOwner() === "zhuagui") {
-        await cixin.stopWatch().catch(() => {});
-        releaseWatcher("zhuagui");
-      }
-      watchingRef.current = false;
-      setWatching(false);
-      setStatusText("已停止截图目录监听。");
-      if (!sharingRef.current) {
-        void unloadModelsNow();
-      }
-      return;
-    }
-    let dirs = prefsRef.current.watchDirs;
-    if (dirs.length === 0) {
-      const picked = await cixin.pickDir();
-      if (!picked) return;
-      const resolved = await cixin.resolveDirs(picked);
-      dirs = resolved;
-      setPrefs((p) => ({ ...p, watchDirs: resolved }));
-    }
-    try {
-      cancelIdleUnload();
-      await cixin.startWatch(dirs);
-      claimWatcher("zhuagui");
-      lastCaptureKindRef.current = "watch";
-      watchingRef.current = true;
-      setWatching(true);
-      setStatusText(`监听截图目录中：${dirs.join("、")}`);
-    } catch (e) {
-      toast(`启动目录监听失败：${String(e)}`, "err");
-    }
-  }, [cancelIdleUnload, toast, unloadModelsNow]);
-
-  // 常驻监听目录截图事件（仅在抓鬼持有 watcher 时处理），并在被慈心接管时同步状态
-  useEffect(() => {
-    const onOwner = (ev: Event) => {
-      const owner = (ev as CustomEvent<WatcherOwner>).detail;
-      if (owner !== "zhuagui" && watchingRef.current) {
-        setWatching(false);
-        setStatusText("目录监听已切换至慈心渡鬼。");
-        toast("目录监听已切换至慈心渡鬼");
-      }
-    };
-    window.addEventListener(WATCHER_OWNER_EV, onOwner);
-    const unImg = cixin.available
-      ? listen<CixinWatcherImage>(CIXIN_EV.watcherImage, (ev) => {
-          if (!watchingRef.current || getWatcherOwner() !== "zhuagui") return;
-          void runOcrOnDataUrl(`data:${ev.payload.mime};base64,${ev.payload.dataBase64}`, false, "目录截图");
-        })
-      : null;
-    return () => {
-      window.removeEventListener(WATCHER_OWNER_EV, onOwner);
-      if (unImg) void unImg.then((fn) => fn());
-    };
-  }, [runOcrOnDataUrl, toast]);
-
   // 常驻监听悬浮窗双向事件
   useEffect(() => {
     if (!zhuagui.available) return;
@@ -2207,14 +2259,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     const unToggle = listen(ZHUAGUI_EV.toggleCapture, () => {
       if (sharingRef.current) {
         stopShare();
-      } else if (watchingRef.current) {
-        void toggleWatchDirs();
       } else if (lastCaptureKindRef.current === "obs" && lastObsSceneRef.current && obsClientRef.current?.isOpen) {
         startObsCapture(lastObsSceneRef.current);
       } else if (lastCaptureKindRef.current === "window" && lastSourceRef.current) {
         startNativeCapture(lastSourceRef.current);
-      } else if (prefsRef.current.watchDirs.length > 0) {
-        void toggleWatchDirs();
       }
     });
     const unClosed = listen(ZHUAGUI_EV.overlayClosed, () => setOverlayOpen(false));
@@ -2225,7 +2273,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       void unToggle.then((fn) => fn());
       void unClosed.then((fn) => fn());
     };
-  }, [markDone, pushOverlay, setGhostArchetype, startNativeCapture, startObsCapture, stopShare, toggleWatchDirs]);
+  }, [markDone, pushOverlay, setGhostArchetype, startNativeCapture, startObsCapture, stopShare]);
 
   // 仅在整个应用真正退出卸载时清理资源并释放推理模型
   useEffect(() => {
@@ -2255,12 +2303,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       const hasDock = prefsRef.current.combatStatsEnabled;
       const hasToggle = Boolean(
         sharingRef.current ||
-          watchingRef.current ||
           activeSourceRef.current ||
           activeObsSceneRef.current ||
           lastSourceRef.current ||
-          lastObsSceneRef.current ||
-          prefsRef.current.watchDirs.length > 0,
+          lastObsSceneRef.current,
       );
       const size =
         hasTask || hasDock
@@ -2428,31 +2474,6 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     [persistProfile],
   );
 
-  const verifyCurrentOcr = useCallback(() => {
-    if (!ocrDebug) return;
-    const next = markRuleVerified(ocrProfileRef.current, ocrDebug.rawMapToken);
-    void persistProfile(next);
-    emitEvent("user_verify_ok", { rawText: ocrDebug.raw, rawMapToken: ocrDebug.rawMapToken, conf: ocrDebug.conf });
-    setOcrDebug((prev) => (prev ? { ...prev, needAi: false } : prev));
-    toast("已标记准确");
-  }, [emitEvent, ocrDebug, persistProfile, toast]);
-
-  const flagCurrentOcr = useCallback(() => {
-    if (!ocrDebug) return;
-    const next = markRuleFlagged(ocrProfileRef.current, ocrDebug.rawMapToken);
-    void persistProfile(next);
-    emitEvent("user_flag_bad", { rawText: ocrDebug.raw, rawMapToken: ocrDebug.rawMapToken, conf: ocrDebug.conf });
-    if (prefsRef.current.autoSaveSamples && zhuagui.available) {
-      void saveCropSample("user_flag_bad", ocrDebug.preview, {
-        rawText: ocrDebug.raw,
-        rawMapToken: ocrDebug.rawMapToken,
-        conf: ocrDebug.conf,
-      });
-    }
-    setOcrDebug((prev) => (prev ? { ...prev, needAi: true } : prev));
-    toast("已标记不准确，下次识别时会重新检查");
-  }, [emitEvent, ocrDebug, persistProfile, saveCropSample, toast]);
-
   const clearSamples = useCallback(async () => {
     const ok = await confirm({
       title: "清空样本库",
@@ -2482,7 +2503,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       toast("暂无抓鬼日志可导出", "err");
       return;
     }
-    const header = "时间,类型,环数,地图,坐标X,坐标Y,名号,主怪,耗时(秒),来源,结算";
+    const header = "时间,类型,环数,地图,坐标X,坐标Y,名号,主怪,战斗回合,耗时(秒),来源,结算";
     const rows = entries.map((e) =>
       [
         new Date(e.ts).toLocaleString("zh-CN"),
@@ -2493,6 +2514,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         e.y,
         e.ghostTitle ?? e.ghostName ?? "",
         GHOST_ARCHETYPES[e.archetype]?.name ?? e.archetype,
+        e.battleRounds ?? "",
         e.durationSec ?? "",
         e.source,
         e.settleMode ?? "manual",
@@ -2525,7 +2547,6 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       ranked,
       logEntries,
       stats,
-      tips,
       ocrProfile,
       samplesStats,
       templateCount: monsterTemplates.entries.length,
@@ -2544,12 +2565,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       partyProfileBusy,
       combatSession,
       combatStatsSummary,
+      roundStats,
       combatSessionList,
+      combatRoundJournal,
       inspectedSession,
       overlayOpen,
-      watching,
       sharing,
-      backgroundActive: sharing || watching,
+      backgroundActive: sharing,
       statusText,
       panelStatus,
       ocrDebug,
@@ -2567,7 +2589,6 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       startObsCapture,
       startBrowserCapture,
       stopShare,
-      toggleWatchDirs,
       markDone,
       undoAutoSettle,
       setGhostArchetype,
@@ -2586,11 +2607,12 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       clearCombatProfiles,
       toggleCombatStats,
       recordObservedCombatEvent,
-      appendDemoCombatEvents,
+      previewDemoCombatSession,
       startNewCombatSession,
       loadHistoricalCombatSession,
       deleteHistoricalCombatSession,
       refreshCombatSessionList,
+      refreshCombatRoundJournal,
       clearInspectedSession,
       reviewCurrentPanel,
       locateCurrentPanelWithAi,
@@ -2600,8 +2622,6 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       requestRelocate,
       forgetPanelLocation,
       updatePreprocess,
-      verifyCurrentOcr,
-      flagCurrentOcr,
       clearSamples,
       clearLogs,
       exportCsv,
@@ -2615,7 +2635,6 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       ranked,
       logEntries,
       stats,
-      tips,
       ocrProfile,
       samplesStats,
       monsterTemplates.entries.length,
@@ -2634,10 +2653,11 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       partyProfileBusy,
       combatSession,
       combatStatsSummary,
+      roundStats,
       combatSessionList,
+      combatRoundJournal,
       inspectedSession,
       overlayOpen,
-      watching,
       sharing,
       statusText,
       panelStatus,
@@ -2654,7 +2674,6 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       startObsCapture,
       startBrowserCapture,
       stopShare,
-      toggleWatchDirs,
       markDone,
       undoAutoSettle,
       setGhostArchetype,
@@ -2673,11 +2692,12 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       clearCombatProfiles,
       toggleCombatStats,
       recordObservedCombatEvent,
-      appendDemoCombatEvents,
+      previewDemoCombatSession,
       startNewCombatSession,
       loadHistoricalCombatSession,
       deleteHistoricalCombatSession,
       refreshCombatSessionList,
+      refreshCombatRoundJournal,
       clearInspectedSession,
       reviewCurrentPanel,
       locateCurrentPanelWithAi,
@@ -2687,8 +2707,6 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       requestRelocate,
       forgetPanelLocation,
       updatePreprocess,
-      verifyCurrentOcr,
-      flagCurrentOcr,
       clearSamples,
       clearLogs,
       exportCsv,

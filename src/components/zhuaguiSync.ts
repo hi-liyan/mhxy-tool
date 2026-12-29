@@ -40,6 +40,10 @@ export interface ZhuaguiLogEntry {
   ghostTitle?: string;
   ghostName?: string;
   durationSec?: number;
+  /** 本只鬼战斗实际经过的回合数（1=一回合结束，>=2=多回合） */
+  battleRounds?: number;
+  /** 关联 zhuagui_combat_sessions 中的战斗 ID */
+  battleId?: string;
   source: "manual" | "ocr" | "ai";
   settleMode?: "manual" | "auto_vanished" | "auto_replaced";
 }
@@ -63,8 +67,6 @@ export interface ZhuaguiPrefs {
   combatAutoRecognize: boolean;
   /** 是否在低置信度/标记不准时保存裁剪小图样本 */
   autoSaveSamples: boolean;
-  /** 截图目录（可与慈心渡鬼共用） */
-  watchDirs: string[];
   /** 任务追踪栏裁剪区域（相对游戏画面宽高 0~1） */
   cropRect: { x: number; y: number; w: number; h: number };
   /** 选中的 OCR 模型档位 */
@@ -90,7 +92,6 @@ export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
   autoSettle: true,
   combatAutoRecognize: true,
   autoSaveSamples: true,
-  watchDirs: [],
   cropRect: { x: 0.72, y: 0.16, w: 0.27, h: 0.34 },
   ocrModelId: "ocr-small",
   visionModelId: "embed-mnv3s",
@@ -104,7 +105,6 @@ export interface ZhuaguiOverlayPayload {
   smallGhost: ActiveGhostTask | null;
   bigGhost: ActiveGhostTask | null;
   moonMaps: ZhuaguiMapId[];
-  watching: boolean;
   sharing: boolean;
   canToggleCapture: boolean;
   hourCount: number;
@@ -166,9 +166,6 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
     const moonMaps = Array.isArray(p.moonMaps)
       ? p.moonMaps.filter((id): id is ZhuaguiMapId => typeof id === "string" && id in ZHUAGUI_MAPS)
       : [...DEFAULT_MOON_MAPS];
-    const watchDirs = Array.isArray(p.watchDirs)
-      ? p.watchDirs.filter((d): d is string => typeof d === "string" && d.trim().length > 0)
-      : [];
     const cr = p.cropRect;
     let cropRect = DEFAULT_ZHUAGUI_PREFS.cropRect;
     if (
@@ -195,7 +192,6 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
       autoSettle: p.autoSettle !== false,
       combatAutoRecognize: p.combatAutoRecognize !== false,
       autoSaveSamples: typeof p.autoSaveSamples === "boolean" ? p.autoSaveSamples : true,
-      watchDirs,
       cropRect,
       ocrModelId: typeof p.ocrModelId === "string" && p.ocrModelId.trim() ? p.ocrModelId.trim() : "ocr-small",
       visionModelId: typeof p.visionModelId === "string" && p.visionModelId.trim() ? p.visionModelId.trim() : "embed-mnv3s",
@@ -235,6 +231,10 @@ export interface ZhuaguiStats {
   bigCount: number;
   hourCount: number;
   avgDurationSec: number;
+  recordedRoundBattles: number;
+  oneRoundCount: number;
+  multiRoundCount: number;
+  avgBattleRounds: number;
   archetypeCounts: { id: GhostArchetypeId; name: string; count: number; pct: number }[];
   mapCounts: { mapId: ZhuaguiMapId; name: string; count: number; avgSec: number }[];
 }
@@ -246,6 +246,10 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
   let hourCount = 0;
   let durSum = 0;
   let durCnt = 0;
+  let recordedRoundBattles = 0;
+  let oneRoundCount = 0;
+  let multiRoundCount = 0;
+  let battleRoundsSum = 0;
 
   const archMap = new Map<GhostArchetypeId, number>();
   const mapAgg = new Map<ZhuaguiMapId, { count: number; durSum: number; durCnt: number }>();
@@ -258,6 +262,13 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
     if (e.durationSec && e.durationSec > 0 && e.durationSec < 3600) {
       durSum += e.durationSec;
       durCnt += 1;
+    }
+    if (typeof e.battleRounds === "number" && Number.isFinite(e.battleRounds) && e.battleRounds >= 1) {
+      const r = Math.round(e.battleRounds);
+      recordedRoundBattles += 1;
+      battleRoundsSum += r;
+      if (r === 1) oneRoundCount += 1;
+      else multiRoundCount += 1;
     }
     archMap.set(e.archetype, (archMap.get(e.archetype) ?? 0) + 1);
     const cur = mapAgg.get(e.mapId) ?? { count: 0, durSum: 0, durCnt: 0 };
@@ -293,6 +304,11 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
     bigCount,
     hourCount,
     avgDurationSec: durCnt > 0 ? Math.round(durSum / durCnt) : 0,
+    recordedRoundBattles,
+    oneRoundCount,
+    multiRoundCount,
+    avgBattleRounds:
+      recordedRoundBattles > 0 ? Math.round((battleRoundsSum / recordedRoundBattles) * 10) / 10 : 0,
     archetypeCounts,
     mapCounts,
   };

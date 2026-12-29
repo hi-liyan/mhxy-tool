@@ -3,13 +3,14 @@
  */
 
 import type { DamageType, RejectReason } from "./zhuaguiCombat";
-import { GHOST_ARCHETYPES, type GhostArchetypeId, type GhostKind } from "./zhuaguiData";
+import { GHOST_ARCHETYPES, type ActiveGhostTask, type GhostArchetypeId, type GhostKind, type ZhuaguiMapId } from "./zhuaguiData";
 
 export type CombatHitKind = "primary" | "splash" | "combo" | "unknown";
 
 export interface CombatDamageEvent {
   id: string;
   ts: number;
+  battleId?: string;
   round: number;
   unitId: string;
   displayName: string;
@@ -27,6 +28,82 @@ export interface CombatDamageEvent {
   simulated?: boolean;
 }
 
+export interface BattleRoundUnitHit {
+  unitId: string;
+  displayName: string;
+  role: "char" | "pet";
+  hits: number;
+  damage: number;
+  crits: number;
+  misses: number;
+}
+
+export interface CombatRoundRecord {
+  round: number;
+  startedAt: number;
+  lastSeenAt: number;
+  durationSec: number;
+  hudRemaining: number | null;
+  hudText?: string;
+  archetypeSnapshot: GhostArchetypeId;
+  damageEventCount: number;
+  totalDamage: number;
+  critCount: number;
+  missCount: number;
+  unitHits: BattleRoundUnitHit[];
+}
+
+export type RoundBucket = "one_round" | "multi_round";
+
+export interface CombatBattleRecord {
+  battleId: string;
+  sessionId: string;
+  kind: GhostKind;
+  taskKey?: string;
+  taskRound: number | null;
+  mapId?: ZhuaguiMapId;
+  x?: number;
+  y?: number;
+  ghostTitle?: string;
+  ghostName?: string;
+  archetype: GhostArchetypeId;
+  startedAt: number;
+  endedAt: number | null;
+  durationSec: number;
+  totalRounds: number;
+  roundBucket: RoundBucket;
+  status: "in_progress" | "completed" | "aborted";
+  rounds: CombatRoundRecord[];
+  simulated?: boolean;
+}
+
+export interface CombatRoundJournalEntry {
+  ts: number;
+  phase: "round_started" | "round_settled" | "battle_completed";
+  sessionId: string;
+  battleId: string;
+  kind: GhostKind;
+  taskKey?: string;
+  taskRound: number | null;
+  mapId?: ZhuaguiMapId;
+  x?: number;
+  y?: number;
+  ghostTitle?: string;
+  ghostName?: string;
+  archetype: GhostArchetypeId;
+  round: number;
+  totalRounds: number;
+  roundBucket: RoundBucket;
+  durationSec: number;
+  hudRemaining: number | null;
+  hudText?: string;
+  damageEventCount: number;
+  totalDamage: number;
+  critCount: number;
+  missCount: number;
+  unitHits: BattleRoundUnitHit[];
+}
+
 export interface CombatStatsSessionFile {
   version: 1;
   sessionId: string;
@@ -37,6 +114,7 @@ export interface CombatStatsSessionFile {
   rejectedCount: number;
   rejectReasons: Partial<Record<RejectReason, number>>;
   events: CombatDamageEvent[];
+  battles: CombatBattleRecord[];
 }
 
 export interface CombatSessionListItem {
@@ -47,6 +125,8 @@ export interface CombatSessionListItem {
   eventCount: number;
   unitCount: number;
   ghostCount: number;
+  battleCount: number;
+  oneRoundCount: number;
   fileName: string;
   bytes: number;
 }
@@ -113,6 +193,37 @@ export interface OverlayUnitDamageSummary {
   lowResWarning?: string;
 }
 
+export interface ArchetypeRoundSummary {
+  archetype: GhostArchetypeId;
+  name: string;
+  kind: GhostKind;
+  battleCount: number;
+  oneRoundCount: number;
+  multiRoundCount: number;
+  oneRoundRatePct: number;
+  avgRounds: number;
+  minRounds: number;
+  maxRounds: number;
+  avgDurationSec: number;
+  classification: "one_round" | "mixed" | "multi_round";
+}
+
+export interface RoundStatsSummary {
+  totalBattles: number;
+  oneRoundBattles: number;
+  multiRoundBattles: number;
+  oneRoundRatePct: number;
+  avgRounds: number;
+  maxRounds: number;
+  totalRoundsPlayed: number;
+  avgRoundDurationSec: number;
+  activeBattleRound: number | null;
+  activeBattleArchetypeName: string | null;
+  byArchetype: ArchetypeRoundSummary[];
+  oneRoundMonsters: ArchetypeRoundSummary[];
+  multiRoundMonsters: ArchetypeRoundSummary[];
+}
+
 export interface OverlayCombatStatsSummary {
   enabled: boolean;
   sessionId: string;
@@ -120,6 +231,7 @@ export interface OverlayCombatStatsSummary {
   totalEvents: number;
   rejectedCount: number;
   units: OverlayUnitDamageSummary[];
+  rounds: RoundStatsSummary;
 }
 
 export function createCombatSessionId(now = Date.now()): string {
@@ -141,6 +253,55 @@ export function createEmptyCombatSession(now = Date.now()): CombatStatsSessionFi
     rejectedCount: 0,
     rejectReasons: {},
     events: [],
+    battles: [],
+  };
+}
+
+function normalizeUnitHits(raw: unknown): BattleRoundUnitHit[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BattleRoundUnitHit[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const u = item as Partial<BattleRoundUnitHit>;
+    if (typeof u.unitId !== "string" || typeof u.displayName !== "string") continue;
+    out.push({
+      unitId: u.unitId,
+      displayName: u.displayName,
+      role: u.role === "pet" ? "pet" : "char",
+      hits: typeof u.hits === "number" && Number.isFinite(u.hits) ? u.hits : 0,
+      damage: typeof u.damage === "number" && Number.isFinite(u.damage) ? u.damage : 0,
+      crits: typeof u.crits === "number" && Number.isFinite(u.crits) ? u.crits : 0,
+      misses: typeof u.misses === "number" && Number.isFinite(u.misses) ? u.misses : 0,
+    });
+  }
+  return out;
+}
+
+function normalizeRoundRecord(raw: unknown): CombatRoundRecord | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Partial<CombatRoundRecord>;
+  if (typeof r.round !== "number" || !Number.isFinite(r.round) || r.round < 1) return null;
+  const startedAt = typeof r.startedAt === "number" && Number.isFinite(r.startedAt) ? r.startedAt : Date.now();
+  const lastSeenAt = typeof r.lastSeenAt === "number" && Number.isFinite(r.lastSeenAt) ? r.lastSeenAt : startedAt;
+  return {
+    round: Math.round(r.round),
+    startedAt,
+    lastSeenAt,
+    durationSec:
+      typeof r.durationSec === "number" && Number.isFinite(r.durationSec)
+        ? Math.max(1, Math.round(r.durationSec))
+        : Math.max(1, Math.round((lastSeenAt - startedAt) / 1000)),
+    hudRemaining: typeof r.hudRemaining === "number" && Number.isFinite(r.hudRemaining) ? r.hudRemaining : null,
+    ...(typeof r.hudText === "string" && r.hudText ? { hudText: r.hudText } : {}),
+    archetypeSnapshot:
+      typeof r.archetypeSnapshot === "string" && r.archetypeSnapshot in GHOST_ARCHETYPES
+        ? r.archetypeSnapshot
+        : "unknown",
+    damageEventCount: typeof r.damageEventCount === "number" && Number.isFinite(r.damageEventCount) ? r.damageEventCount : 0,
+    totalDamage: typeof r.totalDamage === "number" && Number.isFinite(r.totalDamage) ? r.totalDamage : 0,
+    critCount: typeof r.critCount === "number" && Number.isFinite(r.critCount) ? r.critCount : 0,
+    missCount: typeof r.missCount === "number" && Number.isFinite(r.missCount) ? r.missCount : 0,
+    unitHits: normalizeUnitHits(r.unitHits),
   };
 }
 
@@ -167,6 +328,7 @@ export function normalizeCombatSessionFile(raw: unknown): CombatStatsSessionFile
       events.push({
         id: e.id,
         ts: typeof e.ts === "number" && Number.isFinite(e.ts) ? e.ts : Date.now(),
+        ...(typeof e.battleId === "string" && e.battleId ? { battleId: e.battleId } : {}),
         round: typeof e.round === "number" && Number.isFinite(e.round) ? e.round : 1,
         unitId: e.unitId,
         displayName: e.displayName,
@@ -194,6 +356,52 @@ export function normalizeCombatSessionFile(raw: unknown): CombatStatsSessionFile
       });
     }
   }
+  const battles: CombatBattleRecord[] = [];
+  if (Array.isArray(obj.battles)) {
+    for (const item of obj.battles) {
+      if (!item || typeof item !== "object") continue;
+      const b = item as Partial<CombatBattleRecord>;
+      if (typeof b.battleId !== "string" || !b.battleId) continue;
+      const rounds = Array.isArray(b.rounds)
+        ? b.rounds.map(normalizeRoundRecord).filter((r): r is CombatRoundRecord => r !== null)
+        : [];
+      const totalRounds =
+        typeof b.totalRounds === "number" && Number.isFinite(b.totalRounds) && b.totalRounds >= 1
+          ? Math.round(b.totalRounds)
+          : Math.max(1, rounds.length);
+      const startedAt = typeof b.startedAt === "number" && Number.isFinite(b.startedAt) ? b.startedAt : Date.now();
+      const endedAt = typeof b.endedAt === "number" && Number.isFinite(b.endedAt) ? b.endedAt : null;
+      battles.push({
+        battleId: b.battleId,
+        sessionId: typeof b.sessionId === "string" && b.sessionId ? b.sessionId : (obj.sessionId ?? ""),
+        kind: b.kind === "big" ? "big" : "small",
+        ...(typeof b.taskKey === "string" && b.taskKey ? { taskKey: b.taskKey } : {}),
+        taskRound: typeof b.taskRound === "number" && Number.isFinite(b.taskRound) ? b.taskRound : null,
+        ...(typeof b.mapId === "string" && b.mapId ? { mapId: b.mapId } : {}),
+        ...(typeof b.x === "number" && Number.isFinite(b.x) ? { x: b.x } : {}),
+        ...(typeof b.y === "number" && Number.isFinite(b.y) ? { y: b.y } : {}),
+        ...(typeof b.ghostTitle === "string" && b.ghostTitle ? { ghostTitle: b.ghostTitle } : {}),
+        ...(typeof b.ghostName === "string" && b.ghostName ? { ghostName: b.ghostName } : {}),
+        archetype:
+          typeof b.archetype === "string" && b.archetype in GHOST_ARCHETYPES
+            ? b.archetype
+            : "unknown",
+        startedAt,
+        endedAt,
+        durationSec:
+          typeof b.durationSec === "number" && Number.isFinite(b.durationSec)
+            ? Math.max(1, Math.round(b.durationSec))
+            : endedAt
+              ? Math.max(1, Math.round((endedAt - startedAt) / 1000))
+              : 1,
+        totalRounds,
+        roundBucket: totalRounds <= 1 ? "one_round" : "multi_round",
+        status: b.status === "completed" || b.status === "aborted" ? b.status : "in_progress",
+        rounds,
+        ...(b.simulated ? { simulated: true } : {}),
+      });
+    }
+  }
   return {
     version: 1,
     sessionId: typeof obj.sessionId === "string" && obj.sessionId ? obj.sessionId : createCombatSessionId(),
@@ -204,6 +412,7 @@ export function normalizeCombatSessionFile(raw: unknown): CombatStatsSessionFile
     rejectedCount: typeof obj.rejectedCount === "number" && Number.isFinite(obj.rejectedCount) ? obj.rejectedCount : 0,
     rejectReasons: obj.rejectReasons && typeof obj.rejectReasons === "object" ? { ...obj.rejectReasons } : {},
     events,
+    battles,
   };
 }
 
@@ -439,6 +648,549 @@ export function summarizeSessionUnits(session: CombatStatsSessionFile): OverlayU
   });
 }
 
+export interface ParsedCombatHudSnapshot {
+  inCombat: boolean;
+  remainingRounds: number | null;
+  explicitRound: number | null;
+  hasCommandMenu: boolean;
+  cleanText: string;
+}
+
+export function parseCombatHudSnapshot(rawText: string): ParsedCombatHudSnapshot {
+  const cleanText = rawText.normalize("NFKC").replace(/\s+/g, "");
+  if (!cleanText) {
+    return { inCombat: false, remainingRounds: null, explicitRound: null, hasCommandMenu: false, cleanText: "" };
+  }
+  const remMatch = cleanText.match(/剩余回[合含][:：]?(\d{1,3})/);
+  const rawRem = remMatch ? Number(remMatch[1]) : null;
+  const remainingRounds = rawRem !== null && rawRem >= 1 && rawRem <= 200 ? rawRem : null;
+
+  const expMatch = cleanText.match(/第(\d{1,3})回[合含]/);
+  const rawExp = expMatch ? Number(expMatch[1]) : null;
+  const explicitRound = rawExp !== null && rawExp >= 1 && rawExp <= 150 ? rawExp : null;
+
+  const hasCommandMenu =
+    /(人物|召唤兽)/.test(cleanText) && /(暂离|重置|取消|防御|物理攻击|法术|自动)/.test(cleanText);
+  const inCombat = Boolean(/剩余回[合含]/.test(cleanText) || explicitRound !== null || hasCommandMenu);
+  return { inCombat, remainingRounds, explicitRound, hasCommandMenu, cleanText };
+}
+
+export interface RoundObserveOutcome {
+  inCombat: boolean;
+  battleChanged: boolean;
+  activeBattle: CombatBattleRecord | null;
+  settledBattle: CombatBattleRecord | null;
+  journalEntries: CombatRoundJournalEntry[];
+}
+
+function makeRoundTaskKey(t: ActiveGhostTask): string {
+  return [t.kind, t.mapId, t.x, t.y].join("|");
+}
+
+function cloneBattle(b: CombatBattleRecord): CombatBattleRecord {
+  return {
+    ...b,
+    rounds: b.rounds.map((r) => ({
+      ...r,
+      unitHits: r.unitHits.map((u) => ({ ...u })),
+    })),
+  };
+}
+
+function makeJournalEntry(
+  phase: CombatRoundJournalEntry["phase"],
+  b: CombatBattleRecord,
+  r: CombatRoundRecord,
+  ts: number,
+): CombatRoundJournalEntry {
+  return {
+    ts,
+    phase,
+    sessionId: b.sessionId,
+    battleId: b.battleId,
+    kind: b.kind,
+    ...(b.taskKey ? { taskKey: b.taskKey } : {}),
+    taskRound: b.taskRound,
+    ...(b.mapId ? { mapId: b.mapId } : {}),
+    ...(typeof b.x === "number" ? { x: b.x } : {}),
+    ...(typeof b.y === "number" ? { y: b.y } : {}),
+    ...(b.ghostTitle ? { ghostTitle: b.ghostTitle } : {}),
+    ...(b.ghostName ? { ghostName: b.ghostName } : {}),
+    archetype: b.archetype,
+    round: r.round,
+    totalRounds: b.totalRounds,
+    roundBucket: b.totalRounds <= 1 ? "one_round" : "multi_round",
+    durationSec: r.durationSec,
+    hudRemaining: r.hudRemaining,
+    ...(r.hudText ? { hudText: r.hudText } : {}),
+    damageEventCount: r.damageEventCount,
+    totalDamage: r.totalDamage,
+    critCount: r.critCount,
+    missCount: r.missCount,
+    unitHits: r.unitHits.map((u) => ({ ...u })),
+  };
+}
+
+/**
+ * 战斗回合跟踪器：
+ * - 依据左上角战斗 HUD（剩余回合 / 第X回合 / 人物召唤兽指令栏）推进当前场次的回合状态；
+ * - 防 OCR 单帧数字抖动（步长 1 且当前回合已持续 >=2.5s 或连续两帧确认才跳回合）；
+ * - 每回合切换与战斗结束都会生成可立即落盘的 `CombatRoundJournalEntry`。
+ */
+export class CombatRoundTracker {
+  private sessionId: string;
+  private active: CombatBattleRecord | null = null;
+  private lastConfirmedRemaining: number | null = null;
+  private sawExplicitRound = false;
+  private pendingRemaining: { value: number; hits: number } | null = null;
+  private nonCombatStreak = 0;
+  private lastCombatSeenAt = 0;
+  private commandPhase: "command" | "animation" = "command";
+  private animationSinceAt = 0;
+  private completedByTaskKey = new Map<string, CombatBattleRecord>();
+  private completedByKind = new Map<GhostKind, CombatBattleRecord>();
+
+  constructor(sessionId = "") {
+    this.sessionId = sessionId;
+  }
+
+  setSessionId(sessionId: string): void {
+    this.sessionId = sessionId;
+  }
+
+  getActiveBattle(): CombatBattleRecord | null {
+    return this.active ? cloneBattle(this.active) : null;
+  }
+
+  private pickBindingTask(tasks: readonly ActiveGhostTask[]): ActiveGhostTask | null {
+    if (tasks.length === 0) return null;
+    if (this.active?.taskKey) {
+      const exact = tasks.find((t) => makeRoundTaskKey(t) === this.active!.taskKey);
+      if (exact) return exact;
+    }
+    return tasks.find((t) => t.kind === "small") ?? tasks[0];
+  }
+
+  syncTask(task: ActiveGhostTask): CombatBattleRecord | null {
+    if (!this.active) return null;
+    const key = makeRoundTaskKey(task);
+    this.active.kind = task.kind;
+    this.active.taskKey = key;
+    this.active.taskRound = task.round;
+    this.active.mapId = task.mapId;
+    this.active.x = task.x;
+    this.active.y = task.y;
+    if (task.ghostTitle) this.active.ghostTitle = task.ghostTitle;
+    if (task.ghostName) this.active.ghostName = task.ghostName;
+    if (task.archetype !== "unknown") {
+      this.active.archetype = task.archetype;
+      const cur = this.active.rounds[this.active.rounds.length - 1];
+      if (cur) cur.archetypeSnapshot = task.archetype;
+    }
+    return cloneBattle(this.active);
+  }
+
+  attachDamageEvent(ev: CombatDamageEvent): CombatBattleRecord | null {
+    if (!this.active) return null;
+    const targetRound = this.active.rounds.find((r) => r.round === ev.round) ?? this.active.rounds[this.active.rounds.length - 1];
+    if (!targetRound) return null;
+    targetRound.damageEventCount += 1;
+    if (ev.isMiss) {
+      targetRound.missCount += 1;
+    } else if (ev.damage > 0) {
+      targetRound.totalDamage += ev.damage;
+      if (ev.isCrit) targetRound.critCount += 1;
+    }
+    let unit = targetRound.unitHits.find((u) => u.unitId === ev.unitId);
+    if (!unit) {
+      unit = {
+        unitId: ev.unitId,
+        displayName: ev.displayName,
+        role: ev.role,
+        hits: 0,
+        damage: 0,
+        crits: 0,
+        misses: 0,
+      };
+      targetRound.unitHits.push(unit);
+    }
+    if (ev.isMiss) {
+      unit.misses += 1;
+    } else {
+      unit.hits += 1;
+      unit.damage += ev.damage;
+      if (ev.isCrit) unit.crits += 1;
+    }
+    return cloneBattle(this.active);
+  }
+
+  consumeCompletedBattleForTask(task: Pick<ActiveGhostTask, "kind" | "mapId" | "x" | "y" | "acceptedAt">, now = Date.now()): CombatBattleRecord | null {
+    const key = makeRoundTaskKey(task as ActiveGhostTask);
+    const byKey = this.completedByTaskKey.get(key);
+    if (byKey && now - (byKey.endedAt ?? byKey.startedAt) <= 180_000) {
+      this.completedByTaskKey.delete(key);
+      if (this.completedByKind.get(task.kind)?.battleId === byKey.battleId) {
+        this.completedByKind.delete(task.kind);
+      }
+      return byKey;
+    }
+    const byKind = this.completedByKind.get(task.kind);
+    if (byKind && now - (byKind.endedAt ?? byKind.startedAt) <= 180_000 && byKind.endedAt !== null && byKind.endedAt >= task.acceptedAt) {
+      this.completedByKind.delete(task.kind);
+      if (byKind.taskKey) this.completedByTaskKey.delete(byKind.taskKey);
+      return byKind;
+    }
+    return null;
+  }
+
+  private createRoundRecord(round: number, now: number, snap: ParsedCombatHudSnapshot, archetype: GhostArchetypeId): CombatRoundRecord {
+    return {
+      round,
+      startedAt: now,
+      lastSeenAt: now,
+      durationSec: 1,
+      hudRemaining: snap.remainingRounds,
+      ...(snap.cleanText ? { hudText: snap.cleanText.slice(0, 80) } : {}),
+      archetypeSnapshot: archetype,
+      damageEventCount: 0,
+      totalDamage: 0,
+      critCount: 0,
+      missCount: 0,
+      unitHits: [],
+    };
+  }
+
+  private closeCurrentRound(now: number, journal: CombatRoundJournalEntry[]): void {
+    if (!this.active) return;
+    const cur = this.active.rounds[this.active.rounds.length - 1];
+    if (!cur) return;
+    cur.lastSeenAt = now;
+    cur.durationSec = Math.max(1, Math.round((now - cur.startedAt) / 1000));
+    cur.archetypeSnapshot = this.active.archetype;
+    journal.push(makeJournalEntry("round_settled", this.active, cur, now));
+  }
+
+  private finalizeActive(status: "completed" | "aborted", now: number): { settled: CombatBattleRecord; journal: CombatRoundJournalEntry[] } | null {
+    if (!this.active) return null;
+    const journal: CombatRoundJournalEntry[] = [];
+    const endAt = Math.max(this.active.startedAt, Math.min(now, this.lastCombatSeenAt || now));
+    this.closeCurrentRound(endAt, journal);
+    this.active.endedAt = endAt;
+    this.active.durationSec = Math.max(1, Math.round((endAt - this.active.startedAt) / 1000));
+    const maxR = this.active.rounds[this.active.rounds.length - 1]?.round ?? this.active.totalRounds;
+    this.active.totalRounds = Math.max(1, maxR);
+    this.active.roundBucket = this.active.totalRounds <= 1 ? "one_round" : "multi_round";
+    this.active.status = status;
+    const finalRound = this.active.rounds[this.active.rounds.length - 1];
+    if (finalRound) {
+      journal.push(makeJournalEntry("battle_completed", this.active, finalRound, endAt));
+    }
+    const settled = cloneBattle(this.active);
+    if (settled.taskKey) this.completedByTaskKey.set(settled.taskKey, settled);
+    this.completedByKind.set(settled.kind, settled);
+    this.active = null;
+    this.lastConfirmedRemaining = null;
+    this.sawExplicitRound = false;
+    this.pendingRemaining = null;
+    this.nonCombatStreak = 0;
+    this.lastCombatSeenAt = 0;
+    this.commandPhase = "command";
+    this.animationSinceAt = 0;
+    return { settled, journal };
+  }
+
+  finalizeNow(reason: "task_settled" | "stopped" | "new_session", now = Date.now()): RoundObserveOutcome {
+    const res = this.finalizeActive(reason === "stopped" && !this.lastCombatSeenAt ? "aborted" : "completed", now);
+    if (!res) {
+      return { inCombat: false, battleChanged: false, activeBattle: null, settledBattle: null, journalEntries: [] };
+    }
+    return {
+      inCombat: false,
+      battleChanged: true,
+      activeBattle: null,
+      settledBattle: res.settled,
+      journalEntries: res.journal,
+    };
+  }
+
+  observeHud(input: { hudText: string; activeTasks: readonly ActiveGhostTask[]; now?: number }): RoundObserveOutcome {
+    const now = input.now ?? Date.now();
+    const snap = parseCombatHudSnapshot(input.hudText);
+    const journal: CombatRoundJournalEntry[] = [];
+
+    if (!snap.inCombat) {
+      if (!this.active) {
+        return { inCombat: false, battleChanged: false, activeBattle: null, settledBattle: null, journalEntries: [] };
+      }
+      this.nonCombatStreak += 1;
+      if (this.nonCombatStreak >= 2 && now - this.lastCombatSeenAt >= 1800) {
+        const res = this.finalizeActive("completed", now);
+        if (res) {
+          return {
+            inCombat: false,
+            battleChanged: true,
+            activeBattle: null,
+            settledBattle: res.settled,
+            journalEntries: res.journal,
+          };
+        }
+      }
+      return {
+        inCombat: true,
+        battleChanged: false,
+        activeBattle: cloneBattle(this.active),
+        settledBattle: null,
+        journalEntries: [],
+      };
+    }
+
+    this.nonCombatStreak = 0;
+    this.lastCombatSeenAt = now;
+    const bound = this.pickBindingTask(input.activeTasks);
+
+    if (!this.active) {
+      const initRound = snap.explicitRound !== null && snap.explicitRound <= 10 ? snap.explicitRound : 1;
+      if (snap.explicitRound !== null) this.sawExplicitRound = true;
+      this.lastConfirmedRemaining = snap.remainingRounds;
+      this.pendingRemaining = null;
+      this.commandPhase = snap.hasCommandMenu ? "command" : "animation";
+      this.animationSinceAt = snap.hasCommandMenu ? 0 : now;
+
+      const archetype: GhostArchetypeId = bound?.archetype ?? "unknown";
+      const firstRoundRec = this.createRoundRecord(initRound, now, snap, archetype);
+      this.active = {
+        battleId: `bt_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        sessionId: this.sessionId,
+        kind: bound?.kind ?? "small",
+        ...(bound ? { taskKey: makeRoundTaskKey(bound) } : {}),
+        taskRound: bound?.round ?? null,
+        ...(bound ? { mapId: bound.mapId, x: bound.x, y: bound.y } : {}),
+        ...(bound?.ghostTitle ? { ghostTitle: bound.ghostTitle } : {}),
+        ...(bound?.ghostName ? { ghostName: bound.ghostName } : {}),
+        archetype,
+        startedAt: now,
+        endedAt: null,
+        durationSec: 1,
+        totalRounds: initRound,
+        roundBucket: initRound <= 1 ? "one_round" : "multi_round",
+        status: "in_progress",
+        rounds: [firstRoundRec],
+      };
+      journal.push(makeJournalEntry("round_started", this.active, firstRoundRec, now));
+      return {
+        inCombat: true,
+        battleChanged: true,
+        activeBattle: cloneBattle(this.active),
+        settledBattle: null,
+        journalEntries: journal,
+      };
+    }
+
+    // 同步任务名号与主怪造型
+    if (bound) {
+      if (!this.active.taskKey) {
+        this.active.kind = bound.kind;
+        this.active.taskKey = makeRoundTaskKey(bound);
+        this.active.taskRound = bound.round;
+        this.active.mapId = bound.mapId;
+        this.active.x = bound.x;
+        this.active.y = bound.y;
+      }
+      if (this.active.taskKey === makeRoundTaskKey(bound)) {
+        if (bound.ghostTitle) this.active.ghostTitle = bound.ghostTitle;
+        if (bound.ghostName) this.active.ghostName = bound.ghostName;
+        if (bound.archetype !== "unknown") this.active.archetype = bound.archetype;
+      }
+    }
+
+    const curRoundRec = this.active.rounds[this.active.rounds.length - 1];
+    const curRound = curRoundRec.round;
+    let nextRound: number | null = null;
+
+    if (snap.explicitRound !== null) {
+      this.sawExplicitRound = true;
+      if (snap.explicitRound > curRound && snap.explicitRound - curRound <= 3) {
+        nextRound = snap.explicitRound;
+      }
+    } else if (snap.remainingRounds !== null) {
+      if (this.lastConfirmedRemaining === null) {
+        this.lastConfirmedRemaining = snap.remainingRounds;
+        curRoundRec.hudRemaining = snap.remainingRounds;
+      } else {
+        const delta = this.lastConfirmedRemaining - snap.remainingRounds;
+        if (delta === 0) {
+          this.pendingRemaining = null;
+        } else if (delta >= 1 && delta <= 8) {
+          const roundElapsed = now - curRoundRec.startedAt;
+          const samePending = this.pendingRemaining?.value === snap.remainingRounds;
+          const hits = samePending ? this.pendingRemaining!.hits + 1 : 1;
+          if ((delta === 1 && roundElapsed >= 2500) || hits >= 2) {
+            nextRound = curRound + delta;
+            this.lastConfirmedRemaining = snap.remainingRounds;
+            this.pendingRemaining = null;
+          } else {
+            this.pendingRemaining = { value: snap.remainingRounds, hits };
+          }
+        } else {
+          this.pendingRemaining = null;
+        }
+      }
+    } else if (this.lastConfirmedRemaining === null && !this.sawExplicitRound) {
+      if (!snap.hasCommandMenu) {
+        if (this.commandPhase === "command") {
+          this.commandPhase = "animation";
+          this.animationSinceAt = now;
+        }
+      } else if (this.commandPhase === "animation") {
+        const animDur = now - this.animationSinceAt;
+        const roundElapsed = now - curRoundRec.startedAt;
+        this.commandPhase = "command";
+        this.animationSinceAt = 0;
+        if (animDur >= 3500 && roundElapsed >= 5000) {
+          nextRound = curRound + 1;
+        }
+      }
+    }
+
+    let battleChanged = false;
+    if (nextRound !== null && nextRound > curRound) {
+      this.closeCurrentRound(now, journal);
+      const newRec = this.createRoundRecord(nextRound, now, snap, this.active.archetype);
+      this.active.rounds.push(newRec);
+      this.active.totalRounds = nextRound;
+      this.active.roundBucket = nextRound <= 1 ? "one_round" : "multi_round";
+      this.active.durationSec = Math.max(1, Math.round((now - this.active.startedAt) / 1000));
+      journal.push(makeJournalEntry("round_started", this.active, newRec, now));
+      battleChanged = true;
+    } else {
+      curRoundRec.lastSeenAt = now;
+      curRoundRec.durationSec = Math.max(1, Math.round((now - curRoundRec.startedAt) / 1000));
+      curRoundRec.archetypeSnapshot = this.active.archetype;
+      if (snap.cleanText && !curRoundRec.hudText) curRoundRec.hudText = snap.cleanText.slice(0, 80);
+      this.active.durationSec = Math.max(1, Math.round((now - this.active.startedAt) / 1000));
+    }
+
+    return {
+      inCombat: true,
+      battleChanged,
+      activeBattle: cloneBattle(this.active),
+      settledBattle: null,
+      journalEntries: journal,
+    };
+  }
+}
+
+export function upsertBattleInSession(
+  session: CombatStatsSessionFile,
+  battle: CombatBattleRecord,
+): CombatStatsSessionFile {
+  const idx = session.battles.findIndex((b) => b.battleId === battle.battleId);
+  const nextBattles =
+    idx >= 0
+      ? session.battles.map((b, i) => (i === idx ? battle : b))
+      : [...session.battles, battle];
+  const ghostCount = Math.max(session.ghostCount, nextBattles.filter((b) => b.status === "completed").length);
+  return {
+    ...session,
+    ghostCount,
+    battles: nextBattles,
+  };
+}
+
+export function summarizeBattleRounds(session: CombatStatsSessionFile): RoundStatsSummary {
+  const counted = session.battles.filter((b) => b.rounds.length > 0 || b.totalRounds >= 1);
+  const active = [...counted].reverse().find((b) => b.status === "in_progress") ?? null;
+  // 统计口径：已结束的场次全部计入；进行中场次仅在尚未有任何完成场次或已打满多回合时纳入直观展示
+  const settled = counted.filter((b) => b.status === "completed");
+  const base = settled.length > 0 ? settled : counted;
+
+  let oneRoundBattles = 0;
+  let multiRoundBattles = 0;
+  let totalRoundsPlayed = 0;
+  let maxRounds = 0;
+  let roundDurSum = 0;
+  let roundDurCnt = 0;
+
+  const archMap = new Map<
+    string,
+    { archetype: GhostArchetypeId; kind: GhostKind; rounds: number[]; durations: number[] }
+  >();
+
+  for (const b of base) {
+    const r = Math.max(1, b.totalRounds);
+    totalRoundsPlayed += r;
+    if (r > maxRounds) maxRounds = r;
+    if (r === 1) oneRoundBattles += 1;
+    else multiRoundBattles += 1;
+
+    for (const rr of b.rounds) {
+      if (rr.durationSec > 0) {
+        roundDurSum += rr.durationSec;
+        roundDurCnt += 1;
+      }
+    }
+
+    const bucketKey = `${b.kind}:${b.archetype}`;
+    const bucket = archMap.get(bucketKey) ?? {
+      archetype: b.archetype,
+      kind: b.kind,
+      rounds: [],
+      durations: [],
+    };
+    bucket.rounds.push(r);
+    bucket.durations.push(Math.max(1, b.durationSec));
+    archMap.set(bucketKey, bucket);
+  }
+
+  const totalBattles = base.length;
+  const byArchetype: ArchetypeRoundSummary[] = [...archMap.values()]
+    .map((item) => {
+      const battleCount = item.rounds.length;
+      const oneRoundCount = item.rounds.filter((x) => x === 1).length;
+      const multiRoundCount = battleCount - oneRoundCount;
+      const oneRoundRatePct = battleCount > 0 ? Math.round((oneRoundCount / battleCount) * 100) : 0;
+      const avgRounds =
+        battleCount > 0 ? Math.round((item.rounds.reduce((a, b) => a + b, 0) / battleCount) * 10) / 10 : 0;
+      const classification: ArchetypeRoundSummary["classification"] =
+        oneRoundRatePct >= 80 && avgRounds <= 1.2
+          ? "one_round"
+          : multiRoundCount > oneRoundCount || avgRounds >= 1.6
+            ? "multi_round"
+            : "mixed";
+      return {
+        archetype: item.archetype,
+        name: GHOST_ARCHETYPES[item.archetype]?.name ?? "未识别",
+        kind: item.kind,
+        battleCount,
+        oneRoundCount,
+        multiRoundCount,
+        oneRoundRatePct,
+        avgRounds,
+        minRounds: Math.min(...item.rounds),
+        maxRounds: Math.max(...item.rounds),
+        avgDurationSec: Math.round(item.durations.reduce((a, b) => a + b, 0) / battleCount),
+        classification,
+      };
+    })
+    .sort((a, b) => b.avgRounds - a.avgRounds || b.battleCount - a.battleCount);
+
+  return {
+    totalBattles,
+    oneRoundBattles,
+    multiRoundBattles,
+    oneRoundRatePct: totalBattles > 0 ? Math.round((oneRoundBattles / totalBattles) * 100) : 0,
+    avgRounds: totalBattles > 0 ? Math.round((totalRoundsPlayed / totalBattles) * 10) / 10 : 0,
+    maxRounds,
+    totalRoundsPlayed,
+    avgRoundDurationSec: roundDurCnt > 0 ? Math.round(roundDurSum / roundDurCnt) : 0,
+    activeBattleRound: active ? active.totalRounds : null,
+    activeBattleArchetypeName: active ? (GHOST_ARCHETYPES[active.archetype]?.name ?? "未识别") : null,
+    byArchetype,
+    oneRoundMonsters: byArchetype.filter((a) => a.classification === "one_round"),
+    multiRoundMonsters: byArchetype.filter((a) => a.multiRoundCount > 0),
+  };
+}
+
 export function buildOverlayCombatStatsSummary(
   session: CombatStatsSessionFile,
   enabled: boolean,
@@ -450,6 +1202,7 @@ export function buildOverlayCombatStatsSummary(
     totalEvents: session.events.length,
     rejectedCount: session.rejectedCount,
     units: summarizeSessionUnits(session),
+    rounds: summarizeBattleRounds(session),
   };
 }
 
@@ -633,4 +1386,69 @@ export function generateDemoCombatEvents(
   }
 
   return out;
+}
+
+/** 生成一组一回合与多回合对照的模拟战斗回合记录，供「一回合 vs 多回合」视图与阶段落盘预览 */
+export function generateDemoCombatBattles(sessionId: string): CombatBattleRecord[] {
+  const now = Date.now();
+  const specs: {
+    arch: GhostArchetypeId;
+    kind: GhostKind;
+    mapId: ZhuaguiMapId;
+    rounds: number;
+    secPerRound: number;
+  }[] = [
+    { arch: "niutou", kind: "small", mapId: "zz", rounds: 1, secPerRound: 9 },
+    { arch: "mamian", kind: "small", mapId: "al", rounds: 1, secPerRound: 10 },
+    { arch: "yegui", kind: "small", mapId: "jw", rounds: 1, secPerRound: 8 },
+    { arch: "jiangshi", kind: "small", mapId: "csjw", rounds: 2, secPerRound: 10 },
+    { arch: "jiangshi", kind: "small", mapId: "pt", rounds: 3, secPerRound: 11 },
+    { arch: "niutou", kind: "small", mapId: "jy", rounds: 1, secPerRound: 9 },
+    { arch: "mamian", kind: "small", mapId: "qls", rounds: 2, secPerRound: 10 },
+    { arch: "xixuegui", kind: "big", mapId: "dm3", rounds: 2, secPerRound: 11 },
+    { arch: "xixuegui", kind: "big", mapId: "tg", rounds: 3, secPerRound: 11 },
+    { arch: "yanmoshen", kind: "big", mapId: "bjlz", rounds: 2, secPerRound: 10 },
+  ];
+
+  return specs.map((s, idx) => {
+    const end = now - (specs.length - idx) * 45_000;
+    const start = end - s.rounds * s.secPerRound * 1000;
+    const rounds: CombatRoundRecord[] = [];
+    for (let r = 1; r <= s.rounds; r += 1) {
+      const rStart = start + (r - 1) * s.secPerRound * 1000;
+      const rEnd = rStart + s.secPerRound * 1000;
+      rounds.push({
+        round: r,
+        startedAt: rStart,
+        lastSeenAt: rEnd,
+        durationSec: s.secPerRound,
+        hudRemaining: 100 - r,
+        hudText: `剩余回合:${100 - r} 人物 召唤兽`,
+        archetypeSnapshot: s.arch,
+        damageEventCount: 5,
+        totalDamage: 14500 + ((idx + r) % 4) * 1800,
+        critCount: (idx + r) % 3,
+        missCount: s.arch === "kulou" ? 1 : 0,
+        unitHits: [],
+      });
+    }
+    return {
+      battleId: `sim_bt_${now}_${idx + 1}`,
+      sessionId,
+      kind: s.kind,
+      taskRound: (idx % 10) + 1,
+      mapId: s.mapId,
+      x: 40 + idx * 11,
+      y: 35 + idx * 7,
+      archetype: s.arch,
+      startedAt: start,
+      endedAt: end,
+      durationSec: s.rounds * s.secPerRound,
+      totalRounds: s.rounds,
+      roundBucket: s.rounds <= 1 ? "one_round" : "multi_round",
+      status: "completed",
+      rounds,
+      simulated: true,
+    };
+  });
 }

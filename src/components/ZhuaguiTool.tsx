@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MODEL_CATALOG, getPreferredGpu } from "../modelCatalog";
 import { cixin, zhuagui, type CixinCaptureSource } from "../storage";
 import {
   ObsWsClient,
@@ -8,7 +7,7 @@ import {
   type ObsConfig,
   type ObsSceneItem,
 } from "./obsClient";
-import { Modal, Stat, useUi } from "./ui";
+import { Modal, SegmentedControl, Stat, useUi, type SegOption } from "./ui";
 import {
   BIG_GHOST_MAPS,
   GHOST_ARCHETYPES,
@@ -26,7 +25,7 @@ import {
 } from "./zhuaguiData";
 import { ZhuaguiMapCanvas } from "./ZhuaguiMapCanvas";
 import { ZhuaguiDamageChart } from "./ZhuaguiDamageChart";
-import { summarizeSessionUnits } from "./zhuaguiCombatSession";
+import { summarizeBattleRounds, summarizeSessionUnits } from "./zhuaguiCombatSession";
 import type { OcrPreprocessConfig } from "./zhuaguiOcr";
 import { validPanel } from "./zhuaguiPanel";
 import { formatDuration } from "./zhuaguiSync";
@@ -34,13 +33,19 @@ import { useZhuagui } from "./ZhuaguiProvider";
 
 const MOON_OPTIONS: ZhuaguiMapId[] = ["dm3", "tg", "jw", "nwsj", "bjlz", "hd1", "qls", "hgs"];
 
+type ZhuaguiViewTab = "live" | "analytics";
+const VIEW_TAB_OPTIONS: SegOption<ZhuaguiViewTab>[] = [
+  { key: "live", label: "实时抓鬼" },
+  { key: "analytics", label: "数据分析" },
+];
+
 export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: () => void }) {
   const { toast } = useUi();
   const zg = useZhuagui();
 
+  const [viewTab, setViewTab] = useState<ZhuaguiViewTab>("live");
   const [moonOpen, setMoonOpen] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
-  const [combatOpen, setCombatOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [boxSelectOpen, setBoxSelectOpen] = useState(false);
   const [boxSnapshot, setBoxSnapshot] = useState<string | null>(null);
@@ -58,7 +63,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
   const [obsScenes, setObsScenes] = useState<ObsSceneItem[]>([]);
   const [obsConnecting, setObsConnecting] = useState(false);
 
-  // 手动录入表单（不提供“开眼”选项）
+  // 手动录入表单
   const [formKind, setFormKind] = useState<GhostKind>("small");
   const [formMapId, setFormMapId] = useState<ZhuaguiMapId>("al");
   const [formX, setFormX] = useState("38");
@@ -147,15 +152,6 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
     return zg.logEntries.filter((e) => e.kind === logFilter);
   }, [zg.logEntries, logFilter]);
 
-  const preferredGpu = useMemo(() => getPreferredGpu(zg.hardwareInfo), [zg.hardwareInfo]);
-  const currentOcrModel = useMemo(
-    () => MODEL_CATALOG.find((m) => m.id === zg.prefs.ocrModelId)?.name ?? zg.prefs.ocrModelId,
-    [zg.prefs.ocrModelId],
-  );
-  const currentVisionModel = useMemo(
-    () => MODEL_CATALOG.find((m) => m.id === zg.prefs.visionModelId)?.name ?? zg.prefs.visionModelId,
-    [zg.prefs.visionModelId],
-  );
   const combatSlotList = useMemo(
     () =>
       Object.values(zg.combatProfiles.slots).sort((a, b) =>
@@ -168,39 +164,35 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
     () => summarizeSessionUnits(viewedCombatSession),
     [viewedCombatSession],
   );
+  const viewedRoundStats = useMemo(
+    () => summarizeBattleRounds(viewedCombatSession),
+    [viewedCombatSession],
+  );
 
   const formMapOptions = formKind === "small" ? SMALL_GHOST_MAPS : BIG_GHOST_MAPS;
   const formArchOptions = useMemo(() => getArchetypesForKind(formKind, true), [formKind]);
 
   return (
     <div className="zg-root" data-tauri-drag-region="false">
-      {/* 精简顶部主工具栏 */}
+      {/* 精简顶部主工具栏：模式切换 + 核心实时动作 */}
       <div className="zg-toolbar">
+        <SegmentedControl
+          value={viewTab}
+          onChange={setViewTab}
+          options={VIEW_TAB_OPTIONS}
+          layoutId="zhuagui-view-tab"
+        />
         <button type="button" className={`btn ${zg.overlayOpen ? "primary" : ""}`} onClick={() => void zg.toggleOverlay()}>
           {zg.overlayOpen ? "关闭悬浮窗" : "开启悬浮窗"}
         </button>
         <button type="button" className={`btn ${zg.sharing ? "primary" : ""}`} onClick={() => void handleOpenSharePicker()}>
           {zg.sharing ? "停止实时共享" : "实时共享"}
         </button>
-        <button type="button" className={`btn ${zg.watching ? "primary" : ""}`} onClick={() => void zg.toggleWatchDirs()}>
-          {zg.watching ? "停止目录监听" : "目录监听"}
-        </button>
         <button type="button" className="btn" onClick={() => setMoonOpen(true)}>
           月光定点
         </button>
-        <button
-          type="button"
-          className={`btn ${zg.prefs.combatStatsEnabled ? "primary" : ""}`}
-          onClick={() => void zg.toggleCombatStats()}
-          title="开启后悬浮窗底部出现粘连伤害统计面板并按阶段落盘"
-        >
-          {zg.prefs.combatStatsEnabled ? "伤害统计：开" : "伤害统计"}
-        </button>
-        <button type="button" className="btn" onClick={() => setCombatOpen(true)}>
-          伤害追溯
-        </button>
         <button type="button" className="btn" onClick={() => setDiagOpen(true)}>
-          识别诊断
+          识别设置
         </button>
         <span className="zg-status-line">{zg.statusText}</span>
       </div>
@@ -260,314 +252,687 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
         </div>
       )}
 
-      {/* 主体两栏 */}
-      <div className="zg-grid">
-        {/* 左栏：当前任务地图 + 可折叠手动录入 */}
-        <div className="zg-col">
-          <div className="card zg-panel">
-            <div className="zg-panel-head">
-              <h3>当前任务</h3>
-              {zg.ranked.length === 2 && (
-                <span className="zg-rec-inline">
-                  推荐先抓：{zg.ranked[0].task.kind === "small" ? "小鬼" : "大鬼"}（{zg.ranked[0].reason}）
-                </span>
+      {viewTab === "live" ? (
+        /* ================= Tab 1: 实时抓鬼（仅保留日常抓鬼核心操作） ================= */
+        <div className="zg-grid">
+          <div className="zg-col">
+            <div className="card zg-panel">
+              <div className="zg-panel-head">
+                <h3>当前任务</h3>
+                {zg.ranked.length === 2 && (
+                  <span className="zg-rec-inline">
+                    推荐先抓：{zg.ranked[0].task.kind === "small" ? "小鬼" : "大鬼"}（{zg.ranked[0].reason}）
+                  </span>
+                )}
+              </div>
+
+              {zg.ranked.length === 0 ? (
+                <div className="zg-empty">
+                  暂无进行中的抓鬼任务。可开启实时共享、Ctrl+V 粘贴截图，或在下方手动录入。
+                </div>
+              ) : (
+                <div className="zg-task-stack">
+                  {zg.ranked.map(({ task, rank, reason }) => {
+                    const map = ZHUAGUI_MAPS[task.mapId];
+                    const arch = GHOST_ARCHETYPES[task.archetype];
+                    const lore = getGhostLore(task.ghostName, task.kind);
+                    const tendency =
+                      task.archetype === "unknown" ? computeNameArchetypeTendency(zg.logEntries, task.ghostName) : null;
+                    return (
+                      <div key={task.kind} className={`zg-task-card ${rank === 1 ? "is-top" : ""}`}>
+                        <div className="zg-task-head">
+                          <span>
+                            <b>
+                              {rank === 1 ? "① 推荐先抓" : "② 其次前往"} · {task.kind === "small" ? "小鬼" : "大鬼"}
+                              {task.round !== null ? ` · 第${task.round}环` : ""}
+                            </b>{" "}
+                            {map.name} ({task.x}, {task.y})
+                            {task.ghostTitle && <span className="zg-ghost-title-pill">{task.ghostTitle}</span>}
+                          </span>
+                          <span className={`zg-badge ${task.coordRefined ? "exact" : "range"}`}>
+                            {task.coordRefined ? "点位" : "±50 范围"}
+                          </span>
+                        </div>
+
+                        <ZhuaguiMapCanvas
+                          map={map}
+                          x={task.x}
+                          y={task.y}
+                          mode={task.coordRefined ? "pin" : "range"}
+                          maxHeight={340}
+                        />
+
+                        <div className="zg-chip-group">
+                          {getQuickPickArchetypes(task.kind).map((g) => (
+                            <button
+                              key={g.id}
+                              type="button"
+                              className={`zg-chip ${task.archetype === g.id ? "on" : ""}`}
+                              onClick={() => zg.setGhostArchetype(task.kind, g.id)}
+                            >
+                              {g.name}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="zg-task-meta">
+                          <span className={`zg-arch-tag tone-${arch.tone}`}>{arch.short}</span>
+                          <span>
+                            {task.archetype !== "unknown"
+                              ? arch.strategy
+                              : lore
+                                ? `${lore.origin}：${lore.summary}`
+                                : arch.strategy}
+                          </span>
+                        </div>
+                        {lore && task.archetype !== "unknown" && (
+                          <div className="muted small">
+                            目标名号：<b className="zg-ghost-title-inline">{task.ghostTitle ?? lore.name}</b>（{lore.origin}）
+                          </div>
+                        )}
+                        {tendency && (
+                          <div className="muted small">
+                            历史经验倾向：「{task.ghostName}」近 {tendency.samples} 次中 {tendency.pct}% 为{" "}
+                            <b>{GHOST_ARCHETYPES[tendency.archetype].name}</b>
+                          </div>
+                        )}
+
+                        <div className="zg-task-foot">
+                          <span className="muted">
+                            {getCoordAdvice(task)} · {reason}
+                          </span>
+                          <div className="zg-task-btns">
+                            {zhuagui.available && (
+                              <button
+                                type="button"
+                                className="btn sm"
+                                disabled={zg.combatBusy || !zg.hasLastFullFrame}
+                                onClick={() => void zg.recognizeCombatBossManual()}
+                                title="从当前战斗画面辨认主怪造型（本地 ONNX + AI 学习）"
+                              >
+                                {zg.combatBusy ? "识怪中…" : "识主怪"}
+                              </button>
+                            )}
+                            <button type="button" className="btn sm primary" onClick={() => zg.markDone(task.kind)}>
+                              ✓ 已抓
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
 
-            {zg.ranked.length === 0 ? (
-              <div className="zg-empty">
-                暂无进行中的抓鬼任务。可开启实时共享、Ctrl+V 粘贴截图，或在下方手动录入。
+            <div className="card zg-panel">
+              <div className="zg-panel-head">
+                <h3>手动录入 / 修正</h3>
+                <button type="button" className="btn sm" onClick={() => setManualOpen((v) => !v)}>
+                  {manualOpen ? "收起" : "展开"}
+                </button>
               </div>
-            ) : (
-              <div className="zg-task-stack">
-                {zg.ranked.map(({ task, rank, reason }) => {
-                  const map = ZHUAGUI_MAPS[task.mapId];
-                  const arch = GHOST_ARCHETYPES[task.archetype];
-                  const lore = getGhostLore(task.ghostName, task.kind);
-                  const tendency =
-                    task.archetype === "unknown" ? computeNameArchetypeTendency(zg.logEntries, task.ghostName) : null;
-                  return (
-                    <div key={task.kind} className={`zg-task-card ${rank === 1 ? "is-top" : ""}`}>
-                      <div className="zg-task-head">
-                        <span>
-                          <b>
-                            {rank === 1 ? "① 推荐先抓" : "② 其次前往"} · {task.kind === "small" ? "小鬼" : "大鬼"}
-                            {task.round !== null ? ` · 第${task.round}环` : ""}
-                          </b>{" "}
-                          {map.name} ({task.x}, {task.y})
-                          {task.ghostTitle && <span className="zg-ghost-title-pill">{task.ghostTitle}</span>}
-                        </span>
-                        <span className={`zg-badge ${task.coordRefined ? "exact" : "range"}`}>
-                          {task.coordRefined ? "点位" : "±50 范围"}
-                        </span>
-                      </div>
-
-                      <ZhuaguiMapCanvas
-                        map={map}
-                        x={task.x}
-                        y={task.y}
-                        mode={task.coordRefined ? "pin" : "range"}
-                        maxHeight={340}
-                      />
-
-                      {/* 快捷主怪点选：覆盖小鬼/变异/大鬼 */}
-                      <div className="zg-chip-group">
-                        {getQuickPickArchetypes(task.kind).map((g) => (
-                          <button
-                            key={g.id}
-                            type="button"
-                            className={`zg-chip ${task.archetype === g.id ? "on" : ""}`}
-                            onClick={() => zg.setGhostArchetype(task.kind, g.id)}
-                          >
-                            {g.name}
-                          </button>
+              {manualOpen && (
+                <>
+                  <div className="zg-form">
+                    <label>
+                      类型
+                      <select
+                        value={formKind}
+                        onChange={(e) => {
+                          const nextKind = e.target.value as GhostKind;
+                          setFormKind(nextKind);
+                          const opts = nextKind === "small" ? SMALL_GHOST_MAPS : BIG_GHOST_MAPS;
+                          if (!opts.some((m) => m.id === formMapId)) setFormMapId(opts[0].id);
+                          setFormArch("unknown");
+                        }}
+                      >
+                        <option value="small">小鬼（钟馗）</option>
+                        <option value="big">大鬼（黑无常）</option>
+                      </select>
+                    </label>
+                    <label>
+                      地图
+                      <select value={formMapId} onChange={(e) => setFormMapId(e.target.value as ZhuaguiMapId)}>
+                        {formMapOptions.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
                         ))}
-                      </div>
-
-                      <div className="zg-task-meta">
-                        <span className={`zg-arch-tag tone-${arch.tone}`}>{arch.short}</span>
-                        <span>
-                          {task.archetype !== "unknown"
-                            ? arch.strategy
-                            : lore
-                              ? `${lore.origin}：${lore.summary}`
-                              : arch.strategy}
-                        </span>
-                      </div>
-                      {lore && task.archetype !== "unknown" && (
-                        <div className="muted small">
-                          目标名号：<b className="zg-ghost-title-inline">{task.ghostTitle ?? lore.name}</b>（{lore.origin}）
-                        </div>
-                      )}
-                      {tendency && (
-                        <div className="muted small">
-                          历史经验倾向：「{task.ghostName}」近 {tendency.samples} 次中 {tendency.pct}% 为{" "}
-                          <b>{GHOST_ARCHETYPES[tendency.archetype].name}</b>
-                        </div>
-                      )}
-
-                      <div className="zg-task-foot">
-                        <span className="muted">
-                          {getCoordAdvice(task)} · {reason}
-                        </span>
-                        <div className="zg-task-btns">
-                          {zhuagui.available && (
-                            <button
-                              type="button"
-                              className="btn sm"
-                              disabled={zg.combatBusy || !zg.hasLastFullFrame}
-                              onClick={() => void zg.recognizeCombatBossManual()}
-                              title="从当前战斗画面辨认主怪造型（本地 ONNX + AI 学习）"
-                            >
-                              {zg.combatBusy ? "识怪中…" : "识主怪"}
-                            </button>
-                          )}
-                          <button type="button" className="btn sm primary" onClick={() => zg.markDone(task.kind)}>
-                            ✓ 已抓
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                        {ZHUAGUI_MAP_LIST.filter((m) => !formMapOptions.some((o) => o.id === m.id)).map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      X
+                      <input type="number" min={0} max={640} value={formX} onChange={(e) => setFormX(e.target.value)} />
+                    </label>
+                    <label>
+                      Y
+                      <input type="number" min={0} max={360} value={formY} onChange={(e) => setFormY(e.target.value)} />
+                    </label>
+                    <label>
+                      环数
+                      <input type="number" min={1} max={10} value={formRound} onChange={(e) => setFormRound(e.target.value)} />
+                    </label>
+                    <label>
+                      主怪
+                      <select value={formArch} onChange={(e) => setFormArch(e.target.value as GhostArchetypeId)}>
+                        {formArchOptions.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name}（{g.trait}）
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <div className="zg-form-actions">
+                    <button type="button" className="btn primary" onClick={handleApplyManual}>
+                      写入当前任务
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
 
-          <div className="card zg-panel">
-            <div className="zg-panel-head">
-              <h3>手动录入 / 修正</h3>
-              <button type="button" className="btn sm" onClick={() => setManualOpen((v) => !v)}>
-                {manualOpen ? "收起" : "展开"}
-              </button>
+          <div className="zg-col">
+            <div className="zg-stats-row">
+              <Stat label="近 1 小时" value={`${zg.stats.hourCount}`} sub="完成只数" />
+              <Stat
+                label="一回合率"
+                value={zg.roundStats.totalBattles > 0 ? `${zg.roundStats.oneRoundRatePct}%` : "-"}
+                sub={
+                  zg.roundStats.totalBattles > 0
+                    ? `${zg.roundStats.oneRoundBattles}/${zg.roundStats.totalBattles} 场`
+                    : "进战自动统计"
+                }
+              />
+              <Stat label="平均耗时" value={formatDuration(zg.stats.avgDurationSec)} sub="单只均值" />
+              <Stat label="累计抓鬼" value={`${zg.stats.total}`} sub={`小 ${zg.stats.smallCount} / 大 ${zg.stats.bigCount}`} />
             </div>
-            {manualOpen && (
-              <>
-                <div className="zg-form">
-                  <label>
-                    类型
-                    <select
-                      value={formKind}
-                      onChange={(e) => {
-                        const nextKind = e.target.value as GhostKind;
-                        setFormKind(nextKind);
-                        const opts = nextKind === "small" ? SMALL_GHOST_MAPS : BIG_GHOST_MAPS;
-                        if (!opts.some((m) => m.id === formMapId)) setFormMapId(opts[0].id);
-                        setFormArch("unknown");
-                      }}
-                    >
-                      <option value="small">小鬼（钟馗）</option>
-                      <option value="big">大鬼（黑无常）</option>
-                    </select>
-                  </label>
-                  <label>
-                    地图
-                    <select value={formMapId} onChange={(e) => setFormMapId(e.target.value as ZhuaguiMapId)}>
-                      {formMapOptions.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                      {ZHUAGUI_MAP_LIST.filter((m) => !formMapOptions.some((o) => o.id === m.id)).map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    X
-                    <input type="number" min={0} max={640} value={formX} onChange={(e) => setFormX(e.target.value)} />
-                  </label>
-                  <label>
-                    Y
-                    <input type="number" min={0} max={360} value={formY} onChange={(e) => setFormY(e.target.value)} />
-                  </label>
-                  <label>
-                    环数
-                    <input type="number" min={1} max={10} value={formRound} onChange={(e) => setFormRound(e.target.value)} />
-                  </label>
-                  <label>
-                    主怪
-                    <select value={formArch} onChange={(e) => setFormArch(e.target.value as GhostArchetypeId)}>
-                      {formArchOptions.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.name}（{g.trait}）
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+
+            <div className="card zg-panel">
+              <div className="zg-panel-head">
+                <h3>本阶段回合简报</h3>
+                <button type="button" className="btn sm" onClick={() => setViewTab("analytics")}>
+                  查看数据分析 →
+                </button>
+              </div>
+              {zg.roundStats.activeBattleRound !== null && (
+                <div className="small">
+                  正在战斗：第 <b>{zg.roundStats.activeBattleRound}</b> 回合
+                  {zg.roundStats.activeBattleArchetypeName ? ` · ${zg.roundStats.activeBattleArchetypeName}` : ""}
                 </div>
-                <div className="zg-form-actions">
-                  <span className="muted small">同图同环且新坐标落在 ±50 内时自动切换为精确点位。</span>
-                  <button type="button" className="btn primary" onClick={handleApplyManual}>
-                    更新任务
-                  </button>
+              )}
+              {zg.roundStats.totalBattles === 0 ? (
+                <div className="muted small">开启「实时共享」进入战斗后，每回合自动落盘并在次栏归纳一回合/多回合怪物。</div>
+              ) : (
+                <div className="zg-round-compare">
+                  <div className="zg-round-group">
+                    <span className="zg-round-group-label is-one">一回合速通</span>
+                    <div className="zg-chip-group">
+                      {zg.roundStats.oneRoundMonsters.length === 0 ? (
+                        <span className="muted small">暂无</span>
+                      ) : (
+                        zg.roundStats.oneRoundMonsters.map((m) => (
+                          <span key={`live-1-${m.kind}-${m.archetype}`} className="zg-round-tag is-one">
+                            {m.name} ({m.oneRoundCount}/{m.battleCount})
+                          </span>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                  <div className="zg-round-group">
+                    <span className="zg-round-group-label is-multi">需多回合</span>
+                    <div className="zg-chip-group">
+                      {zg.roundStats.multiRoundMonsters.length === 0 ? (
+                        <span className="muted small">暂无（全一回合）</span>
+                      ) : (
+                        zg.roundStats.multiRoundMonsters.map((m) => (
+                          <span key={`live-m-${m.kind}-${m.archetype}`} className="zg-round-tag is-multi">
+                            {m.name} · 均{m.avgRounds}回
+                          </span>
+                        ))
+                      )}
+                    </div>
+                  </div>
                 </div>
-              </>
-            )}
+              )}
+            </div>
+
+            <div className="card zg-panel">
+              <div className="zg-panel-head">
+                <h3>最近完成</h3>
+                <button type="button" className="btn sm" onClick={() => setViewTab("analytics")}>
+                  全部日志 →
+                </button>
+              </div>
+              {zg.logEntries.length === 0 ? (
+                <div className="muted small">暂无记录，点击「✓ 已抓」或开启自动结算后显示。</div>
+              ) : (
+                <div className="zg-recent-list">
+                  {zg.logEntries.slice(0, 6).map((e) => (
+                    <div key={e.id} className="zg-recent-row">
+                      <span>
+                        <b>{ZHUAGUI_MAPS[e.mapId]?.name ?? e.mapId}</b> ·{" "}
+                        {e.ghostTitle ?? GHOST_ARCHETYPES[e.archetype]?.name ?? "未识别"}
+                      </span>
+                      <span className="muted small">
+                        {e.battleRounds ? `${e.battleRounds}回合 · ` : ""}
+                        {formatDuration(e.durationSec)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
+      ) : (
+        /* ================= Tab 2: 数据分析（回合统计 + 阶段落盘追溯 + 分布 + 全量日志） ================= */
+        <div className="zg-analytics-stack">
+          {/* 阶段档案管理与悬浮窗统计联动 */}
+          <div className="card zg-panel">
+            <div className="zg-panel-head">
+              <div>
+                <h3>统计阶段档案（落盘追溯）</h3>
+                <div className="muted small">
+                  阶段 ID：{viewedCombatSession.sessionId} · 状态：
+                  {viewedCombatSession.status === "archived" ? "已归档" : "进行中"} · 战斗{" "}
+                  {viewedCombatSession.battles.length} 场（共 {viewedRoundStats.totalRoundsPlayed} 回合）
+                  {viewedCombatSession.events.length > 0
+                    ? ` · 伤害 ${viewedCombatSession.events.length} 跳（拒 ${viewedCombatSession.rejectedCount}）`
+                    : ""}
+                </div>
+              </div>
+              <div className="zg-task-btns">
+                <label className="zg-check" title="开启后在悬浮窗底部显示当前回合与统计面板">
+                  <input
+                    type="checkbox"
+                    checked={zg.prefs.combatStatsEnabled}
+                    onChange={() => void zg.toggleCombatStats()}
+                  />
+                  悬浮窗展示战斗统计
+                </label>
+                <button type="button" className="btn sm" onClick={() => void zg.startNewCombatSession(true)}>
+                  归档并开启新阶段
+                </button>
+                {zhuagui.available && (
+                  <button type="button" className="btn sm" onClick={() => void zhuagui.openCombatSessionsDir()}>
+                    打开落盘目录
+                  </button>
+                )}
+              </div>
+            </div>
 
-        {/* 右栏：简洁统计 + 效率建议 + 分布 */}
-        <div className="zg-col">
+            <div className="zg-inline-controls">
+              <select
+                value={zg.inspectedSession?.sessionId ?? ""}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  if (!id) zg.clearInspectedSession();
+                  else void zg.loadHistoricalCombatSession(id);
+                }}
+              >
+                <option value="">
+                  当前进行中阶段（{zg.combatSession.battles.length} 场 · {zg.combatSession.sessionId}）
+                </option>
+                {zg.combatSessionList.map((s) => (
+                  <option key={s.sessionId} value={s.sessionId}>
+                    {new Date(s.startedAt).toLocaleString("zh-CN")} · {s.battleCount}场(1回{s.oneRoundCount}) ({s.fileName})
+                  </option>
+                ))}
+              </select>
+              {zg.inspectedSession && zg.inspectedSession.sessionId.startsWith("cs_demo_") && (
+                <button type="button" className="btn sm primary" onClick={zg.clearInspectedSession}>
+                  返回真实进行中阶段
+                </button>
+              )}
+              {zg.inspectedSession && !zg.inspectedSession.sessionId.startsWith("cs_demo_") && (
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => void zg.deleteHistoricalCombatSession(zg.inspectedSession!.sessionId)}
+                >
+                  删除此历史文件
+                </button>
+              )}
+            </div>
+
+            <details className="zg-dev-details">
+              <summary className="small muted">演示沙盒预览（独立于真实落盘阶段）</summary>
+              <div className="zg-inline-controls" style={{ marginTop: 8 }}>
+                <button type="button" className="btn sm" onClick={zg.previewDemoCombatSession}>
+                  加载演示沙盒（1/多回合与抗性图表）
+                </button>
+                <span className="muted small">仅在界面查看模拟效果，不会写入真实阶段文件。</span>
+              </div>
+            </details>
+          </div>
+
+          {/* 全局效率核心指标 */}
           <div className="zg-stats-row">
             <Stat label="累计抓鬼" value={`${zg.stats.total}`} sub={`小 ${zg.stats.smallCount} / 大 ${zg.stats.bigCount}`} />
             <Stat label="近 1 小时" value={`${zg.stats.hourCount}`} sub="完成只数" />
             <Stat label="平均耗时" value={formatDuration(zg.stats.avgDurationSec)} sub="单只均值" />
+            <Stat
+              label="本阶段一回合率"
+              value={viewedRoundStats.totalBattles > 0 ? `${viewedRoundStats.oneRoundRatePct}%` : "-"}
+              sub={
+                viewedRoundStats.totalBattles > 0
+                  ? `${viewedRoundStats.oneRoundBattles}/${viewedRoundStats.totalBattles} 场 · 均 ${viewedRoundStats.avgRounds} 回`
+                  : "暂无战斗场次"
+              }
+            />
           </div>
 
+          {/* 回合统计：哪些怪一回合，哪些怪需要多回合 */}
           <div className="card zg-panel">
-            <h3>效率建议</h3>
-            <ul className="zg-tip-list">
-              {zg.tips.map((t, idx) => (
-                <li key={idx}>{t}</li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="card zg-panel">
-            <h3>主怪分布</h3>
-            {zg.stats.archetypeCounts.length === 0 ? (
-              <div className="muted">暂无数据</div>
+            <div className="zg-panel-head">
+              <h3>回合统计：一回合 vs 多回合</h3>
+              <span className="muted small">
+                总 {viewedRoundStats.totalBattles} 场 · 一回合 {viewedRoundStats.oneRoundBattles} 场（
+                {viewedRoundStats.oneRoundRatePct}%）· 多回合 {viewedRoundStats.multiRoundBattles} 场 · 均{" "}
+                {viewedRoundStats.avgRounds} 回合
+              </span>
+            </div>
+            {viewedRoundStats.totalBattles === 0 ? (
+              <div className="muted small">暂无战斗回合记录。开启「实时共享」进入战斗后会自动逐回合落盘统计。</div>
             ) : (
-              <div className="zg-bar-list">
-                {zg.stats.archetypeCounts.map((item) => (
-                  <div key={item.id} className="zg-bar-row">
-                    <span className="zg-bar-name">{item.name}</span>
-                    <div className="zg-bar-track">
-                      <div className="zg-bar-fill" style={{ width: `${Math.max(4, item.pct)}%` }} />
+              <>
+                <div className="zg-round-compare">
+                  <div className="zg-round-group">
+                    <span className="zg-round-group-label is-one">一回合速通怪物</span>
+                    <div className="zg-chip-group">
+                      {viewedRoundStats.oneRoundMonsters.length === 0 ? (
+                        <span className="muted small">暂无</span>
+                      ) : (
+                        viewedRoundStats.oneRoundMonsters.map((m) => (
+                          <span key={`a1-${m.kind}-${m.archetype}`} className="zg-round-tag is-one">
+                            {m.name}（{m.oneRoundCount}/{m.battleCount} 场一回合）
+                          </span>
+                        ))
+                      )}
                     </div>
-                    <span className="zg-bar-val">
-                      {item.count} ({item.pct}%)
-                    </span>
                   </div>
-                ))}
-              </div>
+                  <div className="zg-round-group">
+                    <span className="zg-round-group-label is-multi">需多回合怪物</span>
+                    <div className="zg-chip-group">
+                      {viewedRoundStats.multiRoundMonsters.length === 0 ? (
+                        <span className="muted small">暂无</span>
+                      ) : (
+                        viewedRoundStats.multiRoundMonsters.map((m) => (
+                          <span key={`am-${m.kind}-${m.archetype}`} className="zg-round-tag is-multi">
+                            {m.name}（均 {m.avgRounds} 回合 · 多回合 {m.multiRoundCount}/{m.battleCount}）
+                          </span>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="zg-table-wrap">
+                  <table className="zg-table">
+                    <thead>
+                      <tr>
+                        <th>主怪造型</th>
+                        <th>场次</th>
+                        <th>一回合</th>
+                        <th>多回合</th>
+                        <th>均回合</th>
+                        <th>最少/最多</th>
+                        <th>均耗时</th>
+                        <th>判定</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {viewedRoundStats.byArchetype.map((a) => (
+                        <tr key={`${a.kind}:${a.archetype}`}>
+                          <td>
+                            {a.name}（{a.kind === "small" ? "小" : "大"}）
+                          </td>
+                          <td>{a.battleCount}</td>
+                          <td>
+                            {a.oneRoundCount}（{a.oneRoundRatePct}%）
+                          </td>
+                          <td>{a.multiRoundCount}</td>
+                          <td>{a.avgRounds}</td>
+                          <td>
+                            {a.minRounds}~{a.maxRounds}
+                          </td>
+                          <td>{formatDuration(a.avgDurationSec)}</td>
+                          <td>
+                            {a.classification === "one_round"
+                              ? "一回合稳过"
+                              : a.classification === "multi_round"
+                                ? "常需多回合"
+                                : "偶发多回合"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
 
-          <div className="card zg-panel">
-            <h3>高频地图分布</h3>
-            {zg.stats.mapCounts.length === 0 ? (
-              <div className="muted">暂无数据</div>
-            ) : (
-              <div className="zg-bar-list">
-                {zg.stats.mapCounts.slice(0, 8).map((m) => {
-                  const pct = zg.stats.total > 0 ? Math.round((m.count / zg.stats.total) * 100) : 0;
-                  return (
-                    <div key={m.mapId} className="zg-bar-row">
-                      <span className="zg-bar-name">{m.name}</span>
-                      <div className="zg-bar-track">
-                        <div className="zg-bar-fill map" style={{ width: `${Math.max(4, pct)}%` }} />
+          {/* 每回合逐场落盘明细 */}
+          {viewedCombatSession.battles.length > 0 && (
+            <div className="card zg-panel">
+              <div className="zg-panel-head">
+                <h3>每回合逐场记录（共 {viewedCombatSession.battles.length} 场）</h3>
+                <button type="button" className="btn sm" onClick={() => void zg.refreshCombatRoundJournal()}>
+                  刷新回合流水
+                </button>
+              </div>
+              <div className="zg-battle-list">
+                {[...viewedCombatSession.battles]
+                  .reverse()
+                  .slice(0, 20)
+                  .map((b) => (
+                    <div key={b.battleId} className="zg-battle-card">
+                      <div className="zg-battle-head">
+                        <span>
+                          <b>{GHOST_ARCHETYPES[b.archetype]?.name ?? "未识别"}</b>
+                          {b.ghostTitle ? `（${b.ghostTitle}）` : ""} · {b.kind === "small" ? "小鬼" : "大鬼"}
+                          {b.mapId ? ` · ${ZHUAGUI_MAPS[b.mapId]?.name ?? b.mapId}` : ""}
+                          {b.simulated ? " · 沙盒演示" : ""}
+                        </span>
+                        <span className={`zg-round-tag ${b.totalRounds <= 1 ? "is-one" : "is-multi"}`}>
+                          {b.totalRounds} 回合 · {formatDuration(b.durationSec)}
+                        </span>
                       </div>
-                      <span className="zg-bar-val">
-                        {m.count}次 · {formatDuration(m.avgSec)}
+                      <div className="zg-round-pills">
+                        {b.rounds.map((r) => (
+                          <span key={r.round} className="zg-round-pill">
+                            第{r.round}回合 · {formatDuration(r.durationSec)}
+                            {r.hudRemaining !== null ? ` · 剩${r.hudRemaining}` : ""}
+                            {r.totalDamage > 0 ? ` · 伤${r.totalDamage}` : ""}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+              </div>
+              {zg.combatRoundJournal.length > 0 && (
+                <div className="muted small">
+                  实时回合流水（zhuagui_combat_rounds.jsonl）已持久化最近 {zg.combatRoundJournal.length} 条回合事件。
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 单位伤害与怪物抗性分析（仅在阶段存在伤害数值事件时展开） */}
+          {viewedCombatUnits.length > 0 && (
+            <div className="card zg-panel">
+              <h3>单位伤害统计与怪物抗性分析</h3>
+              <div className="zg-diag-body" style={{ maxHeight: "none", overflow: "visible" }}>
+                {viewedCombatUnits.map((u) => (
+                  <section key={u.unitId} className="zg-diag-sec">
+                    <div className="zg-panel-head">
+                      <h4>
+                        {u.role === "char" ? "角色" : "召唤兽"} · {u.displayName}
+                        {u.sectOrSpecies ? `（${u.sectOrSpecies}）` : ""}
+                      </h4>
+                      <span className="muted small">
+                        点选均 {u.primaryAvg ?? "-"}（{u.primaryMin ?? "-"}~{u.primaryMax ?? "-"}） · 副秒均{" "}
+                        {u.splashAvg ?? "-"}（{u.splashMin ?? "-"}~{u.splashMax ?? "-"}） · 暴击 {u.critCount}/
+                        {u.totalHits}（{u.critRatePct}%）
                       </span>
                     </div>
-                  );
-                })}
+                    {u.lowResWarning && (
+                      <div className="small" style={{ color: "var(--red-dark)" }}>
+                        ⚠ 抗性异常提示：{u.lowResWarning}
+                      </div>
+                    )}
+                    <ZhuaguiDamageChart unit={u} theme="light" height={96} />
+                    {u.byArchetype.length > 0 && (
+                      <div className="zg-table-wrap">
+                        <table className="zg-table">
+                          <thead>
+                            <tr>
+                              <th>目标怪物</th>
+                              <th>命中/闪避</th>
+                              <th>点选均伤</th>
+                              <th>副秒均伤</th>
+                              <th>暴击率</th>
+                              <th>抗性评估</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {u.byArchetype.map((a) => (
+                              <tr key={a.archetype}>
+                                <td>{a.name}</td>
+                                <td>
+                                  {a.samples} / {a.missCount}
+                                </td>
+                                <td>{a.avgPrimary ?? "-"}</td>
+                                <td>{a.avgSplash ?? "-"}</td>
+                                <td>{a.critRatePct}%</td>
+                                <td>{a.resistanceFlag === "low" ? "偏低（高抗性）" : "正常"}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 主怪与地图分布 */}
+          <div className="zg-grid zg-grid-equal">
+            <div className="card zg-panel">
+              <h3>主怪分布</h3>
+              {zg.stats.archetypeCounts.length === 0 ? (
+                <div className="muted small">暂无数据</div>
+              ) : (
+                <div className="zg-bar-list">
+                  {zg.stats.archetypeCounts.map((item) => (
+                    <div key={item.id} className="zg-bar-row">
+                      <span className="zg-bar-name">{item.name}</span>
+                      <div className="zg-bar-track">
+                        <div className="zg-bar-fill" style={{ width: `${Math.max(4, item.pct)}%` }} />
+                      </div>
+                      <span className="zg-bar-val">
+                        {item.count} ({item.pct}%)
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="card zg-panel">
+              <h3>高频地图分布</h3>
+              {zg.stats.mapCounts.length === 0 ? (
+                <div className="muted small">暂无数据</div>
+              ) : (
+                <div className="zg-bar-list">
+                  {zg.stats.mapCounts.slice(0, 8).map((m) => {
+                    const pct = zg.stats.total > 0 ? Math.round((m.count / zg.stats.total) * 100) : 0;
+                    return (
+                      <div key={m.mapId} className="zg-bar-row">
+                        <span className="zg-bar-name">{m.name}</span>
+                        <div className="zg-bar-track">
+                          <div className="zg-bar-fill map" style={{ width: `${Math.max(4, pct)}%` }} />
+                        </div>
+                        <span className="zg-bar-val">
+                          {m.count}次 · {formatDuration(m.avgSec)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 完整抓鬼日志 */}
+          <div className="card zg-panel zg-log-panel">
+            <div className="zg-panel-head">
+              <h3>抓鬼日志（{filteredLogs.length}）</h3>
+              <div className="zg-log-actions">
+                <select value={logFilter} onChange={(e) => setLogFilter(e.target.value as "all" | "small" | "big")}>
+                  <option value="all">全部类型</option>
+                  <option value="small">仅小鬼</option>
+                  <option value="big">仅大鬼</option>
+                </select>
+                <button type="button" className="btn sm" onClick={zg.exportCsv}>
+                  导出 CSV
+                </button>
+                <button type="button" className="btn sm" onClick={() => void zg.clearLogs()}>
+                  清空
+                </button>
+              </div>
+            </div>
+            {filteredLogs.length === 0 ? (
+              <div className="muted small">暂无日志记录。点击任务卡「✓ 已抓」或开启自动结算后自动记入。</div>
+            ) : (
+              <div className="zg-table-wrap">
+                <table className="zg-table">
+                  <thead>
+                    <tr>
+                      <th>时间</th>
+                      <th>类型</th>
+                      <th>环</th>
+                      <th>地图</th>
+                      <th>坐标</th>
+                      <th>名号</th>
+                      <th>主怪</th>
+                      <th>回合</th>
+                      <th>耗时</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredLogs.slice(0, 100).map((e) => (
+                      <tr key={e.id}>
+                        <td>{new Date(e.ts).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</td>
+                        <td>{e.kind === "small" ? "小鬼" : "大鬼"}</td>
+                        <td>{e.round}</td>
+                        <td>{ZHUAGUI_MAPS[e.mapId]?.name ?? e.mapId}</td>
+                        <td>
+                          {e.x}, {e.y}
+                        </td>
+                        <td>{e.ghostTitle ?? e.ghostName ?? "-"}</td>
+                        <td>{GHOST_ARCHETYPES[e.archetype]?.name ?? "未识别"}</td>
+                        <td>{e.battleRounds ? `${e.battleRounds}回合` : "-"}</td>
+                        <td>{formatDuration(e.durationSec)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
         </div>
-      </div>
-
-      {/* 精简日志明细 */}
-      <div className="card zg-panel zg-log-panel">
-        <div className="zg-panel-head">
-          <h3>抓鬼日志</h3>
-          <div className="zg-log-actions">
-            <select value={logFilter} onChange={(e) => setLogFilter(e.target.value as "all" | "small" | "big")}>
-              <option value="all">全部类型</option>
-              <option value="small">仅小鬼</option>
-              <option value="big">仅大鬼</option>
-            </select>
-            <button type="button" className="btn sm" onClick={zg.exportCsv}>
-              导出 CSV
-            </button>
-            <button type="button" className="btn sm" onClick={() => void zg.clearLogs()}>
-              清空
-            </button>
-          </div>
-        </div>
-        {filteredLogs.length === 0 ? (
-          <div className="muted">暂无日志记录。点击任务卡「✓ 已抓」即可自动记入。</div>
-        ) : (
-          <div className="zg-table-wrap">
-            <table className="zg-table">
-              <thead>
-                <tr>
-                  <th>时间</th>
-                  <th>类型</th>
-                  <th>环</th>
-                  <th>地图</th>
-                  <th>坐标</th>
-                  <th>名号</th>
-                  <th>主怪</th>
-                  <th>耗时</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredLogs.slice(0, 50).map((e) => (
-                  <tr key={e.id}>
-                    <td>{new Date(e.ts).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</td>
-                    <td>{e.kind === "small" ? "小鬼" : "大鬼"}</td>
-                    <td>{e.round}</td>
-                    <td>{ZHUAGUI_MAPS[e.mapId]?.name ?? e.mapId}</td>
-                    <td>
-                      {e.x}, {e.y}
-                    </td>
-                    <td>{e.ghostTitle ?? e.ghostName ?? "-"}</td>
-                    <td>{GHOST_ARCHETYPES[e.archetype]?.name ?? "未识别"}</td>
-                    <td>{formatDuration(e.durationSec)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      )}
 
       {/* 轻量设置弹窗：月光宝匣定点 */}
       {moonOpen && (
@@ -588,129 +953,13 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
         </Modal>
       )}
 
-      {/* 战斗伤害阶段落盘追溯与怪物抗性分析 */}
-      {combatOpen && (
-        <Modal title="战斗伤害统计与阶段落盘追溯" onClose={() => setCombatOpen(false)}>
-          <div className="zg-diag-body">
-            <section className="zg-diag-sec">
-              <div className="zg-panel-head">
-                <h4>阶段档案管理（独立落盘于 zhuagui_combat_sessions/）</h4>
-                <div className="zg-task-btns">
-                  <button type="button" className="btn sm" onClick={() => void zg.appendDemoCombatEvents()}>
-                    生成模拟样本
-                  </button>
-                  <button type="button" className="btn sm" onClick={() => void zg.startNewCombatSession(true)}>
-                    归档并开启新阶段
-                  </button>
-                  {zhuagui.available && (
-                    <button type="button" className="btn sm" onClick={() => void zhuagui.openCombatSessionsDir()}>
-                      打开落盘目录
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="zg-inline-controls">
-                <select
-                  value={zg.inspectedSession?.sessionId ?? ""}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    if (!id) zg.clearInspectedSession();
-                    else void zg.loadHistoricalCombatSession(id);
-                  }}
-                >
-                  <option value="">
-                    当前进行中阶段（{zg.combatSession.events.length} 条 · {zg.combatSession.sessionId}）
-                  </option>
-                  {zg.combatSessionList.map((s) => (
-                    <option key={s.sessionId} value={s.sessionId}>
-                      {new Date(s.startedAt).toLocaleString("zh-CN")} · {s.eventCount}跳 · {s.unitCount}单位 ({s.fileName})
-                    </option>
-                  ))}
-                </select>
-                {zg.inspectedSession && (
-                  <button
-                    type="button"
-                    className="btn sm"
-                    onClick={() => void zg.deleteHistoricalCombatSession(zg.inspectedSession!.sessionId)}
-                  >
-                    删除此历史文件
-                  </button>
-                )}
-              </div>
-              <div className="muted small">
-                阶段 ID：{viewedCombatSession.sessionId} · 状态：{viewedCombatSession.status === "archived" ? "已归档" : "进行中"} ·
-                有效样本：{viewedCombatSession.events.length} 条 · 防串台拒识：{viewedCombatSession.rejectedCount} 次
-              </div>
-            </section>
-
-            {viewedCombatUnits.length === 0 ? (
-              <div className="muted small">
-                当前阶段暂无伤害数据。可开启顶部「伤害统计」在悬浮窗实时查看，或点击「生成模拟样本」预览各怪物抗性对比与分布图。
-              </div>
-            ) : (
-              viewedCombatUnits.map((u) => (
-                <section key={u.unitId} className="zg-diag-sec">
-                  <div className="zg-panel-head">
-                    <h4>
-                      {u.role === "char" ? "角色" : "召唤兽"} · {u.displayName}
-                      {u.sectOrSpecies ? `（${u.sectOrSpecies}）` : ""}
-                    </h4>
-                    <span className="muted small">
-                      点选均 {u.primaryAvg ?? "-"}（{u.primaryMin ?? "-"}~{u.primaryMax ?? "-"}） ·
-                      副秒均 {u.splashAvg ?? "-"}（{u.splashMin ?? "-"}~{u.splashMax ?? "-"}） ·
-                      暴击 {u.critCount}/{u.totalHits}（{u.critRatePct}%）
-                    </span>
-                  </div>
-                  {u.lowResWarning && (
-                    <div className="small" style={{ color: "var(--red-dark)" }}>
-                      ⚠ 抗性异常提示：{u.lowResWarning}
-                    </div>
-                  )}
-                  <ZhuaguiDamageChart unit={u} theme="light" height={96} />
-                  {u.byArchetype.length > 0 && (
-                    <div className="zg-table-wrap">
-                      <table className="zg-table">
-                        <thead>
-                          <tr>
-                            <th>目标怪物</th>
-                            <th>命中/闪避</th>
-                            <th>点选均伤</th>
-                            <th>副秒均伤</th>
-                            <th>暴击率</th>
-                            <th>抗性评估</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {u.byArchetype.map((a) => (
-                            <tr key={a.archetype}>
-                              <td>{a.name}</td>
-                              <td>
-                                {a.samples} / {a.missCount}
-                              </td>
-                              <td>{a.avgPrimary ?? "-"}</td>
-                              <td>{a.avgSplash ?? "-"}</td>
-                              <td>{a.critRatePct}%</td>
-                              <td>{a.resistanceFlag === "low" ? "偏低（高抗性）" : "正常"}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </section>
-              ))
-            )}
-          </div>
-        </Modal>
-      )}
-
-      {/* 次一级入口：识别诊断与高级参数 */}
+      {/* 精简版识别设置与排错弹窗（日常开关前置，极客参数与样本库折叠收纳） */}
       {diagOpen && (
-        <Modal title="识别诊断与高级设置" onClose={() => setDiagOpen(false)}>
+        <Modal title="识别设置与排错" onClose={() => setDiagOpen(false)}>
           <div className="zg-diag-body">
             <section className="zg-diag-sec">
               <div className="zg-panel-head">
-                <h4>任务栏自动定位</h4>
+                <h4>任务栏定位与 AI 辅助</h4>
                 <span className="muted small" role="status">
                   {zg.panelStatus}
                 </span>
@@ -727,31 +976,13 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                 <label className="zg-check">
                   <input
                     type="checkbox"
-                    checked={zg.prefs.verifyPanelWithAi}
-                    disabled={!zg.prefs.autoLocate}
-                    onChange={(e) => zg.updatePrefs((p) => ({ ...p, verifyPanelWithAi: e.target.checked }))}
+                    checked={zg.prefs.aiAssistEnabled}
+                    onChange={(e) => zg.updatePrefs((p) => ({ ...p, aiAssistEnabled: e.target.checked }))}
                   />
-                  自动发送裁剪图给 AI 复核
-                </label>
-                <label className="zg-check">
-                  <input
-                    type="checkbox"
-                    checked={zg.prefs.locatePanelWithAi}
-                    disabled={!zg.prefs.autoLocate}
-                    onChange={(e) => zg.updatePrefs((p) => ({ ...p, locatePanelWithAi: e.target.checked }))}
-                  />
-                  本地找不到时允许发送低分辨率全图给 AI 定位
+                  本地识别不全时允许 AI 校准
                 </label>
               </div>
               <div className="zg-chip-group">
-                <button
-                  type="button"
-                  className="btn sm"
-                  disabled={!zg.prefs.autoLocate || (!zg.sharing && !zg.watching)}
-                  onClick={zg.requestRelocate}
-                >
-                  重新定位
-                </button>
                 <button
                   type="button"
                   className="btn sm"
@@ -770,18 +1001,18 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                 <button
                   type="button"
                   className="btn sm"
-                  disabled={zg.aiBusy || !zg.prefs.autoLocate || !zg.hasLastFullFrame}
-                  onClick={() => void zg.locateCurrentPanelWithAi(true)}
+                  disabled={!zg.prefs.autoLocate || !zg.sharing}
+                  onClick={zg.requestRelocate}
                 >
-                  AI 全图定位
+                  重新定位
                 </button>
                 <button
                   type="button"
                   className="btn sm"
-                  disabled={zg.aiBusy || !zg.prefs.autoLocate || !zg.hasPanelEvidence}
-                  onClick={() => void zg.reviewCurrentPanel(true)}
+                  disabled={zg.aiBusy || !zg.prefs.autoLocate || !zg.hasLastFullFrame}
+                  onClick={() => void zg.locateCurrentPanelWithAi(true)}
                 >
-                  AI 校准位置
+                  AI 全图定位
                 </button>
                 <button type="button" className="btn sm" disabled={!zg.hasSavedPanel} onClick={zg.forgetPanelLocation}>
                   忘记此位置
@@ -790,189 +1021,21 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
             </section>
 
             <section className="zg-diag-sec">
-              <h4>手动备用裁剪框</h4>
-              <div className="zg-chip-group">
-                <button
-                  type="button"
-                  className="zg-chip"
-                  onClick={() => zg.updatePrefs((p) => ({ ...p, cropRect: { x: 0.72, y: 0.16, w: 0.27, h: 0.34 } }))}
-                >
-                  右上默认
-                </button>
-                <button
-                  type="button"
-                  className="zg-chip"
-                  onClick={() => zg.updatePrefs((p) => ({ ...p, cropRect: { x: 0.01, y: 0.16, w: 0.27, h: 0.38 } }))}
-                >
-                  左侧任务栏
-                </button>
-                <button
-                  type="button"
-                  className="zg-chip"
-                  onClick={() => zg.updatePrefs((p) => ({ ...p, cropRect: { x: 0.55, y: 0.12, w: 0.44, h: 0.5 } }))}
-                >
-                  右半屏宽框
-                </button>
-              </div>
-              <div className="zg-sliders">
-                <label className="zg-slider-item">
-                  <span>左 X {Math.round(zg.prefs.cropRect.x * 100)}%</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={0.9}
-                    step={0.01}
-                    value={zg.prefs.cropRect.x}
-                    onChange={(e) => {
-                      const x = Number(e.target.value);
-                      zg.updatePrefs((p) => ({ ...p, cropRect: { ...p.cropRect, x, w: Math.min(p.cropRect.w, 1 - x) } }));
-                    }}
-                  />
-                </label>
-                <label className="zg-slider-item">
-                  <span>上 Y {Math.round(zg.prefs.cropRect.y * 100)}%</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={0.9}
-                    step={0.01}
-                    value={zg.prefs.cropRect.y}
-                    onChange={(e) => {
-                      const y = Number(e.target.value);
-                      zg.updatePrefs((p) => ({ ...p, cropRect: { ...p.cropRect, y, h: Math.min(p.cropRect.h, 1 - y) } }));
-                    }}
-                  />
-                </label>
-                <label className="zg-slider-item">
-                  <span>宽 W {Math.round(zg.prefs.cropRect.w * 100)}%</span>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={1 - zg.prefs.cropRect.x}
-                    step={0.01}
-                    value={zg.prefs.cropRect.w}
-                    onChange={(e) =>
-                      zg.updatePrefs((p) => ({ ...p, cropRect: { ...p.cropRect, w: Number(e.target.value) } }))
-                    }
-                  />
-                </label>
-                <label className="zg-slider-item">
-                  <span>高 H {Math.round(zg.prefs.cropRect.h * 100)}%</span>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={1 - zg.prefs.cropRect.y}
-                    step={0.01}
-                    value={zg.prefs.cropRect.h}
-                    onChange={(e) =>
-                      zg.updatePrefs((p) => ({ ...p, cropRect: { ...p.cropRect, h: Number(e.target.value) } }))
-                    }
-                  />
-                </label>
-              </div>
-            </section>
-
-            <section className="zg-diag-sec">
-              <h4>OCR 增强与 AI 校准</h4>
-              <div className="zg-inline-controls">
-                <select
-                  value={zg.ocrProfile.preprocess.mode}
-                  onChange={(e) => zg.updatePreprocess({ mode: e.target.value as OcrPreprocessConfig["mode"] })}
-                >
-                  <option value="contrast">对比度增强</option>
-                  <option value="yellow_text">任务栏亮黄字提取</option>
-                  <option value="raw">原图直识</option>
-                </select>
-                <select
-                  value={zg.ocrProfile.preprocess.scale}
-                  onChange={(e) => zg.updatePreprocess({ scale: Number(e.target.value) as 1 | 2 | 3 })}
-                >
-                  <option value={1}>1× 缩放</option>
-                  <option value={2}>2× 放大</option>
-                  <option value={3}>3× 放大</option>
-                </select>
-                <label className="zg-check">
-                  <input
-                    type="checkbox"
-                    checked={zg.prefs.aiAssistEnabled}
-                    onChange={(e) => zg.updatePrefs((p) => ({ ...p, aiAssistEnabled: e.target.checked }))}
-                  />
-                  本地识别不完整时自动 AI 校准
-                </label>
-              </div>
-              <div className="zg-sliders">
-                <label className="zg-slider-item">
-                  <span>阈值 {zg.ocrProfile.preprocess.threshold}</span>
-                  <input
-                    type="range"
-                    min={60}
-                    max={245}
-                    step={5}
-                    value={zg.ocrProfile.preprocess.threshold}
-                    onChange={(e) => zg.updatePreprocess({ threshold: Number(e.target.value) })}
-                  />
-                </label>
-                <label className="zg-slider-item">
-                  <span>对比度 {zg.ocrProfile.preprocess.contrast.toFixed(2)}</span>
-                  <input
-                    type="range"
-                    min={1}
-                    max={2.5}
-                    step={0.05}
-                    value={zg.ocrProfile.preprocess.contrast}
-                    onChange={(e) => zg.updatePreprocess({ contrast: Number(e.target.value) })}
-                  />
-                </label>
-              </div>
-              <div className="muted small">
-                已沉淀规则 {zg.ocrProfile.learnedCount} · 确认准确 {zg.ocrProfile.verifiedCount} · 待重校 {zg.ocrProfile.flaggedCount}
-              </div>
-            </section>
-
-            <section className="zg-diag-sec">
               <div className="zg-panel-head">
-                <h4>最近 OCR 预览</h4>
-                {zg.ocrDebug && (
-                  <span className="muted small">
-                    {zg.ocrDebug.engine} · {zg.ocrDebug.ms} ms · 评分 {Math.round(zg.ocrDebug.conf * 100)}%
-                    {zg.ocrDebug.needAi ? " · 需复核" : " · 已解析"}
-                  </span>
+                <h4>自动结算与战斗识怪</h4>
+                {onOpenVisionSettings && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => {
+                      setDiagOpen(false);
+                      onOpenVisionSettings();
+                    }}
+                  >
+                    设置 → 视觉与模型
+                  </button>
                 )}
               </div>
-              {!zg.ocrDebug ? (
-                <div className="muted small">暂无识别记录。共享画面或粘贴截图后将在此显示裁剪图与原文。</div>
-              ) : (
-                <>
-                  <img src={zg.ocrDebug.preview} alt="任务栏裁剪预览" className="zg-debug-img" />
-                  {zg.ocrDebug.preview !== zg.ocrDebug.processed && (
-                    <details>
-                      <summary className="small muted">查看增强图</summary>
-                      <img src={zg.ocrDebug.processed} alt="任务栏增强图" className="zg-debug-img" />
-                    </details>
-                  )}
-                  <pre className="zg-debug-text">{zg.ocrDebug.raw || "未读到文字"}</pre>
-                  <div className="zg-task-btns">
-                    <button type="button" className="btn sm" onClick={zg.verifyCurrentOcr}>
-                      ✓ 识别准确
-                    </button>
-                    <button type="button" className="btn sm" onClick={zg.flagCurrentOcr}>
-                      ✗ 不准确，待重校
-                    </button>
-                    <button
-                      type="button"
-                      className="btn sm primary"
-                      disabled={zg.aiBusy}
-                      onClick={() => zg.ocrDebug && void zg.runAiCalibration(zg.ocrDebug.preview, zg.ocrDebug.raw, true)}
-                    >
-                      {zg.aiBusy ? "AI 校准中…" : "立即 AI 校准"}
-                    </button>
-                  </div>
-                </>
-              )}
-            </section>
-
-            <section className="zg-diag-sec">
-              <h4>自动结算与战斗识怪（MobileNetV3 ONNX）</h4>
               <div className="zg-inline-controls">
                 <label className="zg-check">
                   <input
@@ -992,7 +1055,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                 </label>
               </div>
               <div className="zg-inline-controls">
-                <span className="muted small">已沉淀战斗主怪 ONNX 模板：{zg.templateCount} 条</span>
+                <span className="muted small">已沉淀主怪视觉模板：{zg.templateCount} 条</span>
                 {zhuagui.available && (
                   <>
                     <button
@@ -1001,7 +1064,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                       disabled={zg.combatBusy || !zg.hasLastFullFrame}
                       onClick={() => void zg.recognizeCombatBossManual()}
                     >
-                      {zg.combatBusy ? "识怪中…" : "测试识别当前战斗主怪"}
+                      {zg.combatBusy ? "识怪中…" : "测试识主怪"}
                     </button>
                     <button
                       type="button"
@@ -1009,7 +1072,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                       disabled={zg.templateCount === 0}
                       onClick={() => void zg.clearTemplates()}
                     >
-                      清空视觉模板库
+                      清空模板
                     </button>
                   </>
                 )}
@@ -1018,121 +1081,173 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
 
             <section className="zg-diag-sec">
               <div className="zg-panel-head">
-                <h4>视觉与模型引擎（全局基础设施）</h4>
-                <div className="zg-task-btns">
-                  {onOpenVisionSettings && (
+                <h4>最近 OCR 预览</h4>
+                {zg.ocrDebug && (
+                  <span className="muted small">
+                    {zg.ocrDebug.engine} · {zg.ocrDebug.ms} ms · 评分 {Math.round(zg.ocrDebug.conf * 100)}%
+                  </span>
+                )}
+              </div>
+              {!zg.ocrDebug ? (
+                <div className="muted small">暂无识别记录。共享画面或粘贴截图后将在此显示裁剪图与原文。</div>
+              ) : (
+                <>
+                  <img src={zg.ocrDebug.preview} alt="任务栏裁剪预览" className="zg-debug-img" />
+                  <pre className="zg-debug-text">{zg.ocrDebug.raw || "未读到文字"}</pre>
+                  <div className="zg-task-btns">
                     <button
                       type="button"
                       className="btn sm primary"
-                      onClick={() => {
-                        setDiagOpen(false);
-                        onOpenVisionSettings();
-                      }}
+                      disabled={zg.aiBusy}
+                      onClick={() => zg.ocrDebug && void zg.runAiCalibration(zg.ocrDebug.preview, zg.ocrDebug.raw, true)}
                     >
-                      前往设置 → 视觉与模型
+                      {zg.aiBusy ? "AI 校准中…" : "立即 AI 校准"}
                     </button>
-                  )}
-                  {zhuagui.available && (
-                    <button type="button" className="btn sm" onClick={() => void zg.unloadModelsNow()}>
-                      立即释放模型
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="muted small">
-                当前选用：OCR {currentOcrModel} · 视觉特征 {currentVisionModel} ·{" "}
-                {zg.prefs.gpuEnabled ? "优先 DirectML GPU 加速" : "仅 CPU"}
-                {preferredGpu ? `（${preferredGpu.name}）` : ""}
-              </div>
-              {zg.runtimeStatus && (
-                <div className="muted small">
-                  运行态：OCR{" "}
-                  {zg.runtimeStatus.ocr.loaded
-                    ? `已加载（${zg.runtimeStatus.ocr.backend}）`
-                    : "未加载（不占资源）"}{" "}
-                  · 视觉特征 {zg.runtimeStatus.vision.loaded ? `已加载（${zg.runtimeStatus.vision.backend}）` : "未加载"}
-                  {zg.ocrP95Ms > 0 ? ` · 实战 P95 ${zg.ocrP95Ms} ms` : ""}
-                </div>
+                  </div>
+                </>
               )}
             </section>
 
-            <section className="zg-diag-sec">
-              <div className="zg-panel-head">
-                <h4>快慢双线 · 战斗阵容先验沉淀（角色 / 门派 / 召唤兽 / 技能）</h4>
-                <span className="muted small">已沉淀 {combatSlotList.length}/10 槽位</span>
-              </div>
-              <div className="zg-inline-controls">
-                <label className="zg-check">
-                  <input
-                    type="checkbox"
-                    checked={zg.prefs.combatAutoProfile}
-                    onChange={(e) => zg.updatePrefs((p) => ({ ...p, combatAutoProfile: e.target.checked }))}
-                  />
-                  战斗时允许云 AI 异步冷启动建档（仅空槽位触发）
-                </label>
-                {zhuagui.available && (
-                  <>
+            {/* 开发者高级调试与未来 M4 基础设施 */}
+            <details className="zg-dev-details">
+              <summary className="small muted">高级调试参数（预处理微调 / 样本库 / M4 阵容建档）</summary>
+              <div className="zg-diag-body" style={{ marginTop: 10, maxHeight: "none", overflow: "visible" }}>
+                <div className="zg-diag-sec">
+                  <h4>AI 自动定位扩展与预处理微调</h4>
+                  <div className="zg-inline-controls">
+                    <label className="zg-check">
+                      <input
+                        type="checkbox"
+                        checked={zg.prefs.verifyPanelWithAi}
+                        disabled={!zg.prefs.autoLocate}
+                        onChange={(e) => zg.updatePrefs((p) => ({ ...p, verifyPanelWithAi: e.target.checked }))}
+                      />
+                      自动发送裁剪图给 AI 复核位置
+                    </label>
+                    <label className="zg-check">
+                      <input
+                        type="checkbox"
+                        checked={zg.prefs.locatePanelWithAi}
+                        disabled={!zg.prefs.autoLocate}
+                        onChange={(e) => zg.updatePrefs((p) => ({ ...p, locatePanelWithAi: e.target.checked }))}
+                      />
+                      本地找不到时发送低分辨率全图给 AI 定位
+                    </label>
                     <button
                       type="button"
                       className="btn sm"
-                      disabled={zg.aiBusy || zg.partyProfileBusy || !zg.hasLastFullFrame}
-                      onClick={() => void zg.profileCombatPartyManual()}
+                      disabled={zg.aiBusy || !zg.prefs.autoLocate || !zg.hasPanelEvidence}
+                      onClick={() => void zg.reviewCurrentPanel(true)}
                     >
-                      {zg.partyProfileBusy ? "建档中…" : "云 AI 分析当前战斗帧建档"}
+                      AI 校准当前位置
                     </button>
-                    <button
-                      type="button"
-                      className="btn sm"
-                      disabled={combatSlotList.length === 0}
-                      onClick={() => void zg.clearCombatProfiles()}
+                  </div>
+                  <div className="zg-inline-controls">
+                    <select
+                      value={zg.ocrProfile.preprocess.mode}
+                      onChange={(e) => zg.updatePreprocess({ mode: e.target.value as OcrPreprocessConfig["mode"] })}
                     >
-                      清空阵容先验
-                    </button>
-                  </>
-                )}
-              </div>
-              {combatSlotList.length > 0 && (
-                <div className="zg-slot-grid">
-                  {combatSlotList.map((s) => (
-                    <div key={s.slotKey} className="zg-slot-chip">
-                      <span>
-                        <b>{s.role === "char" ? `角色${s.slotIndex}` : `宝宝${s.slotIndex}`}</b> · {s.displayName}
-                      </span>
-                      <span className="muted">
-                        {[s.sect, s.species, s.primarySkills.join("/")].filter(Boolean).join(" · ") || "待补充属性"}
-                      </span>
-                    </div>
-                  ))}
+                      <option value="contrast">对比度增强</option>
+                      <option value="yellow_text">任务栏亮黄字提取</option>
+                      <option value="raw">原图直识</option>
+                    </select>
+                    <select
+                      value={zg.ocrProfile.preprocess.scale}
+                      onChange={(e) => zg.updatePreprocess({ scale: Number(e.target.value) as 1 | 2 | 3 })}
+                    >
+                      <option value={1}>1× 缩放</option>
+                      <option value={2}>2× 放大</option>
+                      <option value={3}>3× 放大</option>
+                    </select>
+                  </div>
+                  <div className="zg-sliders">
+                    <label className="zg-slider-item">
+                      <span>阈值 {zg.ocrProfile.preprocess.threshold}</span>
+                      <input
+                        type="range"
+                        min={60}
+                        max={245}
+                        step={5}
+                        value={zg.ocrProfile.preprocess.threshold}
+                        onChange={(e) => zg.updatePreprocess({ threshold: Number(e.target.value) })}
+                      />
+                    </label>
+                    <label className="zg-slider-item">
+                      <span>对比度 {zg.ocrProfile.preprocess.contrast.toFixed(2)}</span>
+                      <input
+                        type="range"
+                        min={1}
+                        max={2.5}
+                        step={0.05}
+                        value={zg.ocrProfile.preprocess.contrast}
+                        onChange={(e) => zg.updatePreprocess({ contrast: Number(e.target.value) })}
+                      />
+                    </label>
+                  </div>
                 </div>
-              )}
-            </section>
 
-            <section className="zg-diag-sec">
-              <h4>本地样本库</h4>
-              <div className="zg-inline-controls">
-                <label className="zg-check">
-                  <input
-                    type="checkbox"
-                    checked={zg.prefs.autoSaveSamples}
-                    onChange={(e) => zg.updatePrefs((p) => ({ ...p, autoSaveSamples: e.target.checked }))}
-                  />
-                  低置信度 / 标记不准时保存裁剪图
-                </label>
-                <span className="muted small">
-                  {zg.samplesStats.count} 张（{(zg.samplesStats.totalBytes / 1024 / 1024).toFixed(1)} MB / 100 MB）
-                </span>
-                {zhuagui.available && (
-                  <>
-                    <button type="button" className="btn sm" onClick={() => void zhuagui.openSamplesDir()}>
-                      打开样本目录
-                    </button>
-                    <button type="button" className="btn sm" onClick={() => void zg.clearSamples()}>
-                      清空样本
-                    </button>
-                  </>
-                )}
+                <div className="zg-diag-sec">
+                  <h4>M4 战斗阵容先验沉淀（供后续飘字识别使用 · {combatSlotList.length}/10）</h4>
+                  <div className="zg-inline-controls">
+                    <label className="zg-check">
+                      <input
+                        type="checkbox"
+                        checked={zg.prefs.combatAutoProfile}
+                        onChange={(e) => zg.updatePrefs((p) => ({ ...p, combatAutoProfile: e.target.checked }))}
+                      />
+                      进战时异步建档空槽位
+                    </label>
+                    {zhuagui.available && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          disabled={zg.aiBusy || zg.partyProfileBusy || !zg.hasLastFullFrame}
+                          onClick={() => void zg.profileCombatPartyManual()}
+                        >
+                          {zg.partyProfileBusy ? "建档中…" : "分析当前战斗帧"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          disabled={combatSlotList.length === 0}
+                          onClick={() => void zg.clearCombatProfiles()}
+                        >
+                          清空先验
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="zg-diag-sec">
+                  <h4>本地样本库</h4>
+                  <div className="zg-inline-controls">
+                    <label className="zg-check">
+                      <input
+                        type="checkbox"
+                        checked={zg.prefs.autoSaveSamples}
+                        onChange={(e) => zg.updatePrefs((p) => ({ ...p, autoSaveSamples: e.target.checked }))}
+                      />
+                      保存低置信裁剪样本
+                    </label>
+                    <span className="muted small">
+                      {zg.samplesStats.count} 张（{(zg.samplesStats.totalBytes / 1024 / 1024).toFixed(1)} MB / 100 MB）
+                    </span>
+                    {zhuagui.available && (
+                      <>
+                        <button type="button" className="btn sm" onClick={() => void zhuagui.openSamplesDir()}>
+                          打开样本目录
+                        </button>
+                        <button type="button" className="btn sm" onClick={() => void zg.clearSamples()}>
+                          清空样本
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
               </div>
-            </section>
+            </details>
           </div>
         </Modal>
       )}

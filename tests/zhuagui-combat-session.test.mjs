@@ -12,11 +12,16 @@ registerHooks({
 });
 
 const {
+  CombatRoundTracker,
   buildOverlayCombatStatsSummary,
   createEmptyCombatSession,
+  generateDemoCombatBattles,
   generateDemoCombatEvents,
   normalizeCombatSessionFile,
+  parseCombatHudSnapshot,
+  summarizeBattleRounds,
   summarizeSessionUnits,
+  upsertBattleInSession,
 } = await import("../src/components/zhuaguiCombatSession.ts");
 
 test("点选与副秒分开均值，连击二次段不稀释主段均伤，且正确计算暴击率与集中区间", () => {
@@ -145,4 +150,106 @@ test("阶段档案反序列化兼容旧字段并过滤非法事件", () => {
   assert.equal(parsed.status, "archived");
   assert.equal(parsed.events.length, 1);
   assert.equal(parsed.events[0].targetArchetype, "niutou");
+  assert.deepEqual(parsed.battles, []);
+});
+
+test("CombatRoundTracker 正确追踪一回合与多回合战斗并抗 OCR 单帧数字抖动", () => {
+  const hud = parseCombatHudSnapshot("剩余回合: 99 人物 召唤兽 自动 防御");
+  assert.equal(hud.inCombat, true);
+  assert.equal(hud.remainingRounds, 99);
+  assert.equal(hud.hasCommandMenu, true);
+  assert.equal(parseCombatHudSnapshot("长安城 (120, 88)").inCombat, false);
+
+  const tracker = new CombatRoundTracker("cs_round_test");
+  const taskSmall = {
+    kind: "small",
+    mapId: "zz",
+    x: 110,
+    y: 90,
+    round: 3,
+    archetype: "niutou",
+    source: "ocr",
+    acceptedAt: 1_000,
+    updatedAt: 1_000,
+  };
+
+  // 第一场：一回合秒杀（剩余回合 99 -> 脱离战斗）
+  const r1Start = tracker.observeHud({ hudText: "剩余回合 99 人物 召唤兽", activeTasks: [taskSmall], now: 2_000 });
+  assert.equal(r1Start.inCombat, true);
+  assert.equal(r1Start.journalEntries.length, 1);
+  assert.equal(r1Start.journalEntries[0].phase, "round_started");
+  assert.equal(r1Start.journalEntries[0].round, 1);
+
+  tracker.attachDamageEvent({
+    id: "d1",
+    ts: 4_000,
+    round: 1,
+    unitId: "c1",
+    displayName: "龙宫主力",
+    role: "char",
+    damageType: "magic",
+    hitKind: "primary",
+    targetKind: "small",
+    targetArchetype: "niutou",
+    damage: 4200,
+    isCrit: true,
+    isMiss: false,
+  });
+
+  // 脱离战斗第 1 帧先不误判结束
+  const exit1 = tracker.observeHud({ hudText: "朱紫国 (110,90)", activeTasks: [taskSmall], now: 8_000 });
+  assert.equal(exit1.settledBattle, null);
+  // 连续非战斗帧且超过 1.8s -> 结算一回合胜利
+  const exit2 = tracker.observeHud({ hudText: "朱紫国 (110,90)", activeTasks: [taskSmall], now: 10_200 });
+  assert.ok(exit2.settledBattle);
+  assert.equal(exit2.settledBattle.totalRounds, 1);
+  assert.equal(exit2.settledBattle.roundBucket, "one_round");
+  assert.equal(exit2.settledBattle.rounds[0].totalDamage, 4200);
+  assert.equal(exit2.settledBattle.rounds[0].critCount, 1);
+  assert.deepEqual(
+    exit2.journalEntries.map((j) => j.phase),
+    ["round_settled", "battle_completed"],
+  );
+
+  // 第二场：三回合（含 OCR 单帧误读 90 抗抖）
+  const taskZombie = { ...taskSmall, x: 55, y: 66, archetype: "jiangshi", acceptedAt: 12_000 };
+  tracker.observeHud({ hudText: "剩余回合 99", activeTasks: [taskZombie], now: 13_000 });
+  // 单帧误读 90（步长 9），应忽略
+  const glitch = tracker.observeHud({ hudText: "剩余回合 90", activeTasks: [taskZombie], now: 14_000 });
+  assert.equal(glitch.activeBattle?.totalRounds, 1);
+  // 第 2 回合（间隔 >= 2.5s 且步长为 1）
+  const r2 = tracker.observeHud({ hudText: "剩余回合 98", activeTasks: [taskZombie], now: 19_000 });
+  assert.equal(r2.activeBattle?.totalRounds, 2);
+  assert.equal(r2.journalEntries.some((j) => j.phase === "round_settled" && j.round === 1), true);
+  assert.equal(r2.journalEntries.some((j) => j.phase === "round_started" && j.round === 2), true);
+  // 第 3 回合
+  const r3 = tracker.observeHud({ hudText: "剩余回合 97", activeTasks: [taskZombie], now: 25_000 });
+  assert.equal(r3.activeBattle?.totalRounds, 3);
+  const done2 = tracker.finalizeNow("task_settled", 30_000);
+  assert.ok(done2.settledBattle);
+  assert.equal(done2.settledBattle.totalRounds, 3);
+  assert.equal(done2.settledBattle.roundBucket, "multi_round");
+
+  let session = createEmptyCombatSession(1_000);
+  session = upsertBattleInSession(session, exit2.settledBattle);
+  session = upsertBattleInSession(session, done2.settledBattle);
+  const summary = summarizeBattleRounds(session);
+  assert.equal(summary.totalBattles, 2);
+  assert.equal(summary.oneRoundBattles, 1);
+  assert.equal(summary.multiRoundBattles, 1);
+  assert.equal(summary.oneRoundRatePct, 50);
+  assert.equal(summary.avgRounds, 2);
+  assert.equal(summary.oneRoundMonsters.some((m) => m.archetype === "niutou"), true);
+  assert.equal(summary.multiRoundMonsters.some((m) => m.archetype === "jiangshi"), true);
+});
+
+test("generateDemoCombatBattles 生成完整一回合与多回合对照数据", () => {
+  const session = createEmptyCombatSession(1_700_000_000_000);
+  session.battles = generateDemoCombatBattles(session.sessionId);
+  const rounds = summarizeBattleRounds(session);
+  assert.equal(rounds.totalBattles, 10);
+  assert.ok(rounds.oneRoundBattles >= 3);
+  assert.ok(rounds.multiRoundBattles >= 4);
+  assert.ok(rounds.oneRoundMonsters.some((m) => m.archetype === "niutou"));
+  assert.ok(rounds.multiRoundMonsters.some((m) => m.archetype === "jiangshi"));
 });
