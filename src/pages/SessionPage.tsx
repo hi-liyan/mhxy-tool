@@ -5,7 +5,6 @@ import { accountDisplay } from "../characterData";
 import { useNow, useStore } from "../store";
 import { CoinDropForm, DropList, ItemDropForm } from "../components/drops";
 import { Modal, Stat, profitTone, useUi } from "../components/ui";
-import { SessionSummaryRow } from "../components/SessionSummaryRow";
 import { OverviewCalendarPanel, PinnedToolsModal, usePinnedTools } from "../components/OverviewCalendarPanel";
 import { TOOLS, type ToolKey } from "../toolsRegistry";
 import { useGoldRefresh } from "../components/gold";
@@ -20,7 +19,6 @@ import {
   fmtPoints,
   fmtTime,
   fromLocalInput,
-  groupSessionsByDay,
   resolveEnd,
   sessionStats,
   startOfDay,
@@ -36,11 +34,13 @@ export default function SessionPage({
   onOfflineHandled,
   onOpenTool,
   onOpenSession,
+  onGoHistory,
 }: {
   offlineRequested: boolean;
   onOfflineHandled: () => void;
   onOpenTool: (tool: ToolKey) => void;
   onOpenSession: (sessionId: string) => void;
+  onGoHistory: () => void;
 }) {
   const { db } = useStore();
   const active = db.sessions.find((s) => s.endAt === null);
@@ -56,16 +56,18 @@ export default function SessionPage({
       onOpenTool={onOpenTool}
     />
   ) : (
-    <StartPanel onOpenTool={onOpenTool} onOpenSession={onOpenSession} />
+    <StartPanel onOpenTool={onOpenTool} onOpenSession={onOpenSession} onGoHistory={onGoHistory} />
   );
 }
 
 function StartPanel({
   onOpenTool,
   onOpenSession,
+  onGoHistory,
 }: {
   onOpenTool: (tool: ToolKey) => void;
   onOpenSession: (sessionId: string) => void;
+  onGoHistory: () => void;
 }) {
   const { db, update } = useStore();
   const { toast } = useUi();
@@ -101,82 +103,133 @@ function StartPanel({
     return { count: list.length, stats: sumStats(list.map((s) => sessionStats(s))) };
   }, [db.sessions]);
 
-  const recentGroups = useMemo(() => {
-    const list = db.sessions
-      .filter((s) => s.endAt !== null)
-      .sort((a, b) => b.startAt - a.startAt)
-      .slice(0, 8);
-    return groupSessionsByDay(list);
-  }, [db.sessions]);
+  const goldMetaTitle = [
+    `${n} 个号 · 每小时约 ${fmtPoints(hourPoints)} 点 ≈ ${fmtCoin(hourPoints * db.settings.coinPerPoint)} 梦幻币`,
+    db.settings.goldHistory[0]
+      ? `金价更新：${fmtDateTime(db.settings.goldHistory[0].time)} ${db.settings.goldHistory[0].source === "cbg" ? "藏宝阁" : "手动"}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("；");
 
-  return (
-    <div className="page home-page">
-      <div className="page-head home-page-head">
-        <h1>总览</h1>
-        <div className="muted small num">
-          今日 {today.count} 场 · {fmtDuration(today.stats.duration)} · 净收益{" "}
-          <b className={profitTone(today.stats.profit)}>{fmtCoin(today.stats.profit)}</b>
+  const centerTop = (
+    <div className="yj-top-stack">
+      <div className="yj-ticker-bar">
+        <h1 className="yj-page-title">总览</h1>
+        <div className="yj-ticker-metrics num">
+          <span className="yj-ticker-item">
+            <span className="muted">今日</span>
+            <b>{today.count} 场</b>
+          </span>
+          <i className="yj-ticker-sep" aria-hidden="true" />
+          <span className="yj-ticker-item">
+            <span className="muted">在线</span>
+            <b>{fmtDuration(today.stats.duration)}</b>
+          </span>
+          <i className="yj-ticker-sep" aria-hidden="true" />
+          <span className="yj-ticker-item" title={`${fmtPoints(today.stats.points)} 点`}>
+            <span className="muted">点卡</span>
+            <b className="loss">
+              {today.stats.cost > 0 ? "-" : ""}
+              {fmtCoin(today.stats.cost)}
+            </b>
+          </span>
+          <i className="yj-ticker-sep" aria-hidden="true" />
+          <span className="yj-ticker-item">
+            <span className="muted">总收</span>
+            <b className="gold">{fmtCoin(today.stats.income)}</b>
+          </span>
+          <i className="yj-ticker-sep" aria-hidden="true" />
+          <span className="yj-ticker-item yj-ticker-profit">
+            <span className="muted">净收益</span>
+            <b className={profitTone(today.stats.profit)}>
+              {today.stats.profit > 0 ? "+" : ""}
+              {fmtCoin(today.stats.profit)}
+            </b>
+          </span>
         </div>
       </div>
 
-      <section className="card">
-        <div className="card-head">
-          <h2>选择本次上线的号</h2>
-          <div className="actions">
-            <button className="link" onClick={() => setSelected(new Set(db.accounts.map((a) => a.id)))}>
-              全选
-            </button>
-            <button className="link" onClick={() => setSelected(new Set())}>
-              清空
-            </button>
-          </div>
-        </div>
-        {db.accounts.length === 0 ? (
-          <div className="empty">还没有账号，请到「设置」中添加</div>
-        ) : (
-          <div className="accounts">
-            {db.accounts.map((a) => {
+      <section className="card yj-launch-strip">
+        <div className="yj-launch-accounts">
+          {db.accounts.length === 0 ? (
+            <span className="muted small">还没有账号，请到「设置」中添加</span>
+          ) : (
+            db.accounts.map((a) => {
               const { displayName, sect, sectShort } = accountDisplay(a, a.name);
               const avatar = resolveRoleAvatar(a.profile, "small");
               const isOn = selected.has(a.id);
               const tip = [a.name, displayName !== a.name ? displayName : "", sect].filter(Boolean).join(" · ");
               return (
-                <button key={a.id} className={`account ${isOn ? "on" : ""}`} onClick={() => toggle(a.id)} title={tip}>
-                  <span className="check">{isOn ? "✓" : ""}</span>
-                  {avatar && (
-                    <img className={`account-avatar ${isOn ? "online" : "offline"}`} src={avatar} alt="" />
-                  )}
-                  <span>{displayName}</span>
-                  {sectShort && <span className="account-sect">{sectShort}</span>}
+                <button
+                  key={a.id}
+                  type="button"
+                  className={`yj-acc-chip ${isOn ? "on" : ""} ${avatar ? "has-avatar" : ""}`}
+                  onClick={() => toggle(a.id)}
+                  title={tip}
+                >
+                  {avatar && <img className={`yj-acc-avatar ${isOn ? "on" : ""}`} src={avatar} alt="" />}
+                  <span className="yj-acc-label">
+                    <span className="yj-acc-name">{displayName}</span>
+                    {sectShort && <span className="yj-acc-sect"> · {sectShort}</span>}
+                  </span>
+                  <span className="yj-acc-check" aria-hidden="true">
+                    {isOn ? "✓" : ""}
+                  </span>
                 </button>
               );
-            })}
-          </div>
-        )}
-        <div className="start-row">
-          <div className="muted small">
-            {n} 个号 · 每小时约 {fmtPoints(hourPoints)} 点 ≈ {fmtCoin(hourPoints * db.settings.coinPerPoint)} 梦幻币 · 金价 1 元 = {fmtCoin(db.settings.goldPrice)}
-            {db.settings.goldHistory[0] && `（${fmtDateTime(db.settings.goldHistory[0].time)} ${db.settings.goldHistory[0].source === "cbg" ? "藏宝阁" : "手动"}）`}
+            })
+          )}
+          {db.accounts.length > 0 && (
+            <span className="yj-acc-bulk">
+              <button type="button" className="link small" onClick={() => setSelected(new Set(db.accounts.map((a) => a.id)))}>
+                全选
+              </button>
+              <button type="button" className="link small" onClick={() => setSelected(new Set())}>
+                清空
+              </button>
+            </span>
+          )}
+        </div>
+
+        <div className="yj-launch-actions">
+          <span className="yj-gold-hint muted small num" title={goldMetaTitle}>
+            1元={fmtCoin(db.settings.goldPrice)}
             {gold$.available && (
-              <button className="link" style={{ marginLeft: 8 }} onClick={gold$.refresh} disabled={gold$.loading}>
-                {gold$.loading ? "获取中…" : "刷新金价"}
+              <button
+                type="button"
+                className="link small yj-gold-refresh"
+                onClick={gold$.refresh}
+                disabled={gold$.loading}
+              >
+                {gold$.loading ? "获取中…" : "刷新"}
               </button>
             )}
-          </div>
-          <div className="start-actions">
-            <button
-              className={`btn ghost start-time-btn ${customStartAt !== null ? "edited" : ""}`}
-              onClick={() => setTimeModalOpen(true)}
-              title="已经登录游戏一段时间时，可提前设置开刷时间"
-            >
-              {customStartAt !== null ? `上线 ${fmtTime(customStartAt)}` : "上线时间：现在"}
-            </button>
-            <button className="btn primary big" onClick={start} disabled={n === 0}>
-              开刷
-            </button>
-          </div>
+          </span>
+          <button
+            type="button"
+            className={`btn yj-time-btn ${customStartAt !== null ? "edited" : ""}`}
+            onClick={() => setTimeModalOpen(true)}
+            title="已经登录游戏一段时间时，可提前设置开刷时间"
+          >
+            {customStartAt !== null ? fmtTime(customStartAt) : "现在"}
+          </button>
+          <button type="button" className="btn yj-start-btn" onClick={start} disabled={n === 0}>
+            开刷
+          </button>
         </div>
       </section>
+    </div>
+  );
+
+  return (
+    <div className="yj-home-root">
+      <OverviewCalendarPanel
+        centerTop={centerTop}
+        onOpenTool={onOpenTool}
+        onOpenSession={onOpenSession}
+        onGoHistory={onGoHistory}
+      />
 
       {timeModalOpen && (
         <StartTimeModal
@@ -191,49 +244,6 @@ function StartPanel({
           }}
           onClose={() => setTimeModalOpen(false)}
         />
-      )}
-
-      <div className="stats home-kpi-grid">
-        <Stat label="今日场次" value={today.count} />
-        <Stat label="今日在线" value={fmtDuration(today.stats.duration)} />
-        <Stat label="点卡消耗" value={fmtCoin(today.stats.cost)} sub={`${fmtPoints(today.stats.points)} 点`} />
-        <Stat label="总收入" value={fmtCoin(today.stats.income)} tone="gold" />
-        <Stat label="净收益" value={fmtCoin(today.stats.profit)} tone={profitTone(today.stats.profit)} />
-      </div>
-
-      <OverviewCalendarPanel onOpenTool={onOpenTool} onOpenSession={onOpenSession} />
-
-      {recentGroups.length > 0 && (
-        <section className="card">
-          <div className="card-head">
-            <h2>最近记录</h2>
-            <span className="muted small">按天汇总</span>
-          </div>
-          <div className="recent-days">
-            {recentGroups.map((g) => (
-              <div key={g.day} className="recent-day">
-                <div className="recent-day-head">
-                  <div className="recent-day-title">
-                    <span className={`day-tag ${g.label.title === "今天" ? "today" : ""}`}>{g.label.title}</span>
-                    <span className="muted small">{g.label.sub}</span>
-                    <span className="muted small">· {g.sessions.length} 场 · {fmtDuration(g.stats.duration)}</span>
-                  </div>
-                  <b className={`num ${profitTone(g.stats.profit)}`}>
-                    {g.stats.profit > 0 ? "+" : ""}
-                    {fmtCoin(g.stats.profit)}
-                  </b>
-                </div>
-                <div className="recent-rows">
-                  {g.sessions.map((s) => (
-                    <div key={s.id} className="recent-row">
-                      <SessionSummaryRow session={s} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
       )}
     </div>
   );

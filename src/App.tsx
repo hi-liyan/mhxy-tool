@@ -7,6 +7,7 @@ import { customTitlebar, platform } from "./platform";
 import { useNow, useStore } from "./store";
 import { fmtClock, fmtCoin, parseDateKey, sessionStats, sessionDuration, startOfToday, sumStats } from "./utils";
 import { profitTone, useUi } from "./components/ui";
+import { NavIcon } from "./components/NavIcons";
 import SessionPage from "./pages/SessionPage";
 import HistoryPage from "./pages/HistoryPage";
 import AnalysisPage from "./pages/AnalysisPage";
@@ -23,19 +24,42 @@ import { desktop } from "./storage";
 import { FirstLoginMergeModal, formatSyncStatusLabel } from "./components/CloudSyncCard";
 import { UpdateModal, useAppUpdater } from "./components/UpdateModal";
 
-const PAGES = [
-  { key: "session", label: "总览" },
-  { key: "history", label: "历史记录" },
-  { key: "analysis", label: "统计分析" },
-  { key: "items", label: "物品库" },
-  { key: "characters", label: "角色档案" },
-  { key: "pets", label: "召唤兽档案" },
-  { key: "notes", label: "笔记" },
-  { key: "tools", label: "工具箱" },
-  { key: "ai", label: "AI 助手" },
-  { key: "settings", label: "设置" },
+const NAV_GROUPS = [
+  {
+    key: "ledger",
+    label: "记账",
+    items: [
+      { key: "session", label: "总览" },
+      { key: "history", label: "历史记录" },
+      { key: "analysis", label: "统计分析" },
+    ],
+  },
+  {
+    key: "archive",
+    label: "档案",
+    items: [
+      { key: "characters", label: "角色档案" },
+      { key: "pets", label: "召唤兽档案" },
+      { key: "items", label: "物品库" },
+    ],
+  },
+  {
+    key: "assist",
+    label: "助手",
+    items: [
+      { key: "tools", label: "工具箱" },
+      { key: "notes", label: "笔记" },
+      { key: "ai", label: "AI 助手" },
+    ],
+  },
+  {
+    key: "system",
+    label: "系统",
+    items: [{ key: "settings", label: "设置" }],
+  },
 ] as const;
-type PageKey = (typeof PAGES)[number]["key"];
+
+type PageKey = (typeof NAV_GROUPS)[number]["items"][number]["key"];
 
 export default function App() {
   const [page, setPage] = useState<PageKey>("session");
@@ -101,23 +125,39 @@ export default function App() {
           <img className="brand-logo" src={logo} alt="梦幻西游" draggable={false} />
         </div>
         <LayoutGroup id="sidebar-nav">
-          <nav>
-            {PAGES.map((p) => {
-              const activeNav = page === p.key;
-              return (
-                <motion.button
-                  key={p.key}
-                  className={activeNav ? "active" : ""}
-                  onClick={() => navigate(p.key)}
-                  whileTap={{ scale: 0.96 }}
-                  transition={SPRING_SNAP}
-                >
-                  {activeNav && <motion.span className="nav-active-pill" layoutId="sidebar-active-pill" transition={SPRING_SNAP} />}
-                  <span className="nav-label">{p.label}</span>
-                  {p.key === "settings" && updater.info?.has_update && <span className="nav-badge">新</span>}
-                </motion.button>
-              );
-            })}
+          <nav className="nav-grouped" aria-label="主导航">
+            {NAV_GROUPS.map((group) => (
+              <div key={group.key} className={`nav-group nav-group-${group.key}`}>
+                <div className="nav-group-label">{group.label}</div>
+                <div className="nav-group-items">
+                  {group.items.map((p) => {
+                    const activeNav = page === p.key;
+                    return (
+                      <motion.button
+                        key={p.key}
+                        className={activeNav ? "active" : ""}
+                        onClick={() => navigate(p.key)}
+                        whileTap={{ scale: 0.96 }}
+                        transition={SPRING_SNAP}
+                      >
+                        {activeNav && (
+                          <motion.span
+                            className="nav-active-pill"
+                            layoutId="sidebar-active-pill"
+                            transition={SPRING_SNAP}
+                          />
+                        )}
+                        <NavIcon name={p.key} className="nav-icon" />
+                        <span className="nav-label">{p.label}</span>
+                        {p.key === "settings" && updater.info?.has_update && (
+                          <span className="nav-badge">新</span>
+                        )}
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </nav>
         </LayoutGroup>
         <div className="side-foot">
@@ -127,16 +167,21 @@ export default function App() {
               正在刷 {fmtClock(sessionDuration(active, now))}
             </button>
           ) : (
-            <div className="muted small">当前未上线</div>
+            <div className="side-idle">
+              <span className="side-idle-dot" />
+              <span>未上线 · 待命</span>
+            </div>
           )}
           <div className="today">
-            <span className="muted small">今日净收益</span>
-            <b className={profitTone(today.profit)}>{fmtCoin(today.profit)}</b>
+            <span className="muted small">今日</span>
+            <b className={profitTone(today.profit)}>
+              {today.profit > 0 ? "+" : ""}
+              {fmtCoin(today.profit)}
+            </b>
           </div>
           <button
             type="button"
             className="muted small sync-sidebar-status"
-            style={{ textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}
             onClick={() => {
               setFocusSettingsTab("cloud");
               navigate("settings");
@@ -169,6 +214,7 @@ export default function App() {
                   setFocusSessionId(id);
                   navigate("history");
                 }}
+                onGoHistory={() => navigate("history")}
               />
             </PageTransition>
           )}
