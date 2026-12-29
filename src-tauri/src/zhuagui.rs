@@ -163,16 +163,84 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8], label: &str) -> Result<(), Stri
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建数据目录失败: {e}"))?;
     }
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&tmp, bytes).map_err(|e| format!("写入{label}临时文件失败: {e}"))?;
-    // Windows 下 rename 到已存在文件可能失败，先尝试直接 rename，失败时先删旧文件再 rename
-    if fs::rename(&tmp, path).is_err() {
+    let pid = std::process::id();
+    let tmp = path.with_extension(format!("{pid}.tmp"));
+    let mut tmp_file =
+        fs::File::create(&tmp).map_err(|e| format!("创建{label}临时文件失败: {e}"))?;
+    tmp_file
+        .write_all(bytes)
+        .and_then(|_| tmp_file.sync_all())
+        .map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("写入{label}临时文件失败: {e}")
+        })?;
+    drop(tmp_file);
+
+    // Windows 下 rename 到已存在目标可能失败：先将旧文件移到 .bak，新文件到位后再删 .bak；失败则还原 .bak
+    if let Err(first_err) = fs::rename(&tmp, path) {
         if path.exists() {
-            fs::remove_file(path).map_err(|e| format!("替换{label}失败: {e}"))?;
+            let bak = path.with_extension(format!("{pid}.bak"));
+            let _ = fs::remove_file(&bak);
+            if let Err(bak_err) = fs::rename(path, &bak) {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!(
+                    "准备替换{label}失败（已保留原文件）: {bak_err}；{first_err}"
+                ));
+            }
+            if let Err(swap_err) = fs::rename(&tmp, path) {
+                let _ = fs::rename(&bak, path);
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("保存{label}失败（已恢复原文件）: {swap_err}"));
+            }
+            let _ = fs::remove_file(&bak);
+        } else {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("保存{label}失败: {first_err}"));
         }
-        fs::rename(&tmp, path).map_err(|e| format!("保存{label}失败: {e}"))?;
     }
     Ok(())
+}
+
+/// 将抓鬼日志与战斗统计数据复制到指定的备份子目录（返回复制的文件数量）。
+pub(crate) fn copy_zhuagui_backup(data_dir: &Path, dst_dir: &Path) -> Result<usize, String> {
+    let _g = io_guard();
+    let mut copied = 0usize;
+    let files = [
+        LOG_FILE,
+        OCR_PROFILE_FILE,
+        MONSTER_TEMPLATES_FILE,
+        COMBAT_PROFILES_FILE,
+        COMBAT_ROUNDS_FILE,
+    ];
+    for name in files {
+        let src = data_dir.join(name);
+        if src.is_file() {
+            fs::create_dir_all(dst_dir).map_err(|e| format!("创建抓鬼备份目录失败: {e}"))?;
+            fs::copy(&src, dst_dir.join(name))
+                .map_err(|e| format!("备份抓鬼文件 {name} 失败: {e}"))?;
+            copied += 1;
+        }
+    }
+    let sessions_src = data_dir.join(COMBAT_SESSIONS_DIR);
+    if sessions_src.is_dir() {
+        let sessions_dst = dst_dir.join(COMBAT_SESSIONS_DIR);
+        for entry in fs::read_dir(&sessions_src)
+            .map_err(|e| format!("读取战斗统计目录失败: {e}"))?
+            .flatten()
+        {
+            let p = entry.path();
+            if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("json") {
+                if let Some(fname) = p.file_name() {
+                    fs::create_dir_all(&sessions_dst)
+                        .map_err(|e| format!("创建抓鬼阶段备份目录失败: {e}"))?;
+                    fs::copy(&p, sessions_dst.join(fname))
+                        .map_err(|e| format!("备份战斗阶段文件失败: {e}"))?;
+                    copied += 1;
+                }
+            }
+        }
+    }
+    Ok(copied)
 }
 
 fn write_json_atomic(path: &Path, json: &str, label: &str) -> Result<(), String> {
@@ -775,5 +843,28 @@ mod tests {
         );
         assert!(sanitize_session_id("../bad").is_err());
         assert!(sanitize_session_id("").is_err());
+    }
+
+    #[test]
+    fn zhuagui_backup_copies_logs_and_sessions() {
+        let base = std::env::temp_dir().join(format!("mhxy-zg-bak-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let data = base.join("data");
+        let dst = base.join("backups/zhuagui-2026");
+        write_json_atomic(
+            &data.join(LOG_FILE),
+            r#"{"version":1,"entries":[]}"#,
+            "抓鬼日志",
+        )
+        .unwrap();
+        let sess_dir = data.join(COMBAT_SESSIONS_DIR);
+        fs::create_dir_all(&sess_dir).unwrap();
+        fs::write(sess_dir.join("cs_1.json"), r#"{"sessionId":"cs_1"}"#).unwrap();
+
+        let copied = copy_zhuagui_backup(&data, &dst).unwrap();
+        assert_eq!(copied, 2);
+        assert!(dst.join(LOG_FILE).is_file());
+        assert!(dst.join(COMBAT_SESSIONS_DIR).join("cs_1.json").is_file());
+        let _ = fs::remove_dir_all(&base);
     }
 }

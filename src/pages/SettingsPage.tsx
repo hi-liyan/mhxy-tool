@@ -481,7 +481,9 @@ export default function SettingsPage({
             {tab === "data" && (
               <section className="card">
         <h2>数据</h2>
-        <p className="muted small">所有数据保存在本地目录（data.json），备份在其中的 backups 文件夹：</p>
+        <p className="muted small">
+          记账数据（data.json）与抓鬼日志、战斗阶段档案保存在本地目录，点击立即备份将一并复制到 backups 文件夹：
+        </p>
         <code className="path" data-tauri-drag-region="false">{dataDir}</code>
         <div className="row" style={{ marginTop: 12 }}>
           <button className="btn" onClick={() => openDataDir().catch((e) => toast(String(e), "err"))}>

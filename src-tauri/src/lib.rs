@@ -60,7 +60,7 @@ fn save_data(app: AppHandle, content: String) -> Result<(), String> {
     Ok(())
 }
 
-/// 把当前数据复制一份到 backups/ 目录，返回备份文件路径
+/// 把当前数据及抓鬼日志/阶段数据复制一份到 backups/ 目录，返回备份文件路径
 #[tauri::command]
 fn backup_data(app: AppHandle, stamp: String) -> Result<String, String> {
     if stamp.is_empty() || !stamp.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
@@ -68,14 +68,19 @@ fn backup_data(app: AppHandle, stamp: String) -> Result<String, String> {
     }
     let dir = data_dir(&app)?;
     let src = dir.join(DATA_FILE);
-    if !src.exists() {
-        return Err("还没有数据可以备份".into());
-    }
     let backup_dir = dir.join("backups");
     fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
-    let target = backup_dir.join(format!("data-{stamp}.json"));
-    fs::copy(&src, &target).map_err(|e| format!("备份失败: {e}"))?;
-    Ok(target.display().to_string())
+    let zhuagui_dst = backup_dir.join(format!("zhuagui-{stamp}"));
+    let zg_copied = zhuagui::copy_zhuagui_backup(&dir, &zhuagui_dst)?;
+    if !src.exists() && zg_copied == 0 {
+        return Err("还没有数据可以备份".into());
+    }
+    if src.exists() {
+        let target = backup_dir.join(format!("data-{stamp}.json"));
+        fs::copy(&src, &target).map_err(|e| format!("备份失败: {e}"))?;
+        return Ok(target.display().to_string());
+    }
+    Ok(zhuagui_dst.display().to_string())
 }
 
 #[tauri::command]
