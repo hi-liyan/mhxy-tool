@@ -89,8 +89,10 @@ export interface OverlayWindowSize {
   height: number;
 }
 
+export const ZHUAGUI_OVERLAY_PILL_SIZE: OverlayWindowSize = { width: 256, height: 44 };
+export const ZHUAGUI_OVERLAY_PILL_WIDE_SIZE: OverlayWindowSize = { width: 294, height: 44 };
 export const ZHUAGUI_OVERLAY_MIN_SIZE: OverlayWindowSize = { width: 264, height: 220 };
-export const ZHUAGUI_OVERLAY_DEFAULT_SIZE: OverlayWindowSize = { width: 320, height: 390 };
+export const ZHUAGUI_OVERLAY_DEFAULT_SIZE: OverlayWindowSize = { width: 320, height: 368 };
 
 export function loadSavedZhuaguiOverlaySize(): OverlayWindowSize {
   try {

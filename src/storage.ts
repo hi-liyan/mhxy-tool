@@ -846,6 +846,13 @@ export const zhuagui = {
     if (!inTauri) return;
     return invoke<void>("zhuagui_overlay_hide");
   },
+  resizeOverlay: async (size: { width: number; height: number }): Promise<void> => {
+    if (!inTauri) return;
+    return invoke<void>("zhuagui_overlay_resize", {
+      width: size.width,
+      height: size.height,
+    });
+  },
   showMainFromOverlay: async (): Promise<void> => {
     if (!inTauri) return;
     return invoke<void>("main_show");

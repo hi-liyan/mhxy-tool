@@ -33,6 +33,7 @@ const isQuickPad =
 const isZhuaguiPad =
   Boolean((window as { __ZHUAGUI_PAD__?: boolean }).__ZHUAGUI_PAD__) ||
   new URLSearchParams(window.location.search).get("window") === "zhuagui-pad";
+if (isZhuaguiPad) document.documentElement.classList.add("is-zg-glass");
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

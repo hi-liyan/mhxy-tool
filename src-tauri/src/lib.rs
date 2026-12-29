@@ -299,6 +299,7 @@ pub fn run() {
             desktop::cixin_overlay_hide,
             desktop::zhuagui_overlay_show,
             desktop::zhuagui_overlay_hide,
+            desktop::zhuagui_overlay_resize,
             ocr::zhuagui_ocr,
             zhuagui::zhuagui_load_log,
             zhuagui::zhuagui_save_log,

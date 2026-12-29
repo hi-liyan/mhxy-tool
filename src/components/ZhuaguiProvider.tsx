@@ -68,6 +68,8 @@ import {
 } from "./zhuaguiOcr";
 import {
   ZHUAGUI_EV,
+  ZHUAGUI_OVERLAY_PILL_SIZE,
+  ZHUAGUI_OVERLAY_PILL_WIDE_SIZE,
   computeEfficiencyTips,
   computeZhuaguiStats,
   formatDuration,
@@ -990,7 +992,21 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       await zhuagui.closeOverlay();
       setOverlayOpen(false);
     } else {
-      const size = loadSavedZhuaguiOverlaySize();
+      const hasTask = Boolean(smallRef.current || bigRef.current);
+      const hasToggle = Boolean(
+        sharingRef.current ||
+          watchingRef.current ||
+          activeSourceRef.current ||
+          activeObsSceneRef.current ||
+          lastSourceRef.current ||
+          lastObsSceneRef.current ||
+          prefsRef.current.watchDirs.length > 0,
+      );
+      const size = hasTask
+        ? loadSavedZhuaguiOverlaySize()
+        : hasToggle
+          ? ZHUAGUI_OVERLAY_PILL_WIDE_SIZE
+          : ZHUAGUI_OVERLAY_PILL_SIZE;
       await zhuagui.openOverlay(size);
       setOverlayOpen(true);
     }

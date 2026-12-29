@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { zhuagui } from "../storage";
 import {
@@ -11,7 +11,15 @@ import {
   type GhostKind,
 } from "./zhuaguiData";
 import { ZhuaguiMapCanvas } from "./ZhuaguiMapCanvas";
-import { ZHUAGUI_EV, formatDuration, saveZhuaguiOverlaySize, type ZhuaguiOverlayPayload } from "./zhuaguiSync";
+import {
+  ZHUAGUI_EV,
+  ZHUAGUI_OVERLAY_PILL_SIZE,
+  ZHUAGUI_OVERLAY_PILL_WIDE_SIZE,
+  formatDuration,
+  loadSavedZhuaguiOverlaySize,
+  saveZhuaguiOverlaySize,
+  type ZhuaguiOverlayPayload,
+} from "./zhuaguiSync";
 
 const EMPTY_PAYLOAD: ZhuaguiOverlayPayload = {
   smallGhost: null,
@@ -22,19 +30,25 @@ const EMPTY_PAYLOAD: ZhuaguiOverlayPayload = {
   canToggleCapture: false,
   hourCount: 0,
   lastEntry: null,
-  statusText: "等待主窗推送或手动录入…",
+  statusText: "待命",
 };
 
 /**
  * 独立置顶抓鬼悬浮窗（label: "zhuagui-pad"）。
- * 极简无外框卡片设计，优先按底图真实比例铺满地图显示区域；
- * 不显示“开眼”状态与已下线的伤害统计。
+ * 方案 C · 灵动胶囊（玄墨琉璃配色）：
+ * - 待命无任务时自动收束为迷你悬浮胶囊（~256×44），不遮挡游戏画面；
+ * - 接到任务后自动展开为深色烟熏半透玻璃面板并展示真实比例地图；
+ * - 使用纯透明窗壳 + 细腻静态磨砂噪点 CSS，彻底消除 Win11 WebView2 拖拽闪烁与白边撕裂。
  */
 export function ZhuaguiOverlay() {
   const [payload, setPayload] = useState<ZhuaguiOverlayPayload>(EMPTY_PAYLOAD);
-  const [viewportH, setViewportH] = useState(() => window.innerHeight || 390);
+  const [viewportH, setViewportH] = useState(() => window.innerHeight || 368);
   const [viewportW, setViewportW] = useState(() => window.innerWidth || 320);
   const [pickOpenKind, setPickOpenKind] = useState<GhostKind | null>(null);
+
+  const isExpandedRef = useRef(false);
+  const lastSizeKeyRef = useRef("");
+  const suppressSaveUntilRef = useRef(0);
 
   useEffect(() => {
     if (!zhuagui.available) return;
@@ -47,15 +61,50 @@ export function ZhuaguiOverlay() {
     };
   }, []);
 
+  const ranked = useMemo(
+    () => rankGhostTasks(payload.smallGhost, payload.bigGhost, payload.moonMaps),
+    [payload.smallGhost, payload.bigGhost, payload.moonMaps],
+  );
+
+  const isExpanded = ranked.length > 0;
+  isExpandedRef.current = isExpanded;
+  const isActive = payload.sharing || payload.watching;
+  const showToggleBtn = isActive || payload.canToggleCapture;
+  const showFoot = isExpanded && payload.lastEntry !== null;
+
+  // 在待命胶囊与展开地图面板之间自动切换真实窗口尺寸
+  useEffect(() => {
+    if (!zhuagui.available) return;
+    const target = !isExpanded
+      ? showToggleBtn
+        ? ZHUAGUI_OVERLAY_PILL_WIDE_SIZE
+        : ZHUAGUI_OVERLAY_PILL_SIZE
+      : (() => {
+          const saved = loadSavedZhuaguiOverlaySize();
+          return ranked.length === 2 && saved.height < 440
+            ? { width: saved.width, height: 440 }
+            : saved;
+        })();
+    const key = `${isExpanded ? ranked.length : 0}:${target.width}x${target.height}`;
+    if (key === lastSizeKeyRef.current) return;
+    lastSizeKeyRef.current = key;
+    suppressSaveUntilRef.current = Date.now() + 450;
+    void zhuagui.resizeOverlay(target).catch(() => {});
+  }, [isExpanded, ranked.length, showToggleBtn]);
+
+  // 仅在展开态且非程序自动调尺寸期间，持久化用户手动调整的面板尺寸
   useEffect(() => {
     let timer: number | null = null;
     const onResize = () => {
-      setViewportH(window.innerHeight || 390);
+      setViewportH(window.innerHeight || 368);
       setViewportW(window.innerWidth || 320);
+      if (!isExpandedRef.current || Date.now() < suppressSaveUntilRef.current) return;
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        saveZhuaguiOverlaySize(window.innerWidth, window.innerHeight);
-      }, 200);
+        if (isExpandedRef.current && Date.now() >= suppressSaveUntilRef.current) {
+          saveZhuaguiOverlaySize(window.innerWidth, window.innerHeight);
+        }
+      }, 220);
     };
     window.addEventListener("resize", onResize);
     return () => {
@@ -64,27 +113,23 @@ export function ZhuaguiOverlay() {
     };
   }, []);
 
-  const ranked = useMemo(
-    () => rankGhostTasks(payload.smallGhost, payload.bigGhost, payload.moonMaps),
-    [payload.smallGhost, payload.bigGhost, payload.moonMaps],
-  );
-
-  const isActive = payload.sharing || payload.watching;
-
-  // 依据实际顶栏/底栏/任务标题栏/策略行数动态扣减非地图高度，避免默认尺寸下出现无谓滚动
   const mapMaxHeight = useMemo(() => {
-    const charsPerLine = Math.max(18, Math.floor((viewportW - 14) / 11));
-    const fixedChrome = 2 + 29 + 22; // 边框 + 顶栏 + 底栏
+    if (!isExpanded) return 0;
+    const charsPerLine = Math.max(16, Math.floor((viewportW - 32) / 11));
+    const headH = 38;
+    const bodyPad = 14;
+    const footH = showFoot ? 20 : 0;
     const panesChrome = ranked.reduce((sum, item, idx) => {
       const stratH =
         item.task.archetype !== "unknown"
-          ? Math.ceil(GHOST_ARCHETYPES[item.task.archetype].strategy.length / charsPerLine) * 15 + 9
+          ? Math.ceil(GHOST_ARCHETYPES[item.task.archetype].strategy.length / charsPerLine) * 15 + 12
           : 0;
-      return sum + 28 + stratH + (idx > 0 ? 1 : 0);
+      const pickerH = pickOpenKind === item.task.kind ? 34 : 0;
+      return sum + 32 + pickerH + stratH + (idx > 0 ? 8 : 0);
     }, 0);
-    const usable = Math.max(88, viewportH - fixedChrome - panesChrome);
+    const usable = Math.max(88, viewportH - headH - bodyPad - footH - panesChrome);
     return ranked.length === 2 ? Math.floor(usable / 2) : usable;
-  }, [ranked, viewportH, viewportW]);
+  }, [isExpanded, pickOpenKind, ranked, showFoot, viewportH, viewportW]);
 
   function handleMarkDone(kind: GhostKind) {
     setPickOpenKind(null);
@@ -118,16 +163,16 @@ export function ZhuaguiOverlay() {
   }
 
   return (
-    <div className="zg-pad-root" data-tauri-drag-region="deep">
-      <div className="zg-pad-head">
+    <div className={`zg-pad-root ${isExpanded ? "is-expanded" : "is-pill"}`} data-tauri-drag-region="deep">
+      <header className="zg-pad-head">
         <span className="zg-pad-status" title={payload.sharing ? "实时共享中" : payload.watching ? "目录监听中" : "待命"}>
-          <span className={isActive ? "cixin-watch-dot on" : "cixin-watch-dot"} />
+          <span className={isActive ? "cixin-watch-dot on" : "cixin-watch-dot zg-idle-dot"} />
           <span>{payload.sharing ? "共享" : payload.watching ? "监听" : "待命"}</span>
         </span>
-        {(isActive || payload.canToggleCapture) && (
+        {showToggleBtn && (
           <button
             type="button"
-            className="quick-pad-btn"
+            className="zg-dark-btn"
             data-tauri-drag-region="false"
             onClick={handleToggleCapture}
             title={isActive ? "停止识别" : "恢复识别"}
@@ -135,23 +180,19 @@ export function ZhuaguiOverlay() {
             {isActive ? "停" : "启"}
           </button>
         )}
+        <span className="zg-pad-sep" aria-hidden="true" />
         <span className="zg-pad-metric">本时 {payload.hourCount} 只</span>
-        <button type="button" className="quick-pad-btn" data-tauri-drag-region="false" onClick={handleOpenMain} title="打开主窗口">
+        <button type="button" className="zg-dark-btn" data-tauri-drag-region="false" onClick={handleOpenMain} title="打开主窗口">
           主窗
         </button>
-        <button type="button" className="quick-pad-btn" data-tauri-drag-region="false" onClick={handleClose} title="关闭悬浮窗">
+        <button type="button" className="zg-dark-btn icon" data-tauri-drag-region="false" onClick={handleClose} title="关闭悬浮窗">
           ×
         </button>
-      </div>
+      </header>
 
-      <div className="zg-pad-body" data-tauri-drag-region="false">
-        {ranked.length === 0 ? (
-          <div className="zg-pad-empty">
-            <div className="zg-pad-empty-title">暂无进行中的抓鬼任务</div>
-            <div className="zg-pad-empty-sub">{payload.statusText}</div>
-          </div>
-        ) : (
-          ranked.map((item) => {
+      {isExpanded && (
+        <main className="zg-pad-body" data-tauri-drag-region="false">
+          {ranked.map((item) => {
             const { task, rank } = item;
             const map = ZHUAGUI_MAPS[task.mapId];
             const arch = GHOST_ARCHETYPES[task.archetype];
@@ -160,7 +201,7 @@ export function ZhuaguiOverlay() {
             return (
               <section
                 key={task.kind}
-                className={`zg-pad-map-pane ${rank === 1 ? "is-top" : ""} ${arch.isVariant ? "is-variant" : ""}`}
+                className={`zg-pad-map-pane ${rank === 1 && ranked.length === 2 ? "is-top" : ""} ${arch.isVariant ? "is-variant" : ""}`}
               >
                 <div className="zg-pad-pane-bar">
                   <span className="zg-pad-pane-title">
@@ -173,13 +214,18 @@ export function ZhuaguiOverlay() {
                   </span>
                   <button
                     type="button"
-                    className={`zg-arch-tag tone-${arch.tone} zg-arch-btn`}
+                    className={`zg-dark-arch tone-${arch.tone}`}
                     onClick={() => setPickOpenKind(showPicker ? null : task.kind)}
                     title="点击切换主怪造型"
                   >
                     {arch.name}
                   </button>
-                  <button type="button" className="zg-mini-btn primary" onClick={() => handleMarkDone(task.kind)}>
+                  <button
+                    type="button"
+                    className="zg-dark-btn done"
+                    onClick={() => handleMarkDone(task.kind)}
+                    title="标记已抓"
+                  >
                     ✓
                   </button>
                 </div>
@@ -190,7 +236,7 @@ export function ZhuaguiOverlay() {
                       <button
                         key={g.id}
                         type="button"
-                        className={`zg-chip ${task.archetype === g.id ? "on" : ""}`}
+                        className={`zg-dark-pill ${task.archetype === g.id ? "on" : ""}`}
                         onClick={() => handlePickArchetype(task.kind, g.id)}
                       >
                         {g.name}
@@ -199,34 +245,31 @@ export function ZhuaguiOverlay() {
                   </div>
                 )}
 
-                <ZhuaguiMapCanvas
-                  map={map}
-                  x={task.x}
-                  y={task.y}
-                  mode={task.coordRefined ? "pin" : "range"}
-                  compact
-                  maxHeight={mapMaxHeight}
-                />
+                <div className="zg-pad-map-frame">
+                  <ZhuaguiMapCanvas
+                    map={map}
+                    x={task.x}
+                    y={task.y}
+                    mode={task.coordRefined ? "pin" : "range"}
+                    compact
+                    maxHeight={mapMaxHeight}
+                  />
+                </div>
 
-                {task.archetype !== "unknown" && (
-                  <div className="zg-pad-strat">{arch.strategy}</div>
-                )}
+                {task.archetype !== "unknown" && <div className="zg-pad-strat">{arch.strategy}</div>}
               </section>
             );
-          })
-        )}
-      </div>
+          })}
+        </main>
+      )}
 
-      <div className="zg-pad-foot" data-tauri-drag-region="false">
-        {payload.lastEntry ? (
-          <span>
-            最近：{payload.lastEntry.kind === "small" ? "小鬼" : "大鬼"}·{ZHUAGUI_MAPS[payload.lastEntry.mapId]?.name ?? payload.lastEntry.mapId}·
-            {GHOST_ARCHETYPES[payload.lastEntry.archetype]?.name ?? "未识别"}({formatDuration(payload.lastEntry.durationSec)})
-          </span>
-        ) : (
-          <span>{payload.statusText}</span>
-        )}
-      </div>
+      {showFoot && payload.lastEntry && (
+        <footer className="zg-pad-foot" data-tauri-drag-region="false">
+          最近：{payload.lastEntry.kind === "small" ? "小鬼" : "大鬼"} ·{" "}
+          {ZHUAGUI_MAPS[payload.lastEntry.mapId]?.name ?? payload.lastEntry.mapId} ·{" "}
+          {GHOST_ARCHETYPES[payload.lastEntry.archetype]?.name ?? "未识别"}（{formatDuration(payload.lastEntry.durationSec)}）
+        </footer>
+      )}
     </div>
   );
 }

@@ -53,9 +53,9 @@ const PALETTE = {
   exit: "#2e7d4b",
   flag: "#a8741f",
   moon: "#3d6b99",
-  labelBg: "rgba(252, 245, 227, 0.92)",
-  labelBorder: "rgba(125, 29, 21, 0.45)",
-  watermarkBg: "rgba(252, 245, 227, 0.72)",
+  labelBg: "rgba(255, 252, 246, 0.88)",
+  labelBorder: "rgba(125, 29, 21, 0.42)",
+  watermarkBg: "rgba(255, 252, 246, 0.68)",
 };
 
 function pickStep(maxVal: number): number {
@@ -111,9 +111,9 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false, maxHeight }
       innerW = Math.round(innerW);
       innerH = Math.round(innerH);
 
-      const offsetX = padL + Math.floor((maxInnerW - innerW) / 2);
+      const offsetX = compact ? 0 : padL + Math.floor((maxInnerW - innerW) / 2);
       const offsetY = padT;
-      const cssW = availW;
+      const cssW = compact ? innerW : availW;
       const cssH = innerH + padT + padB;
 
       const dpr = window.devicePixelRatio || 1;
@@ -264,8 +264,8 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false, maxHeight }
 
       ctx.restore();
 
-      // 细金边（仅主窗或居中有留白时）
-      if (!compact || offsetX > 0) {
+      // 细金边（仅主窗）
+      if (!compact) {
         ctx.strokeStyle = PALETTE.frame;
         ctx.lineWidth = 1;
         ctx.strokeRect(offsetX, offsetY, innerW, innerH);

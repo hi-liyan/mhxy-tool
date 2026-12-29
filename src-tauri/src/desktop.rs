@@ -175,12 +175,12 @@ pub async fn cixin_overlay_hide(app: AppHandle) -> Res<()> {
     Ok(())
 }
 
-const ZHUAGUI_PAD_DEFAULT_W: f64 = 320.0;
-const ZHUAGUI_PAD_DEFAULT_H: f64 = 390.0;
-const ZHUAGUI_PAD_MIN_W: f64 = 264.0;
-const ZHUAGUI_PAD_MIN_H: f64 = 220.0;
+const ZHUAGUI_PAD_DEFAULT_W: f64 = 256.0;
+const ZHUAGUI_PAD_DEFAULT_H: f64 = 44.0;
+const ZHUAGUI_PAD_MIN_W: f64 = 220.0;
+const ZHUAGUI_PAD_MIN_H: f64 = 40.0;
 
-/// 打开独立的抓鬼悬浮小窗（参考 quick-pad：置顶、无边框、不抢游戏焦点）
+/// 打开独立的抓鬼悬浮小窗（方案 C：灵动胶囊按需展开，纯透明窗壳避免 Win11 拖拽闪烁）
 #[tauri::command]
 pub async fn zhuagui_overlay_show(
     app: AppHandle,
@@ -209,12 +209,29 @@ pub async fn zhuagui_overlay_show(
     .min_inner_size(ZHUAGUI_PAD_MIN_W, ZHUAGUI_PAD_MIN_H)
     .resizable(true)
     .decorations(false)
+    .transparent(true)
+    .shadow(false)
     .always_on_top(true)
     .skip_taskbar(true)
     .focused(false)
     .initialization_script("window.__ZHUAGUI_PAD__ = true;")
     .build()
     .map_err(err)?;
+    Ok(())
+}
+
+/// 动态调整抓鬼悬浮窗尺寸（用于待命胶囊与展开地图面板之间无缝切换，免除额外前端权限）
+#[tauri::command]
+pub async fn zhuagui_overlay_resize(app: AppHandle, width: f64, height: f64) -> Res<()> {
+    if !width.is_finite() || !height.is_finite() {
+        return Err("无效的悬浮窗尺寸".into());
+    }
+    let Some(win) = app.get_webview_window(ZHUAGUI_PAD) else {
+        return Ok(());
+    };
+    let w = width.clamp(ZHUAGUI_PAD_MIN_W, 1200.0);
+    let h = height.clamp(ZHUAGUI_PAD_MIN_H, 1200.0);
+    win.set_size(tauri::LogicalSize::new(w, h)).map_err(err)?;
     Ok(())
 }
 
