@@ -265,7 +265,14 @@ export default function App() {
           )}
           {visited.has("tools") && (
             <PageTransition active={page === "tools"}>
-              <ToolsPage focusTool={focusTool} onFocusToolHandled={() => setFocusTool(null)} />
+              <ToolsPage
+                focusTool={focusTool}
+                onFocusToolHandled={() => setFocusTool(null)}
+                onOpenVisionSettings={() => {
+                  setFocusSettingsTab("vision");
+                  navigate("settings");
+                }}
+              />
             </PageTransition>
           )}
           {visited.has("ai") && (

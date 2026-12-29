@@ -66,6 +66,16 @@ export interface ZhuaguiPrefs {
   watchDirs: string[];
   /** 任务追踪栏裁剪区域（相对游戏画面宽高 0~1） */
   cropRect: { x: number; y: number; w: number; h: number };
+  /** 选中的 OCR 模型档位 */
+  ocrModelId: string;
+  /** 选中的战斗外观特征模型档位 */
+  visionModelId: string;
+  /** 是否优先启用 DirectML 显卡加速（未就绪时自动回退 CPU） */
+  gpuEnabled: boolean;
+  /** 指定显卡适配器索引，null 表示自动选择最强独显 */
+  gpuAdapterIndex: number | null;
+  /** 是否允许慢线云 AI 异步分析战斗帧以沉淀角色/召唤兽先验档案 */
+  combatAutoProfile: boolean;
 }
 
 export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
@@ -79,6 +89,11 @@ export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
   autoSaveSamples: true,
   watchDirs: [],
   cropRect: { x: 0.72, y: 0.16, w: 0.27, h: 0.34 },
+  ocrModelId: "ocr-small",
+  visionModelId: "embed-mnv3s",
+  gpuEnabled: true,
+  gpuAdapterIndex: null,
+  combatAutoProfile: false,
 };
 
 export interface ZhuaguiOverlayPayload {
@@ -177,6 +192,14 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
       autoSaveSamples: typeof p.autoSaveSamples === "boolean" ? p.autoSaveSamples : true,
       watchDirs,
       cropRect,
+      ocrModelId: typeof p.ocrModelId === "string" && p.ocrModelId.trim() ? p.ocrModelId.trim() : "ocr-small",
+      visionModelId: typeof p.visionModelId === "string" && p.visionModelId.trim() ? p.visionModelId.trim() : "embed-mnv3s",
+      gpuEnabled: typeof p.gpuEnabled === "boolean" ? p.gpuEnabled : true,
+      gpuAdapterIndex:
+        typeof p.gpuAdapterIndex === "number" && Number.isInteger(p.gpuAdapterIndex) && p.gpuAdapterIndex >= 0
+          ? p.gpuAdapterIndex
+          : null,
+      combatAutoProfile: p.combatAutoProfile === true,
     };
   } catch {
     return DEFAULT_ZHUAGUI_PREFS;

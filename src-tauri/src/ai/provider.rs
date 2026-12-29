@@ -357,6 +357,10 @@ where
         "messages": api_msgs,
         "stream": true
     });
+    if cfg.provider == AiProviderKind::Ollama {
+        // 16GB 笔记本五开场景下提示 Ollama 空闲后自动卸载，避免长期占用内存/显存
+        body["keep_alive"] = json!("60s");
+    }
     match cfg.thinking_effort {
         ThinkingEffort::Default => {}
         ThinkingEffort::Low => body["reasoning_effort"] = json!("low"),

@@ -8558,6 +8558,73 @@ nav button.active .nav-icon {
   align-items: center;
   gap: 6px;
 }
+.zg-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.zg-model-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+.zg-model-row.is-active {
+  border-color: var(--red);
+  background: var(--panel);
+}
+.zg-model-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.zg-model-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+.zg-tier-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.zg-tier-tag.tier-recommended {
+  color: var(--ok, var(--red-dark));
+  border-color: var(--gold);
+}
+.zg-tier-tag.tier-warning {
+  color: var(--gold);
+  border-color: var(--gold);
+}
+.zg-tier-tag.tier-blocked {
+  color: var(--red-dark);
+  border-color: var(--red);
+}
+.zg-slot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.zg-slot-chip {
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .zg-table-wrap {
   max-height: 260px;
   overflow: auto;

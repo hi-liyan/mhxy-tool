@@ -1,6 +1,12 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check as checkPluginUpdate, type Update } from "@tauri-apps/plugin-updater";
+import type {
+  InstalledModelStatus,
+  RuntimeModelsStatus,
+  SystemHardwareInfo,
+  VisionBenchmarkResult,
+} from "./modelCatalog";
 import { normalizeCharacterProfile } from "./characterData";
 import { normalizePet } from "./petData";
 import type {
@@ -816,6 +822,7 @@ const ZHUAGUI_LOG_LS_KEY = "xuanzhi-zhuagui-log";
 const ZHUAGUI_OCR_PROFILE_LS_KEY = "xuanzhi-zhuagui-ocr-profile";
 const ZHUAGUI_PET_STATS_LS_KEY = "xuanzhi-zhuagui-pet-stats";
 const ZHUAGUI_TEMPLATES_LS_KEY = "xuanzhi-zhuagui-templates";
+const ZHUAGUI_COMBAT_PROFILES_LS_KEY = "xuanzhi-zhuagui-combat-profiles";
 
 export interface ZhuaguiSamplesStats {
   count: number;
@@ -830,10 +837,21 @@ export interface OcrRegion {
   bbox: [number, number, number, number];
 }
 
+export interface ModelInferenceOpts {
+  modelId?: string;
+  useGpu?: boolean;
+  gpuAdapterIndex?: number | null;
+}
+
 export const zhuagui = {
-  recognize: async (imageBase64: string) => {
+  recognize: async (imageBase64: string, opts?: ModelInferenceOpts) => {
     requireTauri("抓鬼识别");
-    return invoke<OcrRegion[]>("zhuagui_ocr", { imageBase64 });
+    return invoke<OcrRegion[]>("zhuagui_ocr", {
+      imageBase64,
+      modelId: opts?.modelId ?? null,
+      useGpu: opts?.useGpu ?? null,
+      gpuAdapterIndex: opts?.gpuAdapterIndex ?? null,
+    });
   },
   available: inTauri,
   openOverlay: async (size?: { width: number; height: number }): Promise<void> => {
@@ -927,9 +945,14 @@ export const zhuagui = {
     requireTauri("AI 全图定位任务栏");
     return invoke<string>("zhuagui_ai_calibrate", { imageDataUrl, ocrText: "", locatePanel: true });
   },
-  embedMonster: async (imageBase64: string): Promise<number[]> => {
+  embedMonster: async (imageBase64: string, opts?: ModelInferenceOpts): Promise<number[]> => {
     requireTauri("主怪视觉特征提取");
-    return invoke<number[]>("zhuagui_embed", { imageBase64 });
+    return invoke<number[]>("zhuagui_embed", {
+      imageBase64,
+      modelId: opts?.modelId ?? null,
+      useGpu: opts?.useGpu ?? null,
+      gpuAdapterIndex: opts?.gpuAdapterIndex ?? null,
+    });
   },
   identifyCombatBoss: async (imageDataUrl: string, taskContext: string): Promise<string> => {
     requireTauri("AI 辨认战斗主怪");
@@ -937,6 +960,14 @@ export const zhuagui = {
       imageDataUrl,
       ocrText: taskContext,
       identifyCombatBoss: true,
+    });
+  },
+  identifyCombatParty: async (imageDataUrl: string, rosterContext: string): Promise<string> => {
+    requireTauri("AI 战斗阵容建档");
+    return invoke<string>("zhuagui_ai_calibrate", {
+      imageDataUrl,
+      ocrText: rosterContext,
+      identifyCombatParty: true,
     });
   },
   loadTemplates: async (): Promise<string | null> => {
@@ -949,5 +980,62 @@ export const zhuagui = {
       return;
     }
     return invoke<void>("zhuagui_save_templates", { json });
+  },
+  loadCombatProfiles: async (): Promise<string | null> => {
+    if (!inTauri) return localStorage.getItem(ZHUAGUI_COMBAT_PROFILES_LS_KEY);
+    return invoke<string | null>("zhuagui_load_combat_profiles");
+  },
+  saveCombatProfiles: async (json: string): Promise<void> => {
+    if (!inTauri) {
+      localStorage.setItem(ZHUAGUI_COMBAT_PROFILES_LS_KEY, json);
+      return;
+    }
+    return invoke<void>("zhuagui_save_combat_profiles", { json });
+  },
+  detectHardware: async (): Promise<SystemHardwareInfo | null> => {
+    if (!inTauri) return null;
+    return invoke<SystemHardwareInfo>("detect_system_hardware");
+  },
+  listInstalledModels: async (): Promise<InstalledModelStatus[]> => {
+    if (!inTauri) return [];
+    return invoke<InstalledModelStatus[]>("model_list_installed");
+  },
+  downloadModel: async (modelId: string): Promise<InstalledModelStatus> => {
+    requireTauri("下载视觉模型");
+    return invoke<InstalledModelStatus>("model_download", { modelId });
+  },
+  cancelModelDownload: async (modelId: string): Promise<void> => {
+    if (!inTauri) return;
+    return invoke<void>("model_cancel_download", { modelId });
+  },
+  removeModel: async (modelId: string): Promise<void> => {
+    requireTauri("卸载视觉模型");
+    return invoke<void>("model_remove", { modelId });
+  },
+  openModelsDir: async (): Promise<void> => {
+    requireTauri("打开模型目录");
+    return invoke<void>("model_open_dir");
+  },
+  unloadModels: async (): Promise<void> => {
+    if (!inTauri) return;
+    return invoke<void>("zhuagui_unload_models");
+  },
+  runtimeStatus: async (): Promise<RuntimeModelsStatus | null> => {
+    if (!inTauri) return null;
+    return invoke<RuntimeModelsStatus>("zhuagui_runtime_status");
+  },
+  benchmarkVision: async (opts: {
+    ocrModelId: string;
+    visionModelId: string;
+    useGpu: boolean;
+    gpuAdapterIndex: number | null;
+  }): Promise<VisionBenchmarkResult> => {
+    requireTauri("视觉模型测速");
+    return invoke<VisionBenchmarkResult>("zhuagui_benchmark_vision", {
+      ocrModelId: opts.ocrModelId,
+      visionModelId: opts.visionModelId,
+      useGpu: opts.useGpu,
+      gpuAdapterIndex: opts.gpuAdapterIndex,
+    });
   },
 };

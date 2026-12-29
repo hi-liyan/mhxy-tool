@@ -10,10 +10,20 @@ import {
 } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import {
+  MODEL_CATALOG,
+  type InstalledModelStatus,
+  type ModelDownloadProgress,
+  type RuntimeModelsStatus,
+  type SystemHardwareInfo,
+  type VisionBenchmarkResult,
+} from "../modelCatalog";
+import { useStore } from "../store";
+import {
   cixin,
   zhuagui,
   type CixinCaptureSource,
   type CixinWatcherImage,
+  type ModelInferenceOpts,
   type OcrRegion,
   type ZhuaguiSamplesStats,
 } from "../storage";
@@ -60,6 +70,14 @@ import {
   upsertMonsterTemplate,
   type MonsterTemplateStore,
 } from "./zhuaguiVision";
+import {
+  EMPTY_COMBAT_PROFILES,
+  buildRosterContextForAi,
+  mergeCombatPartyFromAi,
+  normalizeCombatProfilesStore,
+  parseAiCombatPartyResponse,
+  type CombatProfilesStore,
+} from "./zhuaguiCombatProfile";
 import {
   agrees,
   comparable,
@@ -151,6 +169,17 @@ export interface ZhuaguiContextValue {
   templateCount: number;
   lastAutoSettled: AutoSettleUndoNotice | null;
   combatBusy: boolean;
+  hardwareInfo: SystemHardwareInfo | null;
+  installedModels: InstalledModelStatus[];
+  runtimeStatus: RuntimeModelsStatus | null;
+  downloadProgress: ModelDownloadProgress | null;
+  downloadingModelId: string | null;
+  benchmarkResult: VisionBenchmarkResult | null;
+  benchmarkBusy: boolean;
+  ocrP95Ms: number;
+  perfWarning: string | null;
+  combatProfiles: CombatProfilesStore;
+  partyProfileBusy: boolean;
   overlayOpen: boolean;
   watching: boolean;
   sharing: boolean;
@@ -189,6 +218,14 @@ export interface ZhuaguiContextValue {
   runAiCalibration: (previewDataUrl: string, rawText: string, manual: boolean) => Promise<void>;
   recognizeCombatBossManual: () => Promise<void>;
   clearTemplates: () => Promise<void>;
+  refreshHardwareAndModels: () => Promise<void>;
+  downloadVisionModel: (modelId: string) => Promise<void>;
+  cancelDownloadModel: (modelId: string) => Promise<void>;
+  removeVisionModel: (modelId: string) => Promise<void>;
+  runVisionBenchmark: () => Promise<void>;
+  unloadModelsNow: () => Promise<void>;
+  profileCombatPartyManual: () => Promise<void>;
+  clearCombatProfiles: () => Promise<void>;
   reviewCurrentPanel: (manual: boolean) => Promise<void>;
   locateCurrentPanelWithAi: (manual: boolean) => Promise<void>;
   saveManualPanelRect: (rect: PanelRect) => void;
@@ -213,6 +250,9 @@ function makeEntryId(): string {
 
 export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const { toast, confirm } = useUi();
+  const { db } = useStore();
+  const dbRef = useRef(db);
+  dbRef.current = db;
   const [prefs, setPrefs] = useState<ZhuaguiPrefs>(() => loadZhuaguiPrefs());
   const [smallGhost, setSmallGhost] = useState<ActiveGhostTask | null>(null);
   const [bigGhost, setBigGhost] = useState<ActiveGhostTask | null>(null);
@@ -221,8 +261,19 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const [ocrProfile, setOcrProfile] = useState<ZhuaguiOcrProfile>(DEFAULT_OCR_PROFILE);
   const [samplesStats, setSamplesStats] = useState<ZhuaguiSamplesStats>({ count: 0, totalBytes: 0, dir: "" });
   const [monsterTemplates, setMonsterTemplates] = useState<MonsterTemplateStore>(EMPTY_MONSTER_TEMPLATES);
+  const [combatProfiles, setCombatProfiles] = useState<CombatProfilesStore>(EMPTY_COMBAT_PROFILES);
   const [lastAutoSettled, setLastAutoSettled] = useState<AutoSettleUndoNotice | null>(null);
   const [combatBusy, setCombatBusy] = useState(false);
+  const [partyProfileBusy, setPartyProfileBusy] = useState(false);
+  const [hardwareInfo, setHardwareInfo] = useState<SystemHardwareInfo | null>(null);
+  const [installedModels, setInstalledModels] = useState<InstalledModelStatus[]>([]);
+  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeModelsStatus | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<ModelDownloadProgress | null>(null);
+  const [downloadingModelId, setDownloadingModelId] = useState<string | null>(null);
+  const [benchmarkResult, setBenchmarkResult] = useState<VisionBenchmarkResult | null>(null);
+  const [benchmarkBusy, setBenchmarkBusy] = useState(false);
+  const [ocrP95Ms, setOcrP95Ms] = useState(0);
+  const [perfWarning, setPerfWarning] = useState<string | null>(null);
 
   const [overlayOpen, setOverlayOpen] = useState(false);
   const [watching, setWatching] = useState(false);
@@ -254,6 +305,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const autoSettleTracker = useRef(new AutoSettleTracker());
   const templatesRef = useRef<MonsterTemplateStore>(EMPTY_MONSTER_TEMPLATES);
   templatesRef.current = monsterTemplates;
+  const combatProfilesRef = useRef<CombatProfilesStore>(EMPTY_COMBAT_PROFILES);
+  combatProfilesRef.current = combatProfiles;
+  const hardwareRef = useRef<SystemHardwareInfo | null>(null);
+  hardwareRef.current = hardwareInfo;
+  const ocrLatenciesRef = useRef<number[]>([]);
+  const idleUnloadTimerRef = useRef<number | null>(null);
+  const lastPartyAiAtRef = useRef(0);
   const combatBusyRef = useRef(false);
   const lastCombatCheckAtRef = useRef(0);
   const lastCombatAiAtRef = useRef(0);
@@ -384,6 +442,34 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         if (alive) toast(`读取主怪视觉模板库失败：${String(e)}`, "err");
       }
+
+      try {
+        const rawCp = await zhuagui.loadCombatProfiles();
+        if (alive && rawCp) {
+          const loaded = normalizeCombatProfilesStore(JSON.parse(rawCp));
+          setCombatProfiles(loaded);
+          combatProfilesRef.current = loaded;
+        }
+      } catch (e) {
+        if (alive) toast(`读取战斗阵容先验档案失败：${String(e)}`, "err");
+      }
+
+      if (zhuagui.available) {
+        try {
+          const [hw, inst, rt] = await Promise.all([
+            zhuagui.detectHardware(),
+            zhuagui.listInstalledModels(),
+            zhuagui.runtimeStatus(),
+          ]);
+          if (alive) {
+            if (hw) setHardwareInfo(hw);
+            setInstalledModels(inst);
+            if (rt) setRuntimeStatus(rt);
+          }
+        } catch {
+          // 忽略启动阶段硬件探测异常
+        }
+      }
     })();
     return () => {
       alive = false;
@@ -446,6 +532,200 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     },
     [toast],
   );
+
+  const persistCombatProfiles = useCallback(
+    async (next: CombatProfilesStore) => {
+      combatProfilesRef.current = next;
+      setCombatProfiles(next);
+      try {
+        await zhuagui.saveCombatProfiles(JSON.stringify(next, null, 2));
+      } catch (e) {
+        toast(`保存战斗阵容先验档案失败：${String(e)}`, "err");
+      }
+    },
+    [toast],
+  );
+
+  const refreshRuntimeStatus = useCallback(async () => {
+    if (!zhuagui.available) return;
+    try {
+      const rt = await zhuagui.runtimeStatus();
+      if (rt) setRuntimeStatus(rt);
+    } catch {
+      // 忽略运行状态查询失败
+    }
+  }, []);
+
+  const refreshHardwareAndModels = useCallback(async () => {
+    if (!zhuagui.available) return;
+    try {
+      const [hw, inst, rt] = await Promise.all([
+        zhuagui.detectHardware(),
+        zhuagui.listInstalledModels(),
+        zhuagui.runtimeStatus(),
+      ]);
+      if (hw) setHardwareInfo(hw);
+      setInstalledModels(inst);
+      if (rt) setRuntimeStatus(rt);
+    } catch (e) {
+      toast(`刷新硬件与模型状态失败：${String(e)}`, "err");
+    }
+  }, [toast]);
+
+  const getOcrOpts = useCallback((): ModelInferenceOpts => {
+    const p = prefsRef.current;
+    return {
+      modelId: p.ocrModelId,
+      useGpu: p.gpuEnabled,
+      gpuAdapterIndex: p.gpuAdapterIndex ?? hardwareRef.current?.preferredGpuIndex ?? null,
+    };
+  }, []);
+
+  const getVisionOpts = useCallback((): ModelInferenceOpts => {
+    const p = prefsRef.current;
+    return {
+      modelId: p.visionModelId,
+      useGpu: p.gpuEnabled,
+      gpuAdapterIndex: p.gpuAdapterIndex ?? hardwareRef.current?.preferredGpuIndex ?? null,
+    };
+  }, []);
+
+  const cancelIdleUnload = useCallback(() => {
+    if (idleUnloadTimerRef.current !== null) {
+      window.clearTimeout(idleUnloadTimerRef.current);
+      idleUnloadTimerRef.current = null;
+    }
+  }, []);
+
+  const unloadModelsNow = useCallback(async () => {
+    cancelIdleUnload();
+    if (!zhuagui.available) return;
+    try {
+      await zhuagui.unloadModels();
+      await refreshRuntimeStatus();
+    } catch {
+      // 忽略卸载异常
+    }
+  }, [cancelIdleUnload, refreshRuntimeStatus]);
+
+  const scheduleIdleUnload = useCallback(() => {
+    cancelIdleUnload();
+    if (!zhuagui.available || sharingRef.current || watchingRef.current) return;
+    idleUnloadTimerRef.current = window.setTimeout(() => {
+      idleUnloadTimerRef.current = null;
+      if (!sharingRef.current && !watchingRef.current) {
+        void zhuagui.unloadModels().then(() => refreshRuntimeStatus());
+      }
+    }, 45_000);
+  }, [cancelIdleUnload, refreshRuntimeStatus]);
+
+  const recordOcrLatency = useCallback((ms: number) => {
+    const buf = ocrLatenciesRef.current;
+    buf.push(ms);
+    if (buf.length > 20) buf.shift();
+    const sorted = [...buf].sort((a, b) => a - b);
+    const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? ms;
+    setOcrP95Ms(Math.round(p95));
+    const curModel = prefsRef.current.ocrModelId;
+    if (buf.length >= 6 && p95 > 260 && curModel !== "ocr-small" && curModel !== "ocr-tiny") {
+      setPerfWarning(`当前 ${curModel} P95 耗时 ${Math.round(p95)} ms，建议确认 GPU 加速或切换回 PP-OCRv6 Small`);
+    } else if (p95 <= 220) {
+      setPerfWarning(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    ocrLatenciesRef.current = [];
+    setOcrP95Ms(0);
+    setPerfWarning(null);
+  }, [prefs.ocrModelId, prefs.gpuEnabled, prefs.gpuAdapterIndex]);
+
+  useEffect(() => {
+    if (!zhuagui.available) return;
+    const un = listen<ModelDownloadProgress>("model-download-progress", (ev) => {
+      setDownloadProgress(ev.payload);
+    });
+    return () => {
+      void un.then((fn) => fn());
+    };
+  }, []);
+
+  const downloadVisionModel = useCallback(
+    async (modelId: string) => {
+      if (!zhuagui.available) {
+        toast("模型下载仅桌面端可用", "err");
+        return;
+      }
+      setDownloadingModelId(modelId);
+      setDownloadProgress(null);
+      try {
+        await zhuagui.downloadModel(modelId);
+        await refreshHardwareAndModels();
+        toast(`模型 ${modelId} 下载并校验完成`);
+      } catch (e) {
+        toast(`下载模型失败：${String(e)}`, "err");
+      } finally {
+        setDownloadingModelId(null);
+        setDownloadProgress(null);
+      }
+    },
+    [refreshHardwareAndModels, toast],
+  );
+
+  const cancelDownloadModel = useCallback(async (modelId: string) => {
+    if (!zhuagui.available) return;
+    await zhuagui.cancelModelDownload(modelId).catch(() => {});
+  }, []);
+
+  const removeVisionModel = useCallback(
+    async (modelId: string) => {
+      if (!zhuagui.available) return;
+      const ok = await confirm({
+        title: "卸载已下载模型",
+        okText: "确认卸载",
+        message: `确认删除本地模型 ${modelId} 以释放磁盘空间吗？`,
+      });
+      if (!ok) return;
+      if (prefsRef.current.ocrModelId === modelId) {
+        setPrefs((p) => ({ ...p, ocrModelId: "ocr-small" }));
+      }
+      if (prefsRef.current.visionModelId === modelId) {
+        setPrefs((p) => ({ ...p, visionModelId: "embed-mnv3s" }));
+      }
+      await unloadModelsNow();
+      await zhuagui.removeModel(modelId);
+      await refreshHardwareAndModels();
+      toast(`已移除模型 ${modelId}`);
+    },
+    [confirm, refreshHardwareAndModels, toast, unloadModelsNow],
+  );
+
+  const runVisionBenchmark = useCallback(async () => {
+    if (!zhuagui.available) {
+      toast("模型测速仅桌面端可用", "err");
+      return;
+    }
+    setBenchmarkBusy(true);
+    try {
+      const p = prefsRef.current;
+      const res = await zhuagui.benchmarkVision({
+        ocrModelId: p.ocrModelId,
+        visionModelId: p.visionModelId,
+        useGpu: p.gpuEnabled,
+        gpuAdapterIndex: p.gpuAdapterIndex ?? hardwareRef.current?.preferredGpuIndex ?? null,
+      });
+      setBenchmarkResult(res);
+      await refreshRuntimeStatus();
+      if (!sharingRef.current && !watchingRef.current) {
+        scheduleIdleUnload();
+      }
+      toast(`测速完成：OCR ${res.ocrAvgMs} ms（${res.ocrBackend}）`);
+    } catch (e) {
+      toast(`模型测速失败：${String(e)}`, "err");
+    } finally {
+      setBenchmarkBusy(false);
+    }
+  }, [refreshRuntimeStatus, scheduleIdleUnload, toast]);
 
   const emitEvent = useCallback((event: string, payload: Record<string, unknown>) => {
     void zhuagui
@@ -928,7 +1208,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       try {
         // 1. 左上角战斗 HUD 检测（出现「剩余回合」或战斗指令才触发，平时零开销）
         const hudPng = await cropRectToPngDataUrl(fullFrameUrl, COMBAT_HUD_RECT, 420);
-        const hudRegions = await zhuagui.recognize(hudPng.slice(hudPng.indexOf(",") + 1)).catch(() => []);
+        const hudRegions = await zhuagui
+          .recognize(hudPng.slice(hudPng.indexOf(",") + 1), getOcrOpts())
+          .catch(() => []);
         const hudText = readRows(hudRegions.filter((r) => r.confidence >= 0.4));
         if (!isCombatHudText(hudText)) {
           if (manual) toast("当前画面未检测到战斗指令栏（需处于战斗中）", "err");
@@ -939,7 +1221,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const enemyRect = { x: 0, y: 0, w: 0.72, h: 0.78 };
         const enemyPng = await cropRectToPngDataUrl(fullFrameUrl, enemyRect, 960);
         const enemyImg = await decodeFrame(enemyPng);
-        const enemyRegions = await zhuagui.recognize(enemyPng.slice(enemyPng.indexOf(",") + 1)).catch(() => []);
+        const enemyRegions = await zhuagui
+          .recognize(enemyPng.slice(enemyPng.indexOf(",") + 1), getOcrOpts())
+          .catch(() => []);
 
         let target: ActiveGhostTask | undefined;
         let bossLocate: ReturnType<typeof locateCombatBossCropRect> | null = null;
@@ -975,7 +1259,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           h: bossLocate.rect.h * enemyRect.h,
         };
         const bossPng = await cropRectToPngDataUrl(fullFrameUrl, fullBossRect, 224);
-        const embedding = await zhuagui.embedMonster(bossPng.slice(bossPng.indexOf(",") + 1));
+        const embedding = await zhuagui.embedMonster(
+          bossPng.slice(bossPng.indexOf(",") + 1),
+          getVisionOpts(),
+        );
         if (!stillSameTask()) return;
 
         // 3. 方案 B：先查本地 MobileNetV3 ONNX 模板库
@@ -1071,8 +1358,115 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         if (manual) setCombatBusy(false);
       }
     },
-    [emitEvent, persistTemplates, setGhostArchetype, toast],
+    [emitEvent, getOcrOpts, getVisionOpts, persistTemplates, setGhostArchetype, toast],
   );
+
+  const profileCombatPartyWithAi = useCallback(
+    async (fullFrameUrl: string, manual: boolean) => {
+      if (!zhuagui.available || aiBusyRef.current) {
+        if (manual && aiBusyRef.current) toast("AI 正在处理中，请稍候", "err");
+        return;
+      }
+      const now = Date.now();
+      if (!manual && (!prefsRef.current.combatAutoProfile || now - lastPartyAiAtRef.current < 30_000)) {
+        return;
+      }
+      if (manual) {
+        const ok = await confirm({
+          title: "云 AI 战斗阵容冷启动建档",
+          message:
+            "将当前低分辨率战斗画面与脱敏账号/宝宝名称摘要发给已配置的 AI，用于标定我方 10 个站位、门派、宝宝造型及主力技能，沉淀到本地供后续离线识别。",
+          okText: "发送并建档",
+        });
+        if (!ok || aiBusyRef.current) return;
+      }
+      aiBusyRef.current = true;
+      lastPartyAiAtRef.current = now;
+      setAiBusy(true);
+      setPartyProfileBusy(true);
+      try {
+        const img = await decodeFrame(fullFrameUrl);
+        const scale = Math.min(1, 1280 / img.naturalWidth);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("无法创建缩放画布");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const lowResJpeg = canvas.toDataURL("image/jpeg", 0.8);
+
+        const roster = buildRosterContextForAi(dbRef.current.accounts, dbRef.current.pets);
+        const reply = await zhuagui.identifyCombatParty(lowResJpeg, roster);
+        const parsed = parseAiCombatPartyResponse(reply);
+        if (!parsed || parsed.units.length === 0) {
+          emitEvent("combat_party_ai", { ok: false, manual });
+          if (manual) toast("AI 未能从当前画面识别出有效战斗阵容", "err");
+          return;
+        }
+
+        // 慢线同时提取各槽位外观特征向量，供快线本地监测换宠/造型比对
+        const embeddings: Record<string, number[]> = {};
+        for (const u of parsed.units) {
+          if (!u.bbox || u.confidence < 0.6) continue;
+          try {
+            const cropPng = await cropRectToPngDataUrl(fullFrameUrl, u.bbox, 224);
+            const vec = await zhuagui.embedMonster(cropPng.slice(cropPng.indexOf(",") + 1), getVisionOpts());
+            embeddings[`${u.role}:${u.slotIndex}`] = vec;
+          } catch {
+            // 单个槽位特征提取失败不影响主建档
+          }
+        }
+
+        const nextProfiles = mergeCombatPartyFromAi(
+          combatProfilesRef.current,
+          parsed,
+          dbRef.current.accounts,
+          dbRef.current.pets,
+          embeddings,
+        );
+        await persistCombatProfiles(nextProfiles);
+        emitEvent("combat_party_ai", {
+          ok: true,
+          manual,
+          unitCount: parsed.units.length,
+          totalSlots: Object.keys(nextProfiles.slots).length,
+        });
+        toast(`已沉淀 ${parsed.units.length} 个战斗站位档案（累计 ${Object.keys(nextProfiles.slots).length} 槽位）`);
+      } catch (e) {
+        emitEvent("combat_party_ai", { ok: false, manual, error: String(e) });
+        if (manual) toast(`战斗阵容建档失败：${String(e)}`, "err");
+      } finally {
+        aiBusyRef.current = false;
+        setAiBusy(false);
+        setPartyProfileBusy(false);
+        if (!sharingRef.current && !watchingRef.current) {
+          scheduleIdleUnload();
+        }
+      }
+    },
+    [confirm, emitEvent, getVisionOpts, persistCombatProfiles, scheduleIdleUnload, toast],
+  );
+
+  const profileCombatPartyManual = useCallback(async () => {
+    const frame = lastFullFrameRef.current;
+    if (!frame) {
+      toast("请先共享画面或 Ctrl+V 粘贴一张战斗截图", "err");
+      return;
+    }
+    await profileCombatPartyWithAi(frame, true);
+  }, [profileCombatPartyWithAi, toast]);
+
+  const clearCombatProfiles = useCallback(async () => {
+    const count = Object.keys(combatProfilesRef.current.slots).length;
+    const ok = await confirm({
+      title: "清空战斗阵容先验档案",
+      okText: "确认清空",
+      message: `确认清空本地已沉淀的 ${count} 个角色/宝宝站位先验吗？`,
+    });
+    if (!ok) return;
+    await persistCombatProfiles({ ...EMPTY_COMBAT_PROFILES, updatedAt: Date.now() });
+    toast("已清空战斗阵容先验档案");
+  }, [confirm, persistCombatProfiles, toast]);
 
   const recognizeCombatBossManual = useCallback(async () => {
     const frame = lastFullFrameRef.current;
@@ -1148,7 +1542,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         }
         if (curPrefs.autoLocate && (!panel.rect || panel.misses >= 3 || panel.rescan) && (!fromLive || started >= panel.nextScan)) {
           panel.nextScan = started + 8000;
-          const found = await scanPanel(img, zhuagui.recognize).catch(() => null);
+          const ocrOpts = getOcrOpts();
+          const found = await scanPanel(img, (b64) => zhuagui.recognize(b64, ocrOpts)).catch(() => null);
           if (stale()) return;
           panel.generation++;
           panel.evidence = undefined;
@@ -1173,17 +1568,21 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const rect = expandedTemp ?? panel.rect ?? curPrefs.cropRect;
         const { original, signature, previewDataUrl } = preprocessCropForOcr(img, rect, profile.preprocess);
         if (stale() || (fromLive && panel.evidence && session.skip(signature, started))) return;
-        let engine = "PP-OCRv6 Small";
+        const selectedModelMeta = MODEL_CATALOG.find((m) => m.id === curPrefs.ocrModelId);
+        let engine = selectedModelMeta?.name ?? curPrefs.ocrModelId;
+        let usedLocalOcr = true;
         let hasBoxes = false;
         let lastRegions: OcrRegion[] = [];
+        const ocrOpts = getOcrOpts();
         const pass = async (png: string) => {
           const payload = png.slice(png.indexOf(",") + 1);
           try {
-            const regions = await zhuagui.recognize(payload);
+            const regions = await zhuagui.recognize(payload, ocrOpts);
             lastRegions = regions;
             hasBoxes ||= regions.length >= 2;
             return readRows(regions.filter((r) => r.confidence >= 0.45));
           } catch (error) {
+            usedLocalOcr = false;
             engine = "Windows OCR（备用）";
             emitEvent("ocr_fallback", { error: String(error) });
             return cixin.ocrHud(payload);
@@ -1202,7 +1601,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           multiTasks = mergePasses(multiTasks, more);
         }
         // P1: 若已识别出地图但缺失坐标，对地图行局部放大 3x 并做亮字提取精读
-        if (engine === "PP-OCRv6 Small" && originalRegions.length > 0 && multiTasks.some((t) => t.mapId && (t.x === null || t.y === null))) {
+        if (usedLocalOcr && originalRegions.length > 0 && multiTasks.some((t) => t.mapId && (t.x === null || t.y === null))) {
           const cropImg = await decodeFrame(original).catch(() => null);
           if (cropImg && !stale()) {
             for (let i = 0; i < multiTasks.length; i++) {
@@ -1214,7 +1613,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
                 const subPng = await cropCoordSubImage(original, region.bbox, cropImg.naturalWidth, cropImg.naturalHeight);
                 const subPayload = subPng.slice(subPng.indexOf(",") + 1);
                 // 局部重读独立调用，不污染主流程的 engine 状态
-                const subRegions = await zhuagui.recognize(subPayload).catch(() => null);
+                const subRegions = await zhuagui.recognize(subPayload, ocrOpts).catch(() => null);
                 if (stale()) return;
                 if (!subRegions) continue;
                 const subText = readRows(subRegions.filter((r) => r.confidence >= 0.45));
@@ -1232,8 +1631,11 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const primary = multiTasks[0] ?? parseGhostOcrText(text, profile);
         const needAi = !multiTasks.length || multiTasks.some(needsHelp);
         const ocrMs = Date.now() - started;
+        if (usedLocalOcr) {
+          recordOcrLatency(ocrMs);
+        }
         const { ready, waiting, retryAi } = session.observe(multiTasks, signature, fromLive, Date.now());
-        const evidence = { key, rect, tasks: engine === "PP-OCRv6 Small" ? multiTasks : [], preview: original };
+        const evidence = { key, rect, tasks: usedLocalOcr ? multiTasks : [], preview: original };
         const stable = panel.observe(evidence, fromLive);
         setHasPanelEvidence(true);
         if (panel.rect && ocrProfileRef.current.panels[key]) {
@@ -1273,7 +1675,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         if (fromLive && curPrefs.autoSettle && !panelChangedThisFrame && (smallRef.current || bigRef.current)) {
           const highConfText = readRows(originalRegions.filter((r) => r.confidence >= 0.55));
           const panelVisible =
-            engine === "PP-OCRv6 Small" &&
+            usedLocalOcr &&
             (multiTasks.some(complete) ||
               /任务追踪|捉鬼|抓鬼|钟馗|黑无常|千年厉鬼|师门|副本/.test(highConfText));
           const vanished = autoSettleTracker.current.observe({
@@ -1296,6 +1698,19 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             (bigRef.current && bigRef.current.archetype === "unknown"))
         ) {
           await runCombatBossDetection(dataUrl, false);
+        }
+        // 慢线云 AI 战斗阵容冷启动建档（仅在开启授权且尚未建立槽位档案时异步旁路执行，绝不阻塞快线）
+        if (
+          fromLive &&
+          curPrefs.combatAutoProfile &&
+          Object.keys(combatProfilesRef.current.slots).length === 0 &&
+          !aiBusyRef.current
+        ) {
+          void profileCombatPartyWithAi(dataUrl, false);
+        }
+        void refreshRuntimeStatus();
+        if (!fromLive && !sharingRef.current && !watchingRef.current) {
+          scheduleIdleUnload();
         }
         const missing = multiTasks
           .filter((t) => !complete(t))
@@ -1345,7 +1760,21 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         if (queued) void recognize(queued.dataUrl, false, queued.source);
       }
     },
-    [applyParsedTask, emitEvent, locateCurrentPanelWithAi, reviewPanel, runAiCalibration, runCombatBossDetection, saveCropSample, settleTask],
+    [
+      applyParsedTask,
+      emitEvent,
+      getOcrOpts,
+      locateCurrentPanelWithAi,
+      profileCombatPartyWithAi,
+      recordOcrLatency,
+      refreshRuntimeStatus,
+      reviewPanel,
+      runAiCalibration,
+      runCombatBossDetection,
+      saveCropSample,
+      scheduleIdleUnload,
+      settleTask,
+    ],
   );
   runOcrRef.current = runOcrOnDataUrl;
 
@@ -1368,10 +1797,16 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       }
       activeSourceRef.current = null;
       activeObsSceneRef.current = null;
+      sharingRef.current = false;
       setSharing(false);
-      if (!silent) setStatusText("已停止实时共享。");
+      if (!silent) {
+        setStatusText("已停止实时共享。");
+        if (!watchingRef.current) {
+          void unloadModelsNow();
+        }
+      }
     },
-    [resetRecognitionState],
+    [resetRecognitionState, unloadModelsNow],
   );
 
   const captureOneFrame = useCallback(
@@ -1459,28 +1894,32 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
 
   const startNativeCapture = useCallback(
     (source: CixinCaptureSource) => {
+      cancelIdleUnload();
       stopShare(true);
       activeSourceRef.current = source;
       lastSourceRef.current = source;
       lastCaptureKindRef.current = "window";
+      sharingRef.current = true;
       setSharing(true);
       setStatusText(`实时共享中：${source.title}`);
       void captureOneFrame();
     },
-    [captureOneFrame, stopShare],
+    [cancelIdleUnload, captureOneFrame, stopShare],
   );
 
   const startObsCapture = useCallback(
     (sceneName: string) => {
+      cancelIdleUnload();
       stopShare(true);
       activeObsSceneRef.current = sceneName;
       lastObsSceneRef.current = sceneName;
       lastCaptureKindRef.current = "obs";
+      sharingRef.current = true;
       setSharing(true);
       setStatusText(`OBS 实时共享中：${sceneName}`);
       void captureOneFrame();
     },
-    [captureOneFrame, stopShare],
+    [cancelIdleUnload, captureOneFrame, stopShare],
   );
 
   const startBrowserCapture = useCallback(async () => {
@@ -1489,6 +1928,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
+      cancelIdleUnload();
       const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       const video = videoRef.current ?? document.createElement("video");
       videoRef.current = video;
@@ -1496,13 +1936,14 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       await video.play();
       mediaStreamRef.current = stream;
       stream.getVideoTracks()[0]?.addEventListener("ended", () => stopShare());
+      sharingRef.current = true;
       setSharing(true);
       setStatusText("浏览器仅预览，自动识别请使用 Windows 桌面端");
       void captureOneFrame();
     } catch {
       toast("已取消屏幕共享", "err");
     }
-  }, [captureOneFrame, stopShare, toast]);
+  }, [cancelIdleUnload, captureOneFrame, stopShare, toast]);
 
   const toggleWatchDirs = useCallback(async () => {
     if (!cixin.available) {
@@ -1514,8 +1955,12 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         await cixin.stopWatch().catch(() => {});
         releaseWatcher("zhuagui");
       }
+      watchingRef.current = false;
       setWatching(false);
       setStatusText("已停止截图目录监听。");
+      if (!sharingRef.current) {
+        void unloadModelsNow();
+      }
       return;
     }
     let dirs = prefsRef.current.watchDirs;
@@ -1527,15 +1972,17 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       setPrefs((p) => ({ ...p, watchDirs: resolved }));
     }
     try {
+      cancelIdleUnload();
       await cixin.startWatch(dirs);
       claimWatcher("zhuagui");
       lastCaptureKindRef.current = "watch";
+      watchingRef.current = true;
       setWatching(true);
       setStatusText(`监听截图目录中：${dirs.join("、")}`);
     } catch (e) {
       toast(`启动目录监听失败：${String(e)}`, "err");
     }
-  }, [toast]);
+  }, [cancelIdleUnload, toast, unloadModelsNow]);
 
   // 常驻监听目录截图事件（仅在抓鬼持有 watcher 时处理），并在被慈心接管时同步状态
   useEffect(() => {
@@ -1591,18 +2038,20 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     };
   }, [markDone, pushOverlay, setGhostArchetype, startNativeCapture, startObsCapture, stopShare, toggleWatchDirs]);
 
-  // 仅在整个应用真正退出卸载时清理资源
+  // 仅在整个应用真正退出卸载时清理资源并释放推理模型
   useEffect(() => {
     return () => {
       captureSession.current++;
+      cancelIdleUnload();
       if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
       if (mediaStreamRef.current) {
         for (const track of mediaStreamRef.current.getTracks()) track.stop();
       }
       obsClientRef.current?.close();
       obsClientRef.current = null;
+      void zhuagui.unloadModels().catch(() => {});
     };
-  }, []);
+  }, [cancelIdleUnload]);
 
   const toggleOverlay = useCallback(async () => {
     if (!zhuagui.available) {
@@ -1878,6 +2327,17 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       templateCount: monsterTemplates.entries.length,
       lastAutoSettled,
       combatBusy,
+      hardwareInfo,
+      installedModels,
+      runtimeStatus,
+      downloadProgress,
+      downloadingModelId,
+      benchmarkResult,
+      benchmarkBusy,
+      ocrP95Ms,
+      perfWarning,
+      combatProfiles,
+      partyProfileBusy,
       overlayOpen,
       watching,
       sharing,
@@ -1908,6 +2368,14 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       runAiCalibration: (preview, raw, manual) => runAiCalibration(preview, raw, manual),
       recognizeCombatBossManual,
       clearTemplates,
+      refreshHardwareAndModels,
+      downloadVisionModel,
+      cancelDownloadModel,
+      removeVisionModel,
+      runVisionBenchmark,
+      unloadModelsNow,
+      profileCombatPartyManual,
+      clearCombatProfiles,
       reviewCurrentPanel,
       locateCurrentPanelWithAi,
       saveManualPanelRect,
@@ -1937,6 +2405,17 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       monsterTemplates.entries.length,
       lastAutoSettled,
       combatBusy,
+      hardwareInfo,
+      installedModels,
+      runtimeStatus,
+      downloadProgress,
+      downloadingModelId,
+      benchmarkResult,
+      benchmarkBusy,
+      ocrP95Ms,
+      perfWarning,
+      combatProfiles,
+      partyProfileBusy,
       overlayOpen,
       watching,
       sharing,
@@ -1964,6 +2443,14 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       runAiCalibration,
       recognizeCombatBossManual,
       clearTemplates,
+      refreshHardwareAndModels,
+      downloadVisionModel,
+      cancelDownloadModel,
+      removeVisionModel,
+      runVisionBenchmark,
+      unloadModelsNow,
+      profileCombatPartyManual,
+      clearCombatProfiles,
       reviewCurrentPanel,
       locateCurrentPanelWithAi,
       saveManualPanelRect,

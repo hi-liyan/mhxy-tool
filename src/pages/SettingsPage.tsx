@@ -9,13 +9,17 @@ import type { GoldQuote } from "../storage";
 import type { VaultStatus } from "../types";
 import { HotkeySettings } from "../components/hotkeys";
 import { AiSettingsCard } from "../components/AiSettingsCard";
+import { VisionSettingsCard } from "../components/VisionSettingsCard";
+import { useZhuagui } from "../components/ZhuaguiProvider";
+import { MODEL_CATALOG } from "../modelCatalog";
+import { zhuagui } from "../storage";
 import { CloudSyncCard } from "../components/CloudSyncCard";
 import { VaultSettingsCard } from "../components/VaultSettingsCard";
 import { UpdateSettingsCard, type UpdaterController } from "../components/UpdateModal";
 import type { HotkeyErrors } from "../useDesktop";
 
 type GoldInputMode = "ratio" | "unit";
-export type SettingsTab = "cloud" | "vault" | "rates" | "accounts" | "cbg" | "ai" | "hotkeys" | "data" | "about";
+export type SettingsTab = "cloud" | "vault" | "rates" | "accounts" | "cbg" | "ai" | "vision" | "hotkeys" | "data" | "about";
 
 const GOLD_MODE_KEY = "mhxy-gold-input-mode";
 const SETTINGS_TAB_KEY = "mhxy-settings-tab";
@@ -27,6 +31,7 @@ const SETTINGS_TABS: { key: SettingsTab; label: string; desc: string }[] = [
   { key: "accounts", label: "账号管理", desc: "多开角色列表与排序" },
   { key: "cbg", label: "藏宝阁", desc: "区服绑定与登录会话" },
   { key: "ai", label: "AI 助手", desc: "模型协议、密钥与阈值" },
+  { key: "vision", label: "视觉与模型", desc: "硬件加速、OCR 与识别模型" },
   { key: "hotkeys", label: "全局快捷键", desc: "唤出小窗与显示隐藏" },
   { key: "data", label: "数据与备份", desc: "本地目录与手动备份" },
   { key: "about", label: "关于与更新", desc: "版本信息与在线更新" },
@@ -63,6 +68,7 @@ export default function SettingsPage({
 }) {
   const { db, update, auth, syncStatus } = useStore();
   const { confirm, toast } = useUi();
+  const zg = useZhuagui();
   const [tab, setTab] = useState<SettingsTab>(focusTab ?? loadSettingsTab);
 
   useEffect(() => {
@@ -147,6 +153,15 @@ export default function SettingsPage({
       if (!ai.available) return { label: "桌面端", tone: "muted" };
       if (aiConfigured === null) return null;
       return aiConfigured ? { label: "已配置", tone: "ok" } : { label: "未配置", tone: "muted" };
+    }
+    if (key === "vision") {
+      if (!zhuagui.available) return { label: "桌面端", tone: "muted" };
+      const curOcr = MODEL_CATALOG.find((m) => m.id === zg.prefs.ocrModelId);
+      const shortName = curOcr ? curOcr.id.replace("ocr-", "").toUpperCase() : zg.prefs.ocrModelId;
+      if (zg.prefs.gpuEnabled && zg.hardwareInfo?.directmlRuntimeReady) {
+        return { label: `${shortName} · DML`, tone: "ok" };
+      }
+      return { label: shortName, tone: "muted" };
     }
     if (key === "vault") {
       if (!vault.available) return { label: "桌面端", tone: "muted" };
@@ -402,6 +417,8 @@ export default function SettingsPage({
             )}
 
             {tab === "ai" && <AiSettingsCard />}
+
+            {tab === "vision" && <VisionSettingsCard />}
 
             {tab === "vault" && <VaultSettingsCard />}
 

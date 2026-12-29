@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MODEL_CATALOG, getPreferredGpu } from "../modelCatalog";
 import { cixin, zhuagui, type CixinCaptureSource } from "../storage";
 import {
   ObsWsClient,
@@ -31,7 +32,7 @@ import { useZhuagui } from "./ZhuaguiProvider";
 
 const MOON_OPTIONS: ZhuaguiMapId[] = ["dm3", "tg", "jw", "nwsj", "bjlz", "hd1", "qls", "hgs"];
 
-export function ZhuaguiTool() {
+export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: () => void }) {
   const { toast } = useUi();
   const zg = useZhuagui();
 
@@ -143,6 +144,23 @@ export function ZhuaguiTool() {
     return zg.logEntries.filter((e) => e.kind === logFilter);
   }, [zg.logEntries, logFilter]);
 
+  const preferredGpu = useMemo(() => getPreferredGpu(zg.hardwareInfo), [zg.hardwareInfo]);
+  const currentOcrModel = useMemo(
+    () => MODEL_CATALOG.find((m) => m.id === zg.prefs.ocrModelId)?.name ?? zg.prefs.ocrModelId,
+    [zg.prefs.ocrModelId],
+  );
+  const currentVisionModel = useMemo(
+    () => MODEL_CATALOG.find((m) => m.id === zg.prefs.visionModelId)?.name ?? zg.prefs.visionModelId,
+    [zg.prefs.visionModelId],
+  );
+  const combatSlotList = useMemo(
+    () =>
+      Object.values(zg.combatProfiles.slots).sort((a, b) =>
+        a.role === b.role ? a.slotIndex - b.slotIndex : a.role === "char" ? -1 : 1,
+      ),
+    [zg.combatProfiles.slots],
+  );
+
   const formMapOptions = formKind === "small" ? SMALL_GHOST_MAPS : BIG_GHOST_MAPS;
   const formArchOptions = useMemo(() => getArchetypesForKind(formKind, true), [formKind]);
 
@@ -167,6 +185,25 @@ export function ZhuaguiTool() {
         </button>
         <span className="zg-status-line">{zg.statusText}</span>
       </div>
+
+      {/* 运行时耗时保护告警条 */}
+      {zg.perfWarning && (
+        <div className="card zg-panel">
+          <div className="zg-panel-head">
+            <span className="small">{zg.perfWarning}</span>
+            <button
+              type="button"
+              className="btn sm primary"
+              onClick={() => {
+                zg.updatePrefs((p) => ({ ...p, ocrModelId: "ocr-small" }));
+                toast("已切回内置 PP-OCRv6 Small");
+              }}
+            >
+              切回轻量 Small
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 自动结算 8 秒可撤销提示条 */}
       {zg.lastAutoSettled && (
@@ -842,6 +879,97 @@ export function ZhuaguiTool() {
                   </>
                 )}
               </div>
+            </section>
+
+            <section className="zg-diag-sec">
+              <div className="zg-panel-head">
+                <h4>视觉与模型引擎（全局基础设施）</h4>
+                <div className="zg-task-btns">
+                  {onOpenVisionSettings && (
+                    <button
+                      type="button"
+                      className="btn sm primary"
+                      onClick={() => {
+                        setDiagOpen(false);
+                        onOpenVisionSettings();
+                      }}
+                    >
+                      前往设置 → 视觉与模型
+                    </button>
+                  )}
+                  {zhuagui.available && (
+                    <button type="button" className="btn sm" onClick={() => void zg.unloadModelsNow()}>
+                      立即释放模型
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="muted small">
+                当前选用：OCR {currentOcrModel} · 视觉特征 {currentVisionModel} ·{" "}
+                {zg.prefs.gpuEnabled ? "优先 DirectML GPU 加速" : "仅 CPU"}
+                {preferredGpu ? `（${preferredGpu.name}）` : ""}
+              </div>
+              {zg.runtimeStatus && (
+                <div className="muted small">
+                  运行态：OCR{" "}
+                  {zg.runtimeStatus.ocr.loaded
+                    ? `已加载（${zg.runtimeStatus.ocr.backend}）`
+                    : "未加载（不占资源）"}{" "}
+                  · 视觉特征 {zg.runtimeStatus.vision.loaded ? `已加载（${zg.runtimeStatus.vision.backend}）` : "未加载"}
+                  {zg.ocrP95Ms > 0 ? ` · 实战 P95 ${zg.ocrP95Ms} ms` : ""}
+                </div>
+              )}
+            </section>
+
+            <section className="zg-diag-sec">
+              <div className="zg-panel-head">
+                <h4>快慢双线 · 战斗阵容先验沉淀（角色 / 门派 / 召唤兽 / 技能）</h4>
+                <span className="muted small">已沉淀 {combatSlotList.length}/10 槽位</span>
+              </div>
+              <div className="zg-inline-controls">
+                <label className="zg-check">
+                  <input
+                    type="checkbox"
+                    checked={zg.prefs.combatAutoProfile}
+                    onChange={(e) => zg.updatePrefs((p) => ({ ...p, combatAutoProfile: e.target.checked }))}
+                  />
+                  战斗时允许云 AI 异步冷启动建档（仅空槽位触发）
+                </label>
+                {zhuagui.available && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={zg.aiBusy || zg.partyProfileBusy || !zg.hasLastFullFrame}
+                      onClick={() => void zg.profileCombatPartyManual()}
+                    >
+                      {zg.partyProfileBusy ? "建档中…" : "云 AI 分析当前战斗帧建档"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={combatSlotList.length === 0}
+                      onClick={() => void zg.clearCombatProfiles()}
+                    >
+                      清空阵容先验
+                    </button>
+                  </>
+                )}
+              </div>
+              {combatSlotList.length > 0 && (
+                <div className="zg-slot-grid">
+                  {combatSlotList.map((s) => (
+                    <div key={s.slotKey} className="zg-slot-chip">
+                      <span>
+                        <b>{s.role === "char" ? `角色${s.slotIndex}` : `宝宝${s.slotIndex}`}</b> · {s.displayName}
+                      </span>
+                      <span className="muted">
+                        {[s.sect, s.species, s.primarySkills.join("/")].filter(Boolean).join(" · ") || "待补充属性"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
 
             <section className="zg-diag-sec">

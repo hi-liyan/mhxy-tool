@@ -12,6 +12,8 @@ mod cixin_watcher;
 mod data_path;
 #[cfg(desktop)]
 mod desktop;
+mod hardware;
+mod model_manager;
 mod notes;
 mod ocr;
 mod updater;
@@ -215,7 +217,9 @@ pub fn run() {
         "com.iyucode.mhxy-ledger-mcp",
         "MCP 调试必须使用独立配置，请通过 pnpm dev:mcp 启动"
     );
-    let builder = tauri::Builder::default().manage(ai::AiState::default());
+    let builder = tauri::Builder::default()
+        .manage(ai::AiState::default())
+        .manage(model_manager::ModelManagerState::default());
 
     #[cfg(desktop)]
     let builder = builder
@@ -303,6 +307,15 @@ pub fn run() {
             desktop::zhuagui_overlay_resize,
             ocr::zhuagui_ocr,
             vision::zhuagui_embed,
+            vision::zhuagui_unload_models,
+            vision::zhuagui_runtime_status,
+            vision::zhuagui_benchmark_vision,
+            hardware::detect_system_hardware,
+            model_manager::model_list_installed,
+            model_manager::model_download,
+            model_manager::model_cancel_download,
+            model_manager::model_remove,
+            model_manager::model_open_dir,
             zhuagui::zhuagui_load_log,
             zhuagui::zhuagui_save_log,
             zhuagui::zhuagui_load_ocr_profile,
@@ -311,6 +324,8 @@ pub fn run() {
             zhuagui::zhuagui_save_pet_stats,
             zhuagui::zhuagui_load_templates,
             zhuagui::zhuagui_save_templates,
+            zhuagui::zhuagui_load_combat_profiles,
+            zhuagui::zhuagui_save_combat_profiles,
             zhuagui::zhuagui_append_event,
             zhuagui::zhuagui_save_sample,
             zhuagui::zhuagui_samples_stats,
