@@ -1,6 +1,6 @@
 [package]
 name = "xuanzhi"
-version = "0.46.3"
+version = "0.46.4"
 description = "梦幻西游刷本记账"
 edition = "2021"
 
