@@ -50,7 +50,7 @@ export interface ZhuaguiLogEntry {
   /** 关联 zhuagui_combat_sessions 中战斗所属阶段 ID（用于跨阶段确认/删除） */
   battleSessionId?: string;
   source: "manual" | "ocr" | "ai";
-  settleMode?: "manual" | "auto_vanished" | "auto_replaced";
+  settleMode?: "manual" | "auto_vanished" | "auto_replaced" | "auto_message";
   /** 结算可信状态：confirmed=确认完成；unverified=自动消失待核；缺省按 confirmed 兼容旧日志 */
   outcome?: "confirmed" | "unverified";
 }
@@ -77,6 +77,8 @@ export interface ZhuaguiPrefs {
   autoSaveSamples: boolean;
   /** 任务追踪栏裁剪区域（相对游戏画面宽高 0~1） */
   cropRect: { x: number; y: number; w: number; h: number };
+  /** 可选：系统/当前消息栏区域（相对游戏画面宽高 0~1），用于精准识别任务结算文案 */
+  chatRect: { x: number; y: number; w: number; h: number } | null;
   /** 选中的 OCR 模型档位 */
   ocrModelId: string;
   /** 选中的战斗外观特征模型档位 */
@@ -102,6 +104,7 @@ export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
   combatAutoRecognize: true,
   autoSaveSamples: true,
   cropRect: { x: 0.68, y: 0.12, w: 0.31, h: 0.46 },
+  chatRect: null,
   ocrModelId: "ocr-small",
   visionModelId: "embed-mnv3s",
   gpuEnabled: true,
@@ -168,6 +171,23 @@ export function saveZhuaguiOverlaySize(width: number, height: number): void {
   }
 }
 
+export function validChatRect(
+  r: { x: number; y: number; w: number; h: number } | null | undefined,
+): r is { x: number; y: number; w: number; h: number } {
+  return (
+    !!r &&
+    [r.x, r.y, r.w, r.h].every(Number.isFinite) &&
+    r.x >= 0 &&
+    r.y >= 0 &&
+    r.w >= 0.05 &&
+    r.w <= 0.85 &&
+    r.h >= 0.04 &&
+    r.h <= 0.65 &&
+    r.x + r.w <= 1.000001 &&
+    r.y + r.h <= 1.000001
+  );
+}
+
 export function loadZhuaguiPrefs(): ZhuaguiPrefs {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
@@ -196,6 +216,9 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
       const h = Math.max(0.05, Math.min(1 - y, cr.h));
       cropRect = { x, y, w, h };
     }
+    const chatRect = validChatRect(p.chatRect)
+      ? { x: p.chatRect.x, y: p.chatRect.y, w: p.chatRect.w, h: p.chatRect.h }
+      : null;
     return {
       flagMaps,
       moonMaps,
@@ -207,6 +230,7 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
       combatAutoRecognize: p.combatAutoRecognize !== false,
       autoSaveSamples: typeof p.autoSaveSamples === "boolean" ? p.autoSaveSamples : true,
       cropRect,
+      chatRect,
       ocrModelId: typeof p.ocrModelId === "string" && p.ocrModelId.trim() ? p.ocrModelId.trim() : "ocr-small",
       visionModelId: typeof p.visionModelId === "string" && p.visionModelId.trim() ? p.visionModelId.trim() : "embed-mnv3s",
       gpuEnabled: typeof p.gpuEnabled === "boolean" ? p.gpuEnabled : true,

@@ -189,7 +189,7 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false, maxHeight }
         }
       }
 
-      // 范围框（初始）或 精确图钉（坐标已更新）
+      // ±50 范围框 + 醒目中心坐标点标记
       const [px, py] = toCanvas(x, y);
       if (mode === "range") {
         const box = computeSearchBox(map, x, y);
@@ -204,13 +204,24 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false, maxHeight }
         ctx.strokeRect(bx1, by1, Math.max(2, bx2 - bx1), Math.max(2, by2 - by1));
         ctx.restore();
 
+        // 中心坐标点光晕 + 红点 + 白描边 + 中心高亮点
+        ctx.fillStyle = PALETTE.pinHalo;
+        ctx.beginPath();
+        ctx.arc(px, py, compact ? 9 : 11, 0, Math.PI * 2);
+        ctx.fill();
+
         ctx.fillStyle = PALETTE.pin;
         ctx.beginPath();
-        ctx.arc(px, py, compact ? 3.8 : 4.4, 0, Math.PI * 2);
+        ctx.arc(px, py, compact ? 4.8 : 5.6, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = PALETTE.labelBg;
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.8;
         ctx.stroke();
+
+        ctx.fillStyle = PALETTE.labelBg;
+        ctx.beginPath();
+        ctx.arc(px, py, 1.6, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         ctx.fillStyle = PALETTE.pinHalo;
         ctx.beginPath();

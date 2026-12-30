@@ -9,6 +9,7 @@ registerHooks({
 });
 const {
   normalizeOcrProfile,
+  parseGhostCompletionMessage,
   parseGhostOcrTasks,
   parseAiCalibrationResponse,
   shouldInvokeAiCalibration,
@@ -16,7 +17,8 @@ const {
 } = await import("../src/components/zhuaguiOcr.ts");
 const { mergeGhostTaskUpdate, ZHUAGUI_MAPS } = await import("../src/components/zhuaguiData.ts");
 const { computeZhuaguiStats, sanitizeZhuaguiLogEntries } = await import("../src/components/zhuaguiSync.ts");
-const { isConfirmedAutoReplace } = await import("../src/components/zhuaguiPipeline.ts");
+const { complete, isConfirmedAutoReplace, isTaskPanelVisible } = await import("../src/components/zhuaguiPipeline.ts");
+const { buildObsCaptureTargetList } = await import("../src/components/obsClient.ts");
 const profile = normalizeOcrProfile(null);
 const parse = text => parseGhostOcrTasks(text, profile);
 test("保留中文及数字间的 OCR 空格容错", () => {
@@ -199,7 +201,7 @@ test("主怪库覆盖大鬼、变异小鬼、OCR 混淆字与别名学习", () =
   assert.equal(parseGhostOcrTasks("鬼王 鬼将王 地狱迷宫三层(50,50)", learned)[0].archetype, "guijiang");
 });
 
-test("坐标演进与 ±50 几何不变量：同图收敛切点位，超 ±50 重置为新任务，手工锁定不拦新鬼", () => {
+test("坐标演进与 ±50 几何不变量：统一保持范围框、超 ±50 重置为新任务，手工锁定不拦新鬼", () => {
   const init = mergeGhostTaskUpdate(null, {
     kind: "small",
     mapId: "al",
@@ -210,10 +212,11 @@ test("坐标演进与 ±50 几何不变量：同图收敛切点位，超 ±50 �
     source: "ocr",
   }, 1000);
   assert.equal(init.coordRefined, false);
+  assert.equal(init.coordPrecision, "range");
   assert.deepEqual([init.initialX, init.initialY, init.x, init.y], [100, 80, 100, 80]);
 
-  // 同图同环且带「处」语义更新坐标 -> 自动切换为点位，保留 initial 与 acceptedAt
-  const refined = mergeGhostTaskUpdate(init, {
+  // 同图同环即使传入「exact」也不再自动切为精确点位，统一保持 ±50 范围红框与 initial/acceptedAt
+  const updatedSame = mergeGhostTaskUpdate(init, {
     kind: "small",
     mapId: "al",
     x: 132,
@@ -223,14 +226,14 @@ test("坐标演进与 ±50 几何不变量：同图收敛切点位，超 ±50 �
     coordPrecision: "exact",
     source: "ocr",
   }, 2000);
-  assert.equal(refined.coordRefined, true);
-  assert.equal(refined.coordPrecision, "exact");
-  assert.deepEqual([refined.initialX, refined.initialY, refined.x, refined.y], [100, 80, 132, 65]);
-  assert.equal(refined.acceptedAt, 1000);
-  assert.equal(refined.archetype, "mamian");
+  assert.equal(updatedSame.coordRefined, false);
+  assert.equal(updatedSame.coordPrecision, "range");
+  assert.deepEqual([updatedSame.initialX, updatedSame.initialY, updatedSame.x, updatedSame.y], [100, 80, 132, 65]);
+  assert.equal(updatedSame.acceptedAt, 1000);
+  assert.equal(updatedSame.archetype, "mamian");
 
   // 即使未识别到环数，超出 initial ±50 也必须判定为新任务并重置计时与范围框
-  const newSameMap = mergeGhostTaskUpdate(refined, {
+  const newSameMap = mergeGhostTaskUpdate(updatedSame, {
     kind: "small",
     mapId: "al",
     x: 180,
@@ -477,7 +480,7 @@ test("自动结算状态机：遮挡不误结、双鬼独立、新鬼顶替与�
   assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 19000 }), []);
   assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [], panelVisible: false, fromLive: true, now: 20500 }), []);
   assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 22000 }), []);
-  // 恢复后仍需重新累积满 3 帧且跨度 >= 3.5s 才结算
+  // 恢复后仍需重新累积满 3 帧且跨度 >= 3.0s 才结算
   assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 24000 }), []);
   assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 26000 }), ["small"]);
 
@@ -489,10 +492,12 @@ test("自动结算状态机：遮挡不误结、双鬼独立、新鬼顶替与�
   assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 43000 }), []);
   assert.deepEqual(settle.observe({ activeSmall, activeBig, parsedTasks: [big], panelVisible: true, fromLive: true, now: 45000 }), ["small"]);
 
-  // 新鬼顶替：7 -> 8 环合法顶替结算；7 -> 3 环（切五开窗口）不结算；新任务环数缺失（null）时不误结算
+  // 新鬼顶替：7 -> 8 环合法顶替结算；7 -> 3 环（切五开窗口）不结算；新任务环数缺失但地图/坐标明确变化时允许替换结算
   assert.equal(shouldSettleOnReplace(activeSmall, { mapId: "jw", x: 620, y: 17, round: 8, ghostTitle: "巳时二刻浇虚鬼", ghostName: "浇虚鬼" }, 20000), true);
   assert.equal(shouldSettleOnReplace(activeSmall, { mapId: "jw", x: 620, y: 17, round: 3, ghostTitle: "巳时二刻浇虚鬼", ghostName: "浇虚鬼" }, 20000), false);
-  assert.equal(shouldSettleOnReplace(activeSmall, { mapId: "jw", x: 620, y: 17, round: null, ghostTitle: "巳时二刻浇虚鬼", ghostName: "浇虚鬼" }, 20000), false);
+  assert.equal(shouldSettleOnReplace(activeSmall, { mapId: "jw", x: 620, y: 17, round: null, ghostTitle: "巳时二刻浇虚鬼", ghostName: "浇虚鬼" }, 20000), true);
+  // 同地图±50内即使环数缺失且名号抖动也不得误结算替换
+  assert.equal(shouldSettleOnReplace(activeSmall, { mapId: "al", x: 105, y: 82, round: null, ghostTitle: "酉时幽鬼", ghostName: "幽鬼" }, 20000), false);
 });
 
 test("方案 B 战斗态识别：名号脚标锚定主怪排除小怪、ONNX 模板库双门控与纠偏", () => {
@@ -560,76 +565,44 @@ test("方案 B 战斗态识别：名号脚标锚定主怪排除小怪、ONNX 模
   assert.equal(parseCombatBossAiResponse('{"archetype":"unknown","confidence":0}'), null);
 });
 
-test("名号冲突需两帧一致才确认、同坐标不同环/名号不被抑制、点位回退初期坐标恢复范围框", () => {
+test("TaskTracker 不因名号/后缀抖动卡死、手动 45s 短抑制换图即解、统一 range 范围模式", () => {
   const tracker = new TaskTracker();
   const base = parse("钟馗 傲来国(38,122)")[0];
-  // 两帧同坐标但名号不同 -> 暂不确认，直到连续两帧名号一致
-  assert.equal(tracker.observe([{ ...base, ghostName: "胎卵鬼", round: 1 }], "s1", true, 1000).ready.length, 0);
-  assert.equal(tracker.observe([{ ...base, ghostName: "浇虚鬼", round: 1 }], "s2", true, 1500).waiting, true);
-  const confirmed = tracker.observe([{ ...base, ghostName: "浇虚鬼", round: 1 }], "s3", true, 2000);
-  assert.equal(confirmed.ready.length, 1);
-  assert.equal(confirmed.ready[0].ghostName, "浇虚鬼");
+  // 确认键只看 kind|mapId|x|y：首帧名号/后缀轻微抖动不阻塞第 2 帧上屏，复核间隔压在 120~200ms
+  const firstFrame = tracker.observe([{ ...base, ghostName: "胎卵鬼", coordPrecision: "unknown", round: 1 }], "s1", true, 1000);
+  assert.equal(firstFrame.waiting, true);
+  assert.ok(tracker.delay >= 120 && tracker.delay <= 200);
+  const secondFrame = tracker.observe([{ ...base, ghostName: "浇虚鬼", coordPrecision: "range", round: 1 }], "s2", true, 1150);
+  assert.equal(secondFrame.ready.length, 1);
+  assert.equal(secondFrame.ready[0].ghostName, "浇虚鬼");
 
-  // 已抓后 5 分钟内同坐标若出现新环数/新名号，不得被旧抑制吞掉（包括同名同坐标仅环次变化）
+  // 手动点击「已抓 ✓」触发 45 秒短抑制，同坐标不同环/名号立即解除，超过 45 秒自动到期
   tracker.dismiss("small|al|38|122", 2000, { round: 1, ghostName: "浇虚鬼" });
-  assert.equal(tracker.isDismissed("small|al|38|122", 2000 + 300_000, { round: 1, ghostName: "浇虚鬼" }), true);
-  assert.equal(tracker.isDismissed("small|al|38|122", 2000 + 300_000, { round: 2, ghostName: "浇虚鬼" }), false);
+  assert.equal(tracker.isDismissed("small|al|38|122", 2000 + 20_000, { round: 1, ghostName: "浇虚鬼" }), true);
+  assert.equal(tracker.isDismissed("small|al|38|122", 2000 + 46_000, { round: 1, ghostName: "浇虚鬼" }), false);
   tracker.dismiss("small|al|38|122", 2000, { round: 1, ghostName: "浇虚鬼" });
-  assert.equal(tracker.isDismissed("small|al|38|122", 2000 + 300_000, { round: 2, ghostName: "温斯鬼" }), false);
-
-  // 先识别到「附近」范围，随后即使坐标微变但后缀未知（unknown），不得仅凭数值变化误切为精确点位
-  const initNear = mergeGhostTaskUpdate(null, {
-    kind: "small",
-    mapId: "al",
-    x: 38,
-    y: 122,
-    round: 1,
-    archetype: "unknown",
-    coordPrecision: "range",
-    source: "ocr",
-  }, 1000);
-  const shiftedUnknown = mergeGhostTaskUpdate(initNear, {
-    kind: "small",
-    mapId: "al",
-    x: 39,
-    y: 122,
-    round: 1,
-    archetype: "unknown",
-    coordPrecision: "unknown",
-    source: "ocr",
-  }, 2000);
-  assert.equal(shiftedUnknown.x, 39);
-  assert.equal(shiftedUnknown.coordRefined, false);
-  assert.equal(shiftedUnknown.coordPrecision, "unknown");
-  // 若文本明确变为「处」，立即切换精确点位
-  const becameExact = mergeGhostTaskUpdate(shiftedUnknown, {
-    kind: "small",
-    mapId: "al",
-    x: 42,
-    y: 118,
-    round: 1,
-    archetype: "unknown",
-    coordPrecision: "exact",
-    source: "ocr",
-  }, 3000);
-  assert.equal(becameExact.coordRefined, true);
-  assert.equal(becameExact.coordPrecision, "exact");
+  assert.equal(tracker.isDismissed("small|al|38|122", 2000 + 10_000, { round: 2, ghostName: "浇虚鬼" }), false);
+  // 换图或换坐标时立即解除同类型旧抑制
+  tracker.dismiss("small|al|38|122", 2000, { round: 1, ghostName: "浇虚鬼" });
+  const moved = parse("钟馗 长寿村(80,100)")[0];
+  assert.equal(tracker.observe([moved], "s3", false, 3000).ready.length, 1);
+  assert.equal(tracker.isDismissed("small|al|38|122", 3000), false);
 });
 
-test("解析识别「附近 / 处」坐标语义、碗子山/波月洞鬼王地图、北俱传送女娲坐标与待核日志统计", () => {
+test("取消自动精确点位判定（统一 range 红框）、碗子山/波月洞鬼王地图与待核日志统计", () => {
   const nearTask = parse("钟馗 傲来国(38,122)附近")[0];
-  const exactTask = parse("钟馗 傲来国(38,122)处")[0];
+  const exactSuffixTask = parse("钟馗 傲来国(38,122)处")[0];
   assert.equal(nearTask.coordPrecision, "range");
-  assert.equal(exactTask.coordPrecision, "exact");
+  assert.equal(exactSuffixTask.coordPrecision, "range");
 
-  // 首次即抓到「处」时直接展示精确点位，同坐标由「附近」变「处」也切换精确点位
-  const firstExact = mergeGhostTaskUpdate(null, { ...exactTask, archetype: "unknown", source: "ocr" }, 1000);
-  assert.equal(firstExact.coordRefined, true);
-  const firstNear = mergeGhostTaskUpdate(null, { ...nearTask, archetype: "unknown", source: "ocr" }, 1000);
-  assert.equal(firstNear.coordRefined, false);
-  // 若文本仍明确带「附近」，即便坐标出现 1 格抖动仍保留 ±50 范围
+  // 即使文本带「处」也始终保持 coordRefined = false，统一展示 ±50 范围红框 + 坐标点标记
+  const mergedWithSuffix = mergeGhostTaskUpdate(null, { ...exactSuffixTask, archetype: "unknown", source: "ocr" }, 1000);
+  assert.equal(mergedWithSuffix.coordRefined, false);
+  assert.equal(mergedWithSuffix.coordPrecision, "range");
+  const mergedNear = mergeGhostTaskUpdate(null, { ...nearTask, archetype: "unknown", source: "ocr" }, 1000);
+  assert.equal(mergedNear.coordRefined, false);
   const nearJitter = mergeGhostTaskUpdate(
-    firstNear,
+    mergedNear,
     { ...nearTask, x: 39, coordPrecision: "range", archetype: "unknown", source: "ocr" },
     2000,
   );
@@ -642,7 +615,7 @@ test("解析识别「附近 / 处」坐标语义、碗子山/波月洞鬼王地�
   assert.equal(wzsTask.kind, "big");
   assert.equal(bydTask.mapId, "byd");
   assert.equal(bydTask.kind, "big");
-  assert.equal(bydTask.coordPrecision, "exact");
+  assert.equal(bydTask.coordPrecision, "range");
   assert.ok(ZHUAGUI_MAPS.bjlz.landmarks.some((l) => l.x === 14 && l.y === 156));
 
   // 未收录地图应保留 rawMapToken 便于界面提示
@@ -671,79 +644,7 @@ test("解析识别「附近 / 处」坐标语义、碗子山/波月洞鬼王地�
   assert.equal(st.mapCounts.length, 2);
 });
 
-test("已确认点位在同图同鬼坐标偏移且文本无后缀时撤回为非点位，避免误画未核实点位", () => {
-  const exact = mergeGhostTaskUpdate(
-    null,
-    {
-      kind: "small",
-      mapId: "al",
-      x: 38,
-      y: 122,
-      round: 2,
-      archetype: "unknown",
-      coordPrecision: "exact",
-      source: "ocr",
-    },
-    1000,
-  );
-  assert.equal(exact.coordRefined, true);
-
-  // 坐标未变但单帧漏掉「处」后缀：保留精确点位抗抖
-  const sameCoordUnknown = mergeGhostTaskUpdate(
-    exact,
-    {
-      kind: "small",
-      mapId: "al",
-      x: 38,
-      y: 122,
-      round: 2,
-      archetype: "unknown",
-      coordPrecision: "unknown",
-      source: "ocr",
-    },
-    1500,
-  );
-  assert.equal(sameCoordUnknown.coordRefined, true);
-
-  // 坐标发生偏移且无「处」后缀：必须取消点位（coordRefined = false），防止对未核实坐标继续画图钉
-  const shiftedUnknown = mergeGhostTaskUpdate(
-    sameCoordUnknown,
-    {
-      kind: "small",
-      mapId: "al",
-      x: 39,
-      y: 122,
-      round: 2,
-      archetype: "unknown",
-      coordPrecision: "unknown",
-      source: "ocr",
-    },
-    2000,
-  );
-  assert.equal(shiftedUnknown.x, 39);
-  assert.equal(shiftedUnknown.coordRefined, false);
-  assert.equal(shiftedUnknown.coordPrecision, "unknown");
-
-  // 后续若新坐标明确带「处」后缀，则恢复点位
-  const shiftedExact = mergeGhostTaskUpdate(
-    shiftedUnknown,
-    {
-      kind: "small",
-      mapId: "al",
-      x: 39,
-      y: 122,
-      round: 2,
-      archetype: "unknown",
-      coordPrecision: "exact",
-      source: "ocr",
-    },
-    2500,
-  );
-  assert.equal(shiftedExact.coordRefined, true);
-  assert.equal(shiftedExact.coordPrecision, "exact");
-});
-
-test("F1/F2/F8：切源第二帧与重连不误确认旧任务、AI 缺精度改坐标撤回图钉、日志坏元素安全过滤", () => {
+test("F1/F2/F8：切源第二帧与重连不误确认旧任务、AI 输出统一 range、日志坏元素安全过滤", () => {
   // F1：旧来源任务 N（captureToken = 1:winA）
   const oldTask = mergeGhostTaskUpdate(
     null,
@@ -788,6 +689,15 @@ test("F1/F2/F8：切源第二帧与重连不误确认旧任务、AI 缺精度改
     }),
     true,
   );
+  // 同来源无环数但换图/超±50 也可确认替换
+  assert.equal(
+    isConfirmedAutoReplace(oldTask, { ...incomingNext, round: null }, 25_000, {
+      fromLive: true,
+      sourceChanged: false,
+      captureToken: "1:winA",
+    }),
+    true,
+  );
   const incomingWrap = parse("钟馗 第1环 朱紫国(120,80)")[0];
   assert.equal(
     isConfirmedAutoReplace({ ...oldTask, round: 10 }, incomingWrap, 25_000, {
@@ -798,31 +708,16 @@ test("F1/F2/F8：切源第二帧与重连不误确认旧任务、AI 缺精度改
     true,
   );
 
-  // F2：parseAiCalibrationResponse 缺省 coordPrecision 规范化为 unknown；原精确点位若 AI 改坐标则取消图钉
+  // F2：parseAiCalibrationResponse 统一规范化为 range，coordRefined 始终为 false
   const aiRes = parseAiCalibrationResponse(
     JSON.stringify({
-      tasks: [{ kind: "small", mapName: "傲来国", x: 124, y: 45, round: 2, archetype: "mamian" }],
+      tasks: [{ kind: "small", mapName: "傲来国", x: 124, y: 45, round: 2, archetype: "mamian", coordPrecision: "exact" }],
     }),
   );
   assert.ok(aiRes && aiRes.tasks.length === 1);
-  assert.equal(aiRes.tasks[0].coordPrecision, "unknown");
-  const prevExact = mergeGhostTaskUpdate(
-    null,
-    {
-      kind: "small",
-      mapId: "al",
-      x: 123,
-      y: 45,
-      round: 2,
-      archetype: "unknown",
-      coordPrecision: "exact",
-      source: "ocr",
-    },
-    1_000,
-  );
-  assert.equal(prevExact.coordRefined, true);
+  assert.equal(aiRes.tasks[0].coordPrecision, "range");
   const aiMerged = mergeGhostTaskUpdate(
-    prevExact,
+    oldTask,
     {
       kind: "small",
       mapId: "al",
@@ -837,7 +732,7 @@ test("F1/F2/F8：切源第二帧与重连不误确认旧任务、AI 缺精度改
   );
   assert.equal(aiMerged.x, 124);
   assert.equal(aiMerged.coordRefined, false);
-  assert.equal(aiMerged.coordPrecision, "unknown");
+  assert.equal(aiMerged.coordPrecision, "range");
 
   // F8：损坏或含 null 的日志条目不得抛 TypeError，且过滤后保留扩展字段
   const sanitized = sanitizeZhuaguiLogEntries([
@@ -864,4 +759,174 @@ test("F1/F2/F8：切源第二帧与重连不误确认旧任务、AI 缺精度改
   const statsWithBad = computeZhuaguiStats([null, undefined, sanitized.entries[0]], 3000);
   assert.equal(statsWithBad.total, 1);
   assert.equal(statsWithBad.confirmedCount, 1);
+});
+
+const { mapStripRectToFull, PANEL_SCAN_STRIPS } = await import("../src/components/zhuaguiPanel.ts");
+
+test("大鬼优先级、跨行地图名拼接、缺标题专属地图反推与双任务混排", () => {
+  // 抓鬼王 / 捉鬼王 / 鬼王任务 / 混淆错字不被「抓鬼」截胡为小鬼
+  for (const line of [
+    "抓鬼王 去天宫(100,80)附近",
+    "捉鬼王 第3个 去麒麟山(90,60)",
+    "鬼王任务 去碗子山(63,173)",
+    "抓鬼玉 去北俱芦洲(120,80)",
+    "黑无党 去波月洞(14,93)",
+  ]) {
+    const [t] = parse(line);
+    assert.equal(t.kind, "big", `期望大鬼: ${line}`);
+    assert.equal(complete(t), true, `期望完整通过校验: ${line}`);
+  }
+
+  // 窄任务栏跨行拆断地图名与坐标拼接
+  const [dmWrap] = parse("鬼王\n地狱迷\n宫三层(65,\n55)");
+  assert.equal(dmWrap.kind, "big");
+  assert.equal(dmWrap.mapId, "dm3");
+  assert.deepEqual([dmWrap.x, dmWrap.y], [65, 55]);
+  assert.equal(complete(dmWrap), true);
+
+  const [hdWrap] = parse("抓鬼王\n海底迷\n宫一层(40,30)");
+  assert.equal(hdWrap.kind, "big");
+  assert.equal(hdWrap.mapId, "hd1");
+  assert.deepEqual([hdWrap.x, hdWrap.y], [40, 30]);
+
+  // 缺标题专属地图反推大鬼 / 小鬼
+  const [noHeaderBig] = parse("地狱迷宫三层(65,55)附近");
+  assert.equal(noHeaderBig.kind, "big");
+  assert.equal(noHeaderBig.mapId, "dm3");
+  assert.equal(complete(noHeaderBig), true);
+
+  const [noHeaderSmall] = parse("傲来国(100,80)附近");
+  assert.equal(noHeaderSmall.kind, "small");
+  assert.equal(noHeaderSmall.mapId, "al");
+  assert.equal(complete(noHeaderSmall), true);
+
+  // 同一段文本中同时存在大小鬼但其中一个标题缺失，按地图+坐标独立提取不互盖
+  const mixedNoBigHeader = parse("钟馗抓鬼去傲来国(123,45)附近 降服未时三刻毒鬼王 地狱迷宫三层(65,55)附近");
+  assert.equal(mixedNoBigHeader.length, 2);
+  assert.equal(mixedNoBigHeader.find((t) => t.kind === "small")?.mapId, "al");
+  assert.equal(mixedNoBigHeader.find((t) => t.kind === "big")?.mapId, "dm3");
+
+  const mixedLeadingBig = parse("天宫(100,80)附近 钟馗抓鬼傲来国(38,122)");
+  assert.equal(mixedLeadingBig.length, 2);
+  assert.equal(mixedLeadingBig.find((t) => t.kind === "big")?.mapId, "tg");
+  assert.equal(mixedLeadingBig.find((t) => t.kind === "small")?.mapId, "al");
+
+  // locatePanel 跨行合并“地狱迷 / 宫三层(65,55)”且在无大鬼标题时以右侧专属大鬼地图+坐标定位
+  const wrappedPanel = locatePanel(
+    [
+      region("地狱迷", 760, 180, 70),
+      region("宫三层(65,55)", 760, 202, 110),
+    ],
+    1000,
+    600,
+  );
+  assert.ok(validPanel(wrappedPanel));
+  assert.ok(wrappedPanel.x > 0.7);
+});
+
+test("进战斗任务栏变空不触发自动结算、方案 5C 三路径结算与 OBS 源选择/条带映射", () => {
+  // 1. 进战斗任务栏变空（length === 0 <= 24）时严格判定为 panelVisible = false
+  assert.equal(
+    isTaskPanelVisible({
+      usedLocalOcr: true,
+      highConfText: "",
+      parsedTasks: [],
+      hasPanelBounds: true,
+    }),
+    false,
+  );
+  assert.equal(
+    isTaskPanelVisible({
+      usedLocalOcr: true,
+      highConfText: "123",
+      parsedTasks: [],
+      hasPanelBounds: true,
+    }),
+    false,
+  );
+  assert.equal(
+    isTaskPanelVisible({
+      usedLocalOcr: true,
+      highConfText: "任务追踪\n师门任务",
+      parsedTasks: [],
+      hasPanelBounds: true,
+    }),
+    true,
+  );
+  assert.equal(
+    isTaskPanelVisible({
+      usedLocalOcr: true,
+      highConfText: "【世界】来捉鬼傲来国(100,80)",
+      parsedTasks: [],
+      hasPanelBounds: true,
+    }),
+    false,
+  );
+
+  // 2. 战斗隐藏 >= 4s 后任务栏复现，目标鬼消失 >= 3 帧 & >= 3s -> 路径 3 确认结算（confirmed: true）
+  const activeSmall = mergeGhostTaskUpdate(null, {
+    kind: "small",
+    mapId: "al",
+    x: 100,
+    y: 80,
+    round: 3,
+    archetype: "unknown",
+    source: "ocr",
+  }, 0);
+  const settle = new AutoSettleTracker();
+  // 进入战斗（4.5s 隐藏），绝不结算
+  assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: false, fromLive: true, now: 12_000 }), []);
+  assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: false, fromLive: true, now: 15_000 }), []);
+  // 出战后任务栏复现且小鬼已不在任务栏上，连续 3 帧 >= 3.0s 确认为 confirmed
+  assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 16_500 }), []);
+  assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 18_000 }), []);
+  const resAfterCombat = settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 19_600 });
+  assert.deepEqual(resAfterCombat, [{ kind: "small", confirmed: true }]);
+
+  // 未经历战斗隐藏且无奖励提示时消失 -> confirmed: false（unverified）
+  settle.reset();
+  settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 20_000 });
+  settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 21_500 });
+  const resUnverified = settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 23_100 });
+  assert.deepEqual(resUnverified, [{ kind: "small", confirmed: false }]);
+
+  // 若命中通用奖励 pendingRewardAt（<=15s）-> confirmed: true
+  settle.reset();
+  settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 30_000, pendingRewardAt: 28_000 });
+  settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 31_500, pendingRewardAt: 28_000 });
+  const resReward = settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 33_100, pendingRewardAt: 28_000 });
+  assert.deepEqual(resReward, [{ kind: "small", confirmed: true }]);
+
+  // 3. 路径 1：系统消息文案解析
+  assert.equal(parseGhostCompletionMessage("你完成了第8个捉鬼任务，获得了65000点经验").kind, "small");
+  assert.equal(parseGhostCompletionMessage("你完成了第2个抓鬼王任务").kind, "big");
+  assert.equal(parseGhostCompletionMessage("鬼王任务完成，获得三界功绩").kind, "big");
+  assert.equal(parseGhostCompletionMessage("你获得了54321点经验，4200两银子。").kind, "generic");
+  assert.equal(parseGhostCompletionMessage("你获得了5点三界功绩").kind, "generic");
+  assert.equal(parseGhostCompletionMessage("【世界】谁去捉鬼？缺输出").matched, false);
+
+  // 4. OBS 采集源排序过滤与条带坐标映射
+  const targets = buildObsCaptureTargetList({
+    currentSceneName: "梦幻多开场景",
+    sceneNames: ["桌面场景", "梦幻多开场景"],
+    inputs: [
+      { inputName: "麦克风", inputKind: "wasapi_input_capture" },
+      { inputName: "桌面音频", inputKind: "wasapi_output_capture" },
+      { inputName: "梦幻西游主号", inputKind: "game_capture" },
+      { inputName: "浏览器窗口", inputKind: "window_capture" },
+    ],
+    currentSceneSourceNames: ["梦幻西游主号", "麦克风"],
+  });
+  assert.equal(targets.some((t) => t.name === "麦克风" || t.name === "桌面音频"), false);
+  assert.equal(targets[0].kind, "input");
+  assert.equal(targets[0].name, "梦幻西游主号");
+  assert.equal(targets[0].inCurrentScene, true);
+  assert.equal(targets[2].kind, "scene");
+  assert.equal(targets[2].name, "梦幻多开场景");
+  assert.equal(targets[2].isCurrent, true);
+
+  const mapped = mapStripRectToFull(PANEL_SCAN_STRIPS[0], { x: 0.1, y: 0.2, w: 0.8, h: 0.5 });
+  assert.ok(mapped);
+  assert.ok(Math.abs(mapped.x - (0.68 + 0.1 * 0.32)) < 1e-6);
+  assert.ok(Math.abs(mapped.y - (0.06 + 0.2 * 0.72)) < 1e-6);
 });

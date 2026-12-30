@@ -193,12 +193,6 @@ export function ZhuaguiOverlay() {
     }
   }
 
-  function handleTogglePrecision(kind: GhostKind) {
-    if (zhuagui.available) {
-      void emitTo("main", ZHUAGUI_EV.togglePrecision, kind);
-    }
-  }
-
   function handleToggleCapture() {
     if (zhuagui.available) {
       void emitTo("main", ZHUAGUI_EV.toggleCapture, null);
@@ -284,14 +278,6 @@ export function ZhuaguiOverlay() {
                     </span>
                     <button
                       type="button"
-                      className={`zg-dark-arch ${task.coordRefined ? "tone-accent" : ""}`}
-                      onClick={() => handleTogglePrecision(task.kind)}
-                      title="点击切换「精确点位 / ±50 范围」"
-                    >
-                      {task.coordRefined ? "点位" : "±50"}
-                    </button>
-                    <button
-                      type="button"
                       className={`zg-dark-arch tone-${arch.tone}`}
                       onClick={() => setPickOpenKind(showPicker ? null : task.kind)}
                       title="点击切换主怪造型"
@@ -328,7 +314,7 @@ export function ZhuaguiOverlay() {
                       map={map}
                       x={task.x}
                       y={task.y}
-                      mode={task.coordRefined ? "pin" : "range"}
+                      mode="range"
                       compact
                       maxHeight={mapMaxHeight}
                     />

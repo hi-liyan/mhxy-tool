@@ -655,8 +655,8 @@ export const DEFAULT_MOON_MAPS: ZhuaguiMapId[] = ["dm3", "tg", "jw"];
 /**
  * 进行中的抓鬼任务。
  * 不再维护或展示“是否开眼”文案：
- * - 初始接取坐标保存在 initialX / initialY，地图展示 ±50 范围框与点位；
- * - 同一任务（同图、同环且新坐标仍在 initial ±50 内）坐标更新时，自动切换为最新精确点位（coordRefined = true）。
+ * - 初始接取坐标保存在 initialX / initialY，地图统一展示 ±50 范围红框与中心坐标点标记；
+ * - coordRefined 保留可选/默认 false 以兼容既有数据，不再根据文本自动置为 true。
  */
 export interface GhostLoreEntry {
   name: string;
@@ -830,14 +830,8 @@ export function mergeGhostTaskUpdate(
 ): ActiveGhostTask | null {
   const isManual = incoming.source === "manual";
   const same = isSameGhostInstance(prev, incoming);
-  const precisionToRefined = (p?: "range" | "exact" | "unknown"): boolean | undefined =>
-    p === "exact" ? true : p === "range" ? false : undefined;
-  const incomingPrecision: "range" | "exact" | "unknown" =
-    isManual && incoming.coordRefined !== undefined
-      ? incoming.coordRefined
-        ? "exact"
-        : "range"
-      : (incoming.coordPrecision ?? "unknown");
+  // 统一始终按 ±50 范围展示，不再由 OCR/AI 自动判定精确点位
+  const incomingPrecision: "range" | "exact" | "unknown" = "range";
 
   if (!isManual && prev?.source === "manual" && same) {
     // 同一只鬼若已手工锁定，仅在主怪未知/环数缺失/名号缺失且新识别补全时填入，绝不覆盖手工坐标与已选主怪
@@ -858,16 +852,6 @@ export function mergeGhostTaskUpdate(
   }
 
   if (!same || !prev) {
-    const initialRefined =
-      incoming.coordRefined !== undefined
-        ? incoming.coordRefined
-        : precisionToRefined(incomingPrecision) ?? false;
-    const initialPrecision: "range" | "exact" | "unknown" =
-      isManual || incoming.coordRefined !== undefined
-        ? initialRefined
-          ? "exact"
-          : "range"
-        : incomingPrecision;
     return {
       kind: incoming.kind,
       mapId: incoming.mapId,
@@ -875,8 +859,8 @@ export function mergeGhostTaskUpdate(
       y: incoming.y,
       initialX: incoming.x,
       initialY: incoming.y,
-      coordRefined: initialRefined,
-      coordPrecision: initialPrecision,
+      coordRefined: false,
+      coordPrecision: incomingPrecision,
       archetype: incoming.archetype,
       ghostTitle: incoming.ghostTitle,
       ghostName: incoming.ghostName,
@@ -889,17 +873,7 @@ export function mergeGhostTaskUpdate(
     };
   }
 
-  const coordsChanged = incoming.x !== prev.x || incoming.y !== prev.y;
-  const explicitFromText = !isManual ? precisionToRefined(incomingPrecision) : undefined;
-  // 坐标发生偏移且新文本或 AI 未给出明确「处 / 附近」精度时，禁止沿用旧的精确点位标志
-  const coordRefined =
-    isManual && incoming.coordRefined !== undefined
-      ? incoming.coordRefined
-      : explicitFromText !== undefined
-        ? explicitFromText
-        : !isManual && coordsChanged && incomingPrecision === "unknown"
-          ? false
-          : prev.coordRefined;
+  const coordRefined = false;
   const coordPrecision: "range" | "exact" | "unknown" = incomingPrecision;
   const archetype = isManual
     ? incoming.archetype

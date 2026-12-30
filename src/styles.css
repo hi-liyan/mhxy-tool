@@ -9462,6 +9462,12 @@ html.is-zg-glass #root {
 .zg-picker-tabs {
   margin-bottom: 10px;
 }
+.zg-picker-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-top: 2px;
+}
 .zg-obs-box {
   display: flex;
   flex-direction: column;

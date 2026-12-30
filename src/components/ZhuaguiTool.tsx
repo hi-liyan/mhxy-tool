@@ -4,8 +4,8 @@ import {
   ObsWsClient,
   loadObsConfig,
   saveObsConfig,
+  type ObsCaptureTarget,
   type ObsConfig,
-  type ObsSceneItem,
 } from "./obsClient";
 import { Modal, SegmentedControl, Stat, useUi, type SegOption } from "./ui";
 import {
@@ -28,7 +28,7 @@ import { ZhuaguiDamageChart } from "./ZhuaguiDamageChart";
 import { summarizeBattleRounds, summarizeSessionUnits } from "./zhuaguiCombatSession";
 import type { OcrPreprocessConfig } from "./zhuaguiOcr";
 import { validPanel } from "./zhuaguiPanel";
-import { formatDuration, isLogEntryUnverified } from "./zhuaguiSync";
+import { formatDuration, isLogEntryUnverified, validChatRect } from "./zhuaguiSync";
 import { useZhuagui } from "./ZhuaguiProvider";
 
 const FLAG_OPTIONS: ZhuaguiMapId[] = ["al", "cs"];
@@ -40,6 +40,12 @@ const VIEW_TAB_OPTIONS: SegOption<ZhuaguiViewTab>[] = [
   { key: "analytics", label: "数据分析" },
 ];
 
+type BoxSelectTarget = "panel" | "chat";
+const BOX_TARGET_OPTIONS: SegOption<BoxSelectTarget>[] = [
+  { key: "panel", label: "任务追踪栏（必选/自动）" },
+  { key: "chat", label: "系统消息栏（可选·精准结算）" },
+];
+
 export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: () => void }) {
   const { toast } = useUi();
   const zg = useZhuagui();
@@ -49,6 +55,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
   const [diagOpen, setDiagOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [boxSelectOpen, setBoxSelectOpen] = useState(false);
+  const [boxTarget, setBoxTarget] = useState<BoxSelectTarget>("panel");
   const [boxSnapshot, setBoxSnapshot] = useState<string | null>(null);
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
   const [dragRect, setDragRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -61,7 +68,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
   const [loadingSources, setLoadingSources] = useState(false);
   const [pickerTab, setPickerTab] = useState<"window" | "obs">("window");
   const [obsConfig, setObsConfig] = useState<ObsConfig>(() => loadObsConfig());
-  const [obsScenes, setObsScenes] = useState<ObsSceneItem[]>([]);
+  const [obsTargets, setObsTargets] = useState<ObsCaptureTarget[]>([]);
   const [obsConnecting, setObsConnecting] = useState(false);
 
   // 手动录入表单
@@ -118,6 +125,22 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
     }
   }, [toast, zg]);
 
+  const openBoxSelector = useCallback(
+    (target: BoxSelectTarget = "panel") => {
+      const snap = zg.getLastFullFrame();
+      if (!snap) {
+        toast("请先开启实时共享或 Ctrl+V 粘贴一帧游戏画面，再框选区域", "err");
+        return;
+      }
+      setBoxTarget(target);
+      setBoxSnapshot(snap);
+      setDragRect(null);
+      setDragStart(null);
+      setBoxSelectOpen(true);
+    },
+    [toast, zg],
+  );
+
   async function handleConnectObs() {
     setObsConnecting(true);
     try {
@@ -126,9 +149,11 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
       zg.obsClientRef.current = client;
       saveObsConfig(obsConfig);
       zg.setObsConnected(true);
-      const scenes = await client.listScenesWithThumbs();
-      setObsScenes(scenes);
-      toast(`已连接 OBS（发现 ${scenes.length} 个场景）`);
+      const targets = await client.listCaptureTargetsWithThumbs();
+      setObsTargets(targets);
+      const inputCount = targets.filter((t) => t.kind === "input").length;
+      const sceneCount = targets.filter((t) => t.kind === "scene").length;
+      toast(`已连接 OBS（发现 ${inputCount} 个采集源，${sceneCount} 个场景）`);
     } catch (e) {
       zg.setObsConnected(false);
       toast(e instanceof Error ? e.message : `连接 OBS 失败：${String(e)}`, "err");
@@ -196,6 +221,18 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
         </button>
         <button type="button" className={`btn ${zg.sharing ? "primary" : ""}`} onClick={() => void handleOpenSharePicker()}>
           {zg.sharing ? "停止实时共享" : "实时共享"}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => openBoxSelector("panel")}
+          title={
+            zg.hasLastFullFrame
+              ? "快速框选「任务追踪栏」或「系统消息栏」"
+              : "请先开启实时共享或粘贴截图后再框选"
+          }
+        >
+          框选区域{zg.prefs.chatRect ? " · 已含消息栏" : ""}
         </button>
         <button type="button" className="btn" onClick={() => setMoonOpen(true)}>
           旗/月光
@@ -351,22 +388,14 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                               </span>
                             )}
                           </span>
-                          <button
-                            type="button"
-                            className={`zg-badge ${task.coordRefined ? "exact" : "range"}`}
-                            onClick={() => zg.toggleCoordRefined(task.kind)}
-                            title="点击可手动切换「点位 / ±50 范围」"
-                            style={{ cursor: "pointer", border: "none" }}
-                          >
-                            {task.coordRefined ? "点位" : "±50 范围"}
-                          </button>
+                          <span className="zg-badge range">±50 范围</span>
                         </div>
 
                         <ZhuaguiMapCanvas
                           map={map}
                           x={task.x}
                           y={task.y}
-                          mode={task.coordRefined ? "pin" : "range"}
+                          mode="range"
                           maxHeight={340}
                         />
 
@@ -1095,7 +1124,11 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                               </>
                             ) : (
                               <span className="muted small">
-                                {e.settleMode === "auto_replaced" ? "替换" : "已确认"}
+                                {e.settleMode === "auto_message"
+                                  ? "消息结算"
+                                  : e.settleMode === "auto_replaced"
+                                    ? "替换"
+                                    : "已确认"}
                               </span>
                             )}
                             <button
@@ -1199,17 +1232,23 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                   type="button"
                   className="btn sm"
                   disabled={!zg.hasLastFullFrame}
-                  onClick={() => {
-                    const snap = zg.getLastFullFrame();
-                    if (!snap) return;
-                    setBoxSnapshot(snap);
-                    setDragRect(null);
-                    setDragStart(null);
-                    setBoxSelectOpen(true);
-                  }}
+                  onClick={() => openBoxSelector("panel")}
                 >
-                  在当前画面框选
+                  框选任务追踪栏
                 </button>
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={!zg.hasLastFullFrame}
+                  onClick={() => openBoxSelector("chat")}
+                >
+                  框选系统消息栏{zg.prefs.chatRect ? "（已设）" : "（可选）"}
+                </button>
+                {zg.prefs.chatRect && (
+                  <button type="button" className="btn sm" onClick={() => zg.saveChatRect(null)}>
+                    清除消息栏框选
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn sm"
@@ -1464,17 +1503,42 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
         </Modal>
       )}
 
-      {/* 一次性拖拽框选任务栏弹窗 */}
+      {/* 一次性拖拽框选任务栏 / 系统消息栏弹窗 */}
       {boxSelectOpen && boxSnapshot && (
         <Modal
-          title="拖拽框选抓鬼任务栏（保存后自动复用）"
+          title={boxTarget === "panel" ? "拖拽框选抓鬼任务栏（保存后自动复用）" : "拖拽框选系统消息栏（可选·精准结算）"}
           onClose={() => {
             setBoxSelectOpen(false);
             setBoxSnapshot(null);
           }}
         >
           <div className="zg-diag-body">
-            <div className="muted small">在下方游戏画面上按住鼠标左键拖出包含「任务标题、地图和坐标」的矩形。</div>
+            <div className="zg-inline-controls">
+              <SegmentedControl
+                layoutId="zhuagui-box-target"
+                value={boxTarget}
+                onChange={(next) => {
+                  setBoxTarget(next);
+                  setDragRect(null);
+                  setDragStart(null);
+                }}
+                options={BOX_TARGET_OPTIONS}
+              />
+              {boxTarget === "chat" && zg.prefs.chatRect && (
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => zg.saveChatRect(null)}
+                >
+                  清除消息栏框选
+                </button>
+              )}
+            </div>
+            <div className="muted small">
+              {boxTarget === "panel"
+                ? "在下方游戏画面上按住鼠标左键拖出包含「任务标题、地图和坐标」的矩形。"
+                : "在下方游戏画面左下角按住鼠标左键拖出包含「系统/当前消息（完成捉鬼、获得经验银子提示）」的矩形。"}
+            </div>
             <div
               data-tauri-drag-region="false"
               style={{ position: "relative", userSelect: "none", cursor: "crosshair", maxWidth: "100%", overflow: "hidden" }}
@@ -1511,6 +1575,20 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                 draggable={false}
                 style={{ display: "block", width: "100%", height: "auto" }}
               />
+              {boxTarget === "chat" && zg.prefs.chatRect && !dragRect && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${zg.prefs.chatRect.x * 100}%`,
+                    top: `${zg.prefs.chatRect.y * 100}%`,
+                    width: `${zg.prefs.chatRect.w * 100}%`,
+                    height: `${zg.prefs.chatRect.h * 100}%`,
+                    border: "2px dashed var(--gold)",
+                    background: "color-mix(in srgb, var(--gold) 15%, transparent)",
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
               {dragRect && dragRect.w > 0.01 && dragRect.h > 0.01 && (
                 <div
                   style={{
@@ -1529,26 +1607,39 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
             <div className="zg-form-actions">
               <span className="muted small">
                 {(() => {
-                  if (!dragRect) return "尚未框选";
+                  if (!dragRect) {
+                    return boxTarget === "chat" && zg.prefs.chatRect
+                      ? "已展示当前消息栏区域（虚线框），拖拽可重新框选"
+                      : "尚未框选";
+                  }
                   const r = dragRect;
-                  if (validPanel(r)) {
+                  const ok = boxTarget === "panel" ? validPanel(r) : validChatRect(r);
+                  if (ok) {
                     return `X ${Math.round(r.x * 100)}% · Y ${Math.round(r.y * 100)}% · 宽 ${Math.round(r.w * 100)}% · 高 ${Math.round(r.h * 100)}%`;
                   }
-                  return `范围超出限制（面积 ${Math.round(dragRect.w * dragRect.h * 100)}%，需 ≤ 28% 且宽高均在合理范围内）`;
+                  return boxTarget === "panel"
+                    ? `范围超出限制（面积 ${Math.round(dragRect.w * dragRect.h * 100)}%，需 ≤ 45% 且宽高均在合理范围内）`
+                    : "消息栏范围过小或过大（宽 5%~85%、高 4%~65%）";
                 })()}
               </span>
               <button
                 type="button"
                 className="btn primary"
-                disabled={!dragRect || !validPanel(dragRect)}
+                disabled={!dragRect || !(boxTarget === "panel" ? validPanel(dragRect) : validChatRect(dragRect))}
                 onClick={() => {
-                  if (!dragRect || !validPanel(dragRect)) return;
-                  zg.saveManualPanelRect(dragRect);
+                  if (!dragRect) return;
+                  if (boxTarget === "panel") {
+                    if (!validPanel(dragRect)) return;
+                    zg.saveManualPanelRect(dragRect);
+                  } else {
+                    if (!validChatRect(dragRect)) return;
+                    zg.saveChatRect(dragRect);
+                  }
                   setBoxSelectOpen(false);
                   setBoxSnapshot(null);
                 }}
               >
-                保存为当前来源位置
+                {boxTarget === "panel" ? "保存任务栏位置" : "保存系统消息栏位置"}
               </button>
             </div>
           </div>
@@ -1606,31 +1697,75 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                   onChange={(e) => setObsConfig((c) => ({ ...c, password: e.target.value }))}
                 />
                 <button type="button" className="btn primary" disabled={obsConnecting} onClick={() => void handleConnectObs()}>
-                  {obsConnecting ? "连接中…" : zg.obsConnected ? "刷新场景" : "连接 OBS"}
+                  {obsConnecting ? "连接中…" : zg.obsConnected ? "刷新采集源" : "连接 OBS"}
                 </button>
               </div>
-              {obsScenes.length === 0 ? (
+              {obsTargets.length === 0 ? (
                 <div className="muted">请在 OBS 开启「工具 → WebSocket 服务器设置」，然后点击连接。</div>
               ) : (
-                <div className="zg-picker-grid">
-                  {obsScenes.map((sc) => (
-                    <button
-                      key={sc.name}
-                      type="button"
-                      className="zg-picker-item"
-                      onClick={() => {
-                        zg.startObsCapture(sc.name);
-                        setPickerOpen(false);
-                      }}
-                    >
-                      {sc.thumbDataUrl ? <img src={sc.thumbDataUrl} alt={sc.name} /> : <div className="zg-obs-empty-thumb">无预览</div>}
-                      <span>
-                        {sc.isCurrent ? "● " : ""}
-                        {sc.name}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                <>
+                  {obsTargets.some((t) => t.kind === "input") && (
+                    <>
+                      <div className="zg-picker-section-title">采集源（推荐，无黑边更快）</div>
+                      <div className="zg-picker-grid">
+                        {obsTargets
+                          .filter((t) => t.kind === "input")
+                          .map((item) => (
+                            <button
+                              key={`input:${item.name}`}
+                              type="button"
+                              className="zg-picker-item"
+                              onClick={() => {
+                                zg.startObsCapture(item.name);
+                                setPickerOpen(false);
+                              }}
+                            >
+                              {item.thumbDataUrl ? (
+                                <img src={item.thumbDataUrl} alt={item.name} />
+                              ) : (
+                                <div className="zg-obs-empty-thumb">无预览</div>
+                              )}
+                              <span>
+                                {item.inCurrentScene ? "● " : ""}
+                                {item.name}
+                                {item.inputKindLabel ? ` · ${item.inputKindLabel}` : ""}
+                              </span>
+                            </button>
+                          ))}
+                      </div>
+                    </>
+                  )}
+                  {obsTargets.some((t) => t.kind === "scene") && (
+                    <>
+                      <div className="zg-picker-section-title">场景</div>
+                      <div className="zg-picker-grid">
+                        {obsTargets
+                          .filter((t) => t.kind === "scene")
+                          .map((sc) => (
+                            <button
+                              key={`scene:${sc.name}`}
+                              type="button"
+                              className="zg-picker-item"
+                              onClick={() => {
+                                zg.startObsCapture(sc.name);
+                                setPickerOpen(false);
+                              }}
+                            >
+                              {sc.thumbDataUrl ? (
+                                <img src={sc.thumbDataUrl} alt={sc.name} />
+                              ) : (
+                                <div className="zg-obs-empty-thumb">无预览</div>
+                              )}
+                              <span>
+                                {sc.isCurrent ? "● 当前 · " : ""}
+                                {sc.name}
+                              </span>
+                            </button>
+                          ))}
+                      </div>
+                    </>
+                  )}
+                </>
               )}
             </div>
           )}

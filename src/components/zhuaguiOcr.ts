@@ -313,33 +313,52 @@ function getMapPinyin(mapId: ZhuaguiMapId, name: string): string {
   return key;
 }
 
+function pickEarliestMatch(
+  text: string,
+  entries: readonly { token: string; mapId: ZhuaguiMapId }[],
+): { mapId: ZhuaguiMapId; rawToken: string } | null {
+  let best: { idx: number; mapId: ZhuaguiMapId; rawToken: string } | null = null;
+  for (const { token, mapId } of entries) {
+    if (!token) continue;
+    const idx = text.indexOf(token);
+    if (idx < 0) continue;
+    if (!best || idx < best.idx || (idx === best.idx && token.length > best.rawToken.length)) {
+      best = { idx, mapId, rawToken: token };
+    }
+  }
+  return best ? { mapId: best.mapId, rawToken: best.rawToken } : null;
+}
+
 function detectMap(
   text: string,
   profile: ZhuaguiOcrProfile,
 ): { mapId: ZhuaguiMapId | null; rawToken?: string; score: number } {
   const candidates = [...ZHUAGUI_MAP_LIST].sort((a, b) => b.name.length - a.name.length);
-  for (const m of candidates) {
-    if (text.includes(m.name)) {
-      return { mapId: m.id, rawToken: m.name, score: 1 };
-    }
-  }
-  for (const [alias, id] of Object.entries(profile.mapAliases)) {
-    if (alias && text.includes(alias) && !["flagged", "ai_candidate"].includes(profile.mapAliasMeta[alias]?.state)) {
-      return { mapId: id, rawToken: alias, score: 1 };
-    }
-  }
-  for (const [typo, id] of Object.entries(MAP_OCR_TYPOS)) {
-    if (text.includes(typo)) {
-      return { mapId: id, rawToken: typo, score: 0.92 };
-    }
-  }
-  for (const m of candidates) {
-    for (const alias of m.aliases) {
-      if (text.includes(alias)) {
-        return { mapId: m.id, rawToken: alias, score: 0.9 };
-      }
-    }
-  }
+  const exact = pickEarliestMatch(
+    text,
+    candidates.map((m) => ({ token: m.name, mapId: m.id })),
+  );
+  if (exact) return { ...exact, score: 1 };
+
+  const learned = pickEarliestMatch(
+    text,
+    Object.entries(profile.mapAliases)
+      .filter(([alias]) => Boolean(alias) && !["flagged", "ai_candidate"].includes(profile.mapAliasMeta[alias]?.state))
+      .map(([alias, id]) => ({ token: alias, mapId: id })),
+  );
+  if (learned) return { ...learned, score: 1 };
+
+  const typo = pickEarliestMatch(
+    text,
+    Object.entries(MAP_OCR_TYPOS).map(([token, id]) => ({ token, mapId: id })),
+  );
+  if (typo) return { ...typo, score: 0.92 };
+
+  const alias = pickEarliestMatch(
+    text,
+    candidates.flatMap((m) => m.aliases.map((a) => ({ token: a, mapId: m.id }))),
+  );
+  if (alias) return { ...alias, score: 0.9 };
 
   const prefixMatch = text.match(/([\u4e00-\u9fa5]{2,6})\s*[(（[【,，]?\s*[0-9OoIlSsB]{1,3}\s*[,，.·]\s*[0-9OoIlSsB]{1,3}/);
   if (prefixMatch) {
@@ -367,7 +386,7 @@ function detectMap(
         return { mapId: m.id, rawToken: slice, score: 0.78 };
       }
     }
-    const cleanToken = token.replace(/^(?:黑无常|钟馗|捉鬼|抓鬼|小鬼|鬼王|大鬼|轮回司|千年厉鬼|任务|前往|去|在)+/, "");
+    const cleanToken = token.replace(/^(?:黑无常|黑无党|抓鬼王|捉鬼王|鬼王任务|鬼王|鬼玉|鬼主|免王|大鬼|轮回司|千年厉鬼|钟馗|捉鬼|抓鬼|小鬼|任务|前往|去|在)+/, "");
     return { mapId: null, rawToken: cleanToken || token, score: 0 };
   }
 
@@ -430,9 +449,24 @@ function detectArchetype(text: string, profile: ZhuaguiOcrProfile, kind: GhostKi
   return "unknown";
 }
 
+const BIG_GHOST_TITLE_RE = /黑无常|黑无党|抓鬼王|捉鬼王|鬼王任务|千年厉鬼|鬼王|鬼玉|鬼主|免王|大鬼|轮回司/;
+const SMALL_GHOST_TITLE_RE = /钟馗|捉鬼|抓鬼|小鬼/;
+const STRONG_SMALL_TITLE_RE = /钟馗|小鬼/;
+const COORD_PAIR_RE = /(?<![0-9])[(（[【]?\s*([0-9OoIlSsB]{1,3})\s*[,，.·]\s*([0-9OoIlSsB]{1,3})(?![0-9])\s*[)）\]】]?/;
+
 function detectKind(text: string, mapId: ZhuaguiMapId | null): GhostKind | null {
-  if (/黑无常|鬼王|大鬼|轮回司|千年厉鬼/.test(text)) return "big";
-  if (/钟馗|捉鬼|抓鬼|小鬼/.test(text)) return "small";
+  if (mapId) {
+    const m = ZHUAGUI_MAPS[mapId];
+    if (m.ghostKinds.length === 1) {
+      const exclusive = m.ghostKinds[0];
+      // 若地图专属大鬼且未出现明确小鬼NPC字样（如“抓鬼”可能是“抓鬼王”漏字），优先按专属地图归类为大鬼
+      if (exclusive === "big" && !STRONG_SMALL_TITLE_RE.test(text)) return "big";
+      // 若地图专属小鬼且文本包含明确小鬼标题（或未出现大鬼标题），归类为小鬼（避免同段混入的“毒鬼王”误覆盖）
+      if (exclusive === "small" && (STRONG_SMALL_TITLE_RE.test(text) || !BIG_GHOST_TITLE_RE.test(text))) return "small";
+    }
+  }
+  if (BIG_GHOST_TITLE_RE.test(text)) return "big";
+  if (SMALL_GHOST_TITLE_RE.test(text)) return "small";
   if (mapId) {
     const m = ZHUAGUI_MAPS[mapId];
     if (m.ghostKinds.length === 1) return m.ghostKinds[0];
@@ -440,7 +474,7 @@ function detectKind(text: string, mapId: ZhuaguiMapId | null): GhostKind | null 
   return null;
 }
 
-const INVALID_GHOST_NAMES = new Set(["捉鬼", "抓鬼", "小鬼", "大鬼", "鬼王", "千年厉鬼", "一对鬼"]);
+const INVALID_GHOST_NAMES = new Set(["捉鬼", "抓鬼", "抓鬼王", "捉鬼王", "鬼王任务", "小鬼", "大鬼", "鬼王", "千年厉鬼", "一对鬼"]);
 
 export function extractGhostTitle(text: string): {
   ghostTitle?: string;
@@ -475,10 +509,11 @@ export function extractGhostTitle(text: string): {
 function compactOcrText(rawText: string): string {
   return rawText
     .normalize("NFKC")
+    .replace(/\r/g, "")
     .replace(/\s+/g, " ")
     .replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, "$1")
     .replace(/([\u4e00-\u9fa5])\s+(?=[0-9()（）【】[\],，.·:：])/g, "$1")
-    .replace(/([0-9()（）【】[\],，.·:：])\s+(?=[\u4e00-\u9fa50-9,，.·])/g, "$1")
+    .replace(/([0-9()（）【】[\],，.·:：])\s+(?=[\u4e00-\u9fa50-9,，.·)）\]】])/g, "$1")
     .trim();
 }
 
@@ -500,21 +535,16 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
   const mapRes = detectMap(cleaned, profile);
   const mapAt = mapRes.rawToken ? cleaned.indexOf(mapRes.rawToken) : -1;
   const nearMap = mapAt >= 0 ? cleaned.slice(mapAt + (mapRes.rawToken?.length ?? 0)) : cleaned;
-  const coordMatch = nearMap.match(/(?<![0-9])[(（[【]?\s*([0-9OoIlSsB]{1,3})\s*[,，.·]\s*([0-9OoIlSsB]{1,3})(?![0-9])\s*[)）\]】]?/);
+  const coordMatch = nearMap.match(COORD_PAIR_RE);
   let x: number | null = null;
   let y: number | null = null;
   let coordValid = false;
-  let coordPrecision: "range" | "exact" | "unknown" = "unknown";
+  // 统一默认按 ±50 范围处理，不自动判定精确点位
+  const coordPrecision: "range" | "exact" | "unknown" = "range";
 
   if (coordMatch) {
     const px = Number(fixCoordChars(coordMatch[1], profile.charFixes));
     const py = Number(fixCoordChars(coordMatch[2], profile.charFixes));
-    const afterCoord = nearMap.slice((coordMatch.index ?? 0) + coordMatch[0].length);
-    if (/^\s*(?:处(?![理于置])|精确)/.test(afterCoord)) {
-      coordPrecision = "exact";
-    } else if (/^\s*(?:附近|一带|周围)/.test(afterCoord)) {
-      coordPrecision = "range";
-    }
     if (Number.isFinite(px) && Number.isFinite(py) && px >= 0 && py >= 0) {
       if (mapRes.mapId) {
         const m = ZHUAGUI_MAPS[mapRes.mapId];
@@ -560,28 +590,158 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
   };
 }
 
+function findEarliestMapToken(
+  text: string,
+  profile: ZhuaguiOcrProfile,
+): { index: number; token: string; mapId: ZhuaguiMapId } | null {
+  let best: { index: number; token: string; mapId: ZhuaguiMapId } | null = null;
+  const consider = (token: string, mapId: ZhuaguiMapId) => {
+    if (!token) return;
+    const idx = text.indexOf(token);
+    if (idx < 0) return;
+    if (!best || idx < best.index || (idx === best.index && token.length > best.token.length)) {
+      best = { index: idx, token, mapId };
+    }
+  };
+  for (const m of ZHUAGUI_MAP_LIST) {
+    consider(m.name, m.id);
+  }
+  for (const [alias, id] of Object.entries(profile.mapAliases)) {
+    if (alias && !["flagged", "ai_candidate"].includes(profile.mapAliasMeta[alias]?.state)) {
+      consider(alias, id);
+    }
+  }
+  for (const [typo, id] of Object.entries(MAP_OCR_TYPOS)) {
+    consider(typo, id);
+  }
+  return best;
+}
+
+function splitSegmentByMissingHeaders(segment: string, profile: ZhuaguiOcrProfile, depth = 0): string[] {
+  if (depth >= 2 || !segment.trim()) return segment.trim() ? [segment] : [];
+  const first = parseGhostOcrText(segment, profile);
+  if (!first.mapId || !first.rawMapToken || first.x === null || first.y === null) {
+    return [segment];
+  }
+  const mapAt = segment.indexOf(first.rawMapToken);
+  if (mapAt < 0) return [segment];
+  const afterMapStart = mapAt + first.rawMapToken.length;
+  const coordMatch = segment.slice(afterMapStart).match(COORD_PAIR_RE);
+  if (!coordMatch || coordMatch.index === undefined) return [segment];
+  const coordEnd = afterMapStart + coordMatch.index + coordMatch[0].length;
+  const tail = segment.slice(coordEnd);
+  const nextMap = findEarliestMapToken(tail, profile);
+  if (!nextMap) return [segment];
+  const firstKinds = ZHUAGUI_MAPS[first.mapId].ghostKinds;
+  const nextKinds = ZHUAGUI_MAPS[nextMap.mapId].ghostKinds;
+  const isDifferentExclusive =
+    nextKinds.length === 1 &&
+    (nextKinds[0] !== first.kind || (firstKinds.length === 1 && firstKinds[0] !== nextKinds[0]));
+  const hasTailCoords = COORD_PAIR_RE.test(tail.slice(nextMap.index + nextMap.token.length));
+  if (!hasTailCoords || (!isDifferentExclusive && first.kind !== null)) {
+    return [segment];
+  }
+  const splitAt = coordEnd + nextMap.index;
+  return [segment.slice(0, splitAt), ...splitSegmentByMissingHeaders(segment.slice(splitAt), profile, depth + 1)];
+}
+
 export function parseGhostOcrTasks(rawText: string, profile: ZhuaguiOcrProfile): ParsedGhostResult[] {
-  const cleaned = compactOcrText(rawText.replace(/\r/g, ""));
+  const cleaned = compactOcrText(rawText);
   if (!cleaned) return [];
 
-  const blocks = new Map<GhostKind, string>();
-  const header = /钟馗|捉鬼|抓鬼|小鬼|黑无常|鬼王|大鬼|轮回司|千年厉鬼/g;
+  // 大鬼关键词必须排在小鬼关键词之前，防止“抓鬼王/捉鬼王”被“抓鬼/捉鬼”提前截胡
+  const header = /黑无常|黑无党|抓鬼王|捉鬼王|鬼王任务|千年厉鬼|鬼王|鬼玉|鬼主|免王|大鬼|轮回司|钟馗|捉鬼|抓鬼|小鬼/g;
+  const rawSegments: string[] = [];
   let start = 0;
   let kind: GhostKind | null = null;
   for (const match of cleaned.matchAll(header)) {
+    const idx = match.index ?? 0;
+    // “亥时二刻毒鬼王 / 降服胎卵鬼王”中的“鬼王”是主怪名号后缀，不是新任务标题
+    if (
+      match[0] === "鬼王" &&
+      idx > 0 &&
+      /(?:[子丑寅卯辰巳已己午未申酉戌亥]时(?:[一二三四]刻)?|降服|抓回?|捉回?|打败)[\u4e00-\u9fa5]{1,5}$/.test(
+        cleaned.slice(Math.max(0, idx - 12), idx),
+      )
+    ) {
+      continue;
+    }
     const next = detectKind(match[0], null);
-    if (kind && next !== kind) {
-      blocks.set(kind, cleaned.slice(start, match.index));
-      start = match.index;
-    } else if (!kind) {
-      start = match.index;
+    if (!kind) {
+      // 保留首标题前的内容（例如首条任务标题被裁剪掉但地图+坐标仍在）
+      if (idx > 0) {
+        const leading = cleaned.slice(0, idx).trim();
+        if (leading) rawSegments.push(leading);
+      }
+      start = idx;
+    } else if (next !== kind || COORD_PAIR_RE.test(cleaned.slice(start, idx))) {
+      rawSegments.push(cleaned.slice(start, idx));
+      start = idx;
     }
     kind = next;
   }
-  if (kind) blocks.set(kind, cleaned.slice(start));
-  return [...(blocks.size ? blocks.values() : [cleaned])]
+  if (kind) {
+    rawSegments.push(cleaned.slice(start));
+  } else if (rawSegments.length === 0) {
+    rawSegments.push(cleaned);
+  }
+
+  const expandedSegments = rawSegments.flatMap((seg) => splitSegmentByMissingHeaders(seg, profile));
+  const parsed = expandedSegments
     .map((block) => parseGhostOcrText(block, profile))
     .filter((t) => t.kind || t.mapId);
+
+  // 同类型多条候选时优先保留完整或高分结果，同时保留缺失 kind 的独立部分候选
+  const byKind = new Map<GhostKind, ParsedGhostResult>();
+  const partials: ParsedGhostResult[] = [];
+  for (const item of parsed) {
+    if (!item.kind) {
+      partials.push(item);
+      continue;
+    }
+    const prev = byKind.get(item.kind);
+    if (!prev || item.confidence > prev.confidence || (item.x !== null && prev.x === null)) {
+      byKind.set(item.kind, item);
+    }
+  }
+  return [...byKind.values(), ...partials];
+}
+
+export interface GhostCompletionSignal {
+  matched: boolean;
+  kind: GhostKind | "generic" | null;
+  matchedText?: string;
+}
+
+/**
+ * 解析左下角系统/当前消息栏中的抓鬼完成与奖励文案。
+ */
+export function parseGhostCompletionMessage(rawText: string): GhostCompletionSignal {
+  const text = compactOcrText(rawText);
+  if (!text) return { matched: false, kind: null };
+
+  const bigMatch = text.match(
+    /完成了?第?\d{0,2}个?(?:黑无常|抓鬼王|捉鬼王|鬼王|大鬼)|(?:鬼王|大鬼)任务.{0,16}完成/,
+  );
+  if (bigMatch) {
+    return { matched: true, kind: "big", matchedText: bigMatch[0] };
+  }
+
+  const smallMatch = text.match(
+    /完成了?第?\d{0,2}个?(?:钟馗|捉鬼|抓鬼|小鬼)|(?:捉鬼|抓鬼|小鬼)任务.{0,16}完成/,
+  );
+  if (smallMatch) {
+    return { matched: true, kind: "small", matchedText: smallMatch[0] };
+  }
+
+  const rewardMatch = text.match(
+    /获得了?\d+点?经验.{0,24}(?:银子|金钱|储备金)|获得.{0,18}(?:三界功绩|金钱|银子)/,
+  );
+  if (rewardMatch) {
+    return { matched: true, kind: "generic", matchedText: rewardMatch[0] };
+  }
+
+  return { matched: false, kind: null };
 }
 
 export interface AiCalibrationPayload {
@@ -637,8 +797,8 @@ export function parseAiCalibrationResponse(rawReply: string): AiCalibrationPaylo
     const round = Number.isFinite(roundNum) && roundNum >= 1 && roundNum <= 10 ? Math.round(roundNum) : null;
     const rawTitle = typeof t.ghostTitle === "string" ? t.ghostTitle.trim() : "";
     const parsedTitle = rawTitle ? extractGhostTitle(rawTitle) : {};
-    const coordPrecision: ParsedGhostResult["coordPrecision"] =
-      t.coordPrecision === "exact" || t.coordPrecision === "range" ? t.coordPrecision : "unknown";
+    // 统一默认按 ±50 范围处理，不自动判定精确点位
+    const coordPrecision: ParsedGhostResult["coordPrecision"] = "range";
     tasks.push({
       kind,
       mapId: matchedMap.id,

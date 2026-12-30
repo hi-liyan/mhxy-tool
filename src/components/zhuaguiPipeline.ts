@@ -1,10 +1,34 @@
 import type { OcrRegion } from "../storage";
-import { isSameGhostInstance, ZHUAGUI_MAPS, type ActiveGhostTask, type GhostKind } from "./zhuaguiData";
+import { GHOST_OFFSET_RADIUS, isSameGhostInstance, ZHUAGUI_MAPS, type ActiveGhostTask, type GhostKind } from "./zhuaguiData";
 import { signatureDiffRatio, type ParsedGhostResult } from "./zhuaguiOcr";
 
 export const kinds = ["small", "big"] as const;
 
-const DISMISSED_TTL_MS = 10 * 60 * 1000;
+/** 仅用于手动「已抓 ✓」的短时防重现抑制（45 秒） */
+export const MANUAL_DISMISSED_TTL_MS = 45 * 1000;
+
+const PANEL_CHAT_NOISE_RE = /世界频道|当前频道|队伍频道|系统消息|[【\[](?:当前|队伍|帮派|传闻|世界|好友|私聊)[】\]]/;
+const PANEL_POSITIVE_ANCHOR_RE =
+  /任务追踪|当前任务|捉鬼|抓鬼|鬼王|钟馗|黑无常|师门|副本|神器|秘境|日常|活动|剧情|支线|主线|可接任务|任务列表|帮派任务|宝图|千年厉鬼|轮回司/;
+
+/**
+ * 严格判定任务追踪栏是否真正处于可见状态：
+ * 必须无聊天噪点，且观测到至少一条完整抓鬼任务或任务追踪栏正面锚点文字。
+ * 进战斗/空白/遮挡/黑屏一律返回 false，冻结当前任务绝不误结算。
+ */
+export function isTaskPanelVisible(opts: {
+  usedLocalOcr: boolean;
+  highConfText: string;
+  parsedTasks: ParsedGhostResult[];
+  hasPanelBounds: boolean;
+}): boolean {
+  if (!opts.usedLocalOcr) return false;
+  const trimmed = opts.highConfText.trim();
+  if (PANEL_CHAT_NOISE_RE.test(trimmed)) return false;
+  if (opts.parsedTasks.some(complete)) return true;
+  if (!opts.hasPanelBounds || !trimmed) return false;
+  return PANEL_POSITIVE_ANCHOR_RE.test(trimmed);
+}
 
 export function readRows(regions: OcrRegion[]) {
   const rows = new Map<number, OcrRegion[]>();
@@ -66,10 +90,7 @@ export function mergePasses(first: ParsedGhostResult[], second: ParsedGhostResul
 }
 
 export class TaskTracker {
-  private pending = new Map<
-    GhostKind,
-    { key: string; nameKey: string; precision: "range" | "exact" | "unknown"; at: number }
-  >();
+  private pending = new Map<GhostKind, { key: string; at: number }>();
   private stableSignature = "";
   private checkedAt = 0;
   private misses = 0;
@@ -77,12 +98,17 @@ export class TaskTracker {
   revision = 0;
   private attempts = 0;
   private resolved = false;
-  /** 记录已抓任务的抑制时间戳与任务指纹，带 TTL 避免长期吞掉未来同坐标的新任务 */
-  private dismissedMap = new Map<string, { at: number; round: number | null; ghostName: string }>();
+  /** 记录手动已抓或短时消息冷却的时间戳与任务指纹，默认 45 秒 */
+  private dismissedMap = new Map<string, { at: number; ttlMs: number; round: number | null; ghostName: string }>();
 
-  dismiss(key: string, now = Date.now(), meta?: { round?: number | null; ghostName?: string }) {
+  dismiss(
+    key: string,
+    now = Date.now(),
+    meta?: { round?: number | null; ghostName?: string; ttlMs?: number },
+  ) {
     this.dismissedMap.set(key, {
       at: now,
+      ttlMs: meta?.ttlMs ?? MANUAL_DISMISSED_TTL_MS,
       round: meta?.round ?? null,
       ghostName: (meta?.ghostName ?? "").trim(),
     });
@@ -99,7 +125,7 @@ export class TaskTracker {
   ) {
     const entry = this.dismissedMap.get(key);
     if (entry === undefined) return false;
-    if (now - entry.at > DISMISSED_TTL_MS) {
+    if (now - entry.at > entry.ttlMs) {
       this.dismissedMap.delete(key);
       return false;
     }
@@ -122,7 +148,7 @@ export class TaskTracker {
   get dismissed(): Set<string> {
     const now = Date.now();
     for (const [k, entry] of this.dismissedMap) {
-      if (now - entry.at > DISMISSED_TTL_MS) this.dismissedMap.delete(k);
+      if (now - entry.at > entry.ttlMs) this.dismissedMap.delete(k);
     }
     return new Set(this.dismissedMap.keys());
   }
@@ -152,12 +178,12 @@ export class TaskTracker {
   observe(tasks: ParsedGhostResult[], signature: string, live: boolean, now: number) {
     // 清理过期抑制记录
     for (const [k, entry] of this.dismissedMap) {
-      if (now - entry.at > DISMISSED_TTL_MS) this.dismissedMap.delete(k);
+      if (now - entry.at > entry.ttlMs) this.dismissedMap.delete(k);
     }
 
     const scene =
       tasks
-        .map((t) => (complete(t) ? `${taskKey(t)}#${t.ghostName ?? ""}#${t.coordPrecision ?? "unknown"}` : taskKey(t) + t.rawText))
+        .map((t) => (complete(t) ? `${taskKey(t)}#${t.ghostName ?? ""}` : taskKey(t) + t.rawText))
         .join("/") || signature;
     if (scene !== this.lastScene) {
       this.lastScene = scene;
@@ -173,24 +199,22 @@ export class TaskTracker {
       this.pending.delete(kind);
       if (!t || !complete(t)) continue;
       const key = taskKey(t);
-      const nameKey = (t.ghostName ?? "").trim();
-      const precision = t.coordPrecision ?? "unknown";
+      // 地图或坐标发生变化时立即解除同类型旧抑制
       for (const old of [...this.dismissedMap.keys()]) {
-        if (old.startsWith(kind + "|") && old !== key && prev?.key === key) this.dismissedMap.delete(old);
+        if (old.startsWith(kind + "|") && old !== key) this.dismissedMap.delete(old);
       }
-      if (live) this.pending.set(kind, { key, nameKey, precision, at: now });
+      if (live) this.pending.set(kind, { key, at: now });
       if (this.isDismissed(key, now, { round: t.round, ghostName: t.ghostName })) continue;
+      // 确认键只看 kind|mapId|x|y，不再因名号/后缀抖动阻塞上屏
       const sameKeyAndWindow = prev?.key === key && now - prev.at < 6000;
-      const nameConfirmed = prev ? prev.nameKey === nameKey : false;
-      const precisionConfirmed = prev ? prev.precision === precision : false;
-      if (!live || (sameKeyAndWindow && nameConfirmed && precisionConfirmed)) ready.push(t);
+      if (!live || sameKeyAndWindow) ready.push(t);
       else waiting = true;
     }
     const missing = !tasks.length || tasks.some((t) => !complete(t));
     this.misses = missing ? this.misses + 1 : 0;
     this.checkedAt = now;
     this.stableSignature = live && !missing && !waiting ? signature : "";
-    this.delay = waiting ? 350 : missing ? [350, 700, 1400][this.misses - 1] ?? 3000 : 1500;
+    this.delay = waiting ? 150 : missing ? [350, 700, 1400][this.misses - 1] ?? 3000 : 1500;
     return { ready, waiting, retryAi: !live || this.misses >= 2 || (!missing && !waiting) };
   }
 }
@@ -198,8 +222,11 @@ export class TaskTracker {
 export const AUTO_SETTLE_MIN_VANISH_ALIVE_MS = 10_000;
 export const AUTO_SETTLE_MIN_REPLACE_ALIVE_MS = 15_000;
 export const AUTO_SETTLE_VANISH_FRAMES = 3;
-export const AUTO_SETTLE_VANISH_MS = 3_500;
+export const AUTO_SETTLE_VANISH_MS = 3_000;
 export const AUTO_SETTLE_MAX_GAP_MS = 8_000;
+export const AUTO_SETTLE_HIDE_CONFIRM_MIN_MS = 4_000;
+export const AUTO_SETTLE_HIDE_CONFIRM_WINDOW_MS = 20_000;
+export const AUTO_SETTLE_REWARD_WINDOW_MS = 15_000;
 
 export function shouldSettleOnReplace(
   prev: ActiveGhostTask | null,
@@ -220,18 +247,27 @@ export function shouldSettleOnReplace(
     return false;
   }
   if (now - prev.acceptedAt < AUTO_SETTLE_MIN_REPLACE_ALIVE_MS) return false;
+
+  const mapOrCoordChanged =
+    prev.mapId !== incoming.mapId ||
+    Math.abs(incoming.x - prev.initialX) > GHOST_OFFSET_RADIUS ||
+    Math.abs(incoming.y - prev.initialY) > GHOST_OFFSET_RADIUS;
+
   if (prev.round !== null && incoming.round !== null) {
-    return incoming.round === prev.round + 1 || (prev.round === 10 && incoming.round === 1);
+    const roundWrapped = prev.round === 10 && incoming.round === 1;
+    const roundRegressed = incoming.round < prev.round && !roundWrapped;
+    if (roundRegressed) return false;
+    const roundAdvanced = incoming.round > prev.round || roundWrapped;
+    return roundAdvanced || mapOrCoordChanged;
   }
-  if (prev.round !== null && incoming.round === null) {
-    return false;
-  }
-  return true;
+  // 环数缺失时，必须地图或超出 ±50 范围的坐标发生明确变化才触发替换（避免同名号抖动误触发）
+  return mapOrCoordChanged;
 }
 
 /**
- * 判断替身任务时是否具备“连续同源递增完成”的确认依据：
- * 必须处于连续实时采集、来源/epoch 与旧任务完全一致（防止切窗第 2 帧或重连把旧任务误判完成），且环数顺延。
+ * 判断替身任务时是否具备“连续同源替换完成”的确认依据：
+ * 必须处于连续实时采集、来源/epoch 与旧任务一致（防止切窗第 2 帧或重连把旧任务误判完成），
+ * 且满足新地图/超出 ±50 新坐标且环数未倒退。
  */
 export function isConfirmedAutoReplace(
   prev: ActiveGhostTask | null,
@@ -242,37 +278,58 @@ export function isConfirmedAutoReplace(
   if (!shouldSettleOnReplace(prev, incoming, now)) return false;
   if (!capture?.fromLive || capture.sourceChanged || !capture.captureToken) return false;
   if (!prev?.captureToken || prev.captureToken !== capture.captureToken) return false;
-  if (prev.round === null || incoming.round === null) return false;
-  return incoming.round === prev.round + 1 || (prev.round === 10 && incoming.round === 1);
+  return true;
+}
+
+export interface AutoSettleObservation {
+  kind: GhostKind;
+  confirmed: boolean;
 }
 
 export class AutoSettleTracker {
   private missing = new Map<GhostKind, { key: string; streak: number; firstAt: number; lastAt: number }>();
+  private hiddenSinceAt: number | null = null;
+  private recentHideRecoveredAt: number | null = null;
 
   reset(kind?: GhostKind) {
-    if (kind) this.missing.delete(kind);
-    else this.missing.clear();
+    if (kind) {
+      this.missing.delete(kind);
+    } else {
+      this.missing.clear();
+      this.hiddenSinceAt = null;
+      this.recentHideRecoveredAt = null;
+    }
   }
 
-  observe(opts: {
+  observeDetailed(opts: {
     activeSmall: ActiveGhostTask | null;
     activeBig: ActiveGhostTask | null;
     parsedTasks: ParsedGhostResult[];
     panelVisible: boolean;
     fromLive: boolean;
     now: number;
-  }): GhostKind[] {
+    pendingRewardAt?: number | null;
+  }): AutoSettleObservation[] {
     if (!opts.fromLive) return [];
-    // 任务栏被遮挡或无法确认时重置缺失计数，避免遮挡前后的漏读拼凑触发误结算
+    // 任务栏被遮挡/进战斗隐藏时记录隐藏起止时间并重置缺失计数，绝不触发误结算
     if (!opts.panelVisible) {
+      if (this.hiddenSinceAt === null && (opts.activeSmall || opts.activeBig)) {
+        this.hiddenSinceAt = opts.now;
+      }
       this.missing.clear();
       return [];
+    }
+    if (this.hiddenSinceAt !== null) {
+      if (opts.now - this.hiddenSinceAt >= AUTO_SETTLE_HIDE_CONFIRM_MIN_MS) {
+        this.recentHideRecoveredAt = opts.now;
+      }
+      this.hiddenSinceAt = null;
     }
     const activeByKind: Record<GhostKind, ActiveGhostTask | null> = {
       small: opts.activeSmall,
       big: opts.activeBig,
     };
-    const settled: GhostKind[] = [];
+    const settled: AutoSettleObservation[] = [];
     for (const kind of kinds) {
       const active = activeByKind[kind];
       if (!active) {
@@ -298,9 +355,28 @@ export class AutoSettleTracker {
       this.missing.set(kind, { key: instanceKey, streak, firstAt, lastAt: opts.now });
       if (streak >= AUTO_SETTLE_VANISH_FRAMES && opts.now - firstAt >= AUTO_SETTLE_VANISH_MS) {
         this.missing.delete(kind);
-        settled.push(kind);
+        const hadHideCycle =
+          this.recentHideRecoveredAt !== null &&
+          opts.now - this.recentHideRecoveredAt <= AUTO_SETTLE_HIDE_CONFIRM_WINDOW_MS;
+        const hadPendingReward =
+          opts.pendingRewardAt !== undefined &&
+          opts.pendingRewardAt !== null &&
+          opts.now - opts.pendingRewardAt <= AUTO_SETTLE_REWARD_WINDOW_MS;
+        settled.push({ kind, confirmed: hadHideCycle || hadPendingReward });
       }
     }
     return settled;
+  }
+
+  observe(opts: {
+    activeSmall: ActiveGhostTask | null;
+    activeBig: ActiveGhostTask | null;
+    parsedTasks: ParsedGhostResult[];
+    panelVisible: boolean;
+    fromLive: boolean;
+    now: number;
+    pendingRewardAt?: number | null;
+  }): GhostKind[] {
+    return this.observeDetailed(opts).map((item) => item.kind);
   }
 }

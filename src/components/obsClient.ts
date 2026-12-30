@@ -14,6 +14,109 @@ export interface ObsSceneItem {
   thumbDataUrl: string;
 }
 
+export interface ObsCaptureTarget {
+  name: string;
+  kind: "input" | "scene";
+  inputKind?: string;
+  inputKindLabel?: string;
+  isCurrent: boolean;
+  inCurrentScene: boolean;
+  thumbDataUrl: string;
+}
+
+const VIDEO_INPUT_KIND_LABELS: Record<string, string> = {
+  game_capture: "游戏采集",
+  window_capture: "窗口采集",
+  monitor_capture: "显示器采集",
+  screen_capture: "屏幕采集",
+  mac_screen_capture: "屏幕采集",
+  dshow_input: "视频采集",
+  browser_source: "浏览器源",
+  ffmpeg_source: "媒体源",
+  image_source: "图像源",
+};
+
+const AUDIO_INPUT_KINDS = new Set([
+  "wasapi_input_capture",
+  "wasapi_output_capture",
+  "wasapi_process_output_capture",
+  "coreaudio_input_capture",
+  "coreaudio_output_capture",
+  "pulse_input_capture",
+  "pulse_output_capture",
+  "alsa_input_capture",
+  "jack_output_capture",
+]);
+
+export function formatObsInputKind(inputKind?: string): string {
+  if (!inputKind) return "采集源";
+  return VIDEO_INPUT_KIND_LABELS[inputKind] ?? inputKind;
+}
+
+export function isObsVideoCaptureInput(inputKind?: string): boolean {
+  if (!inputKind) return true;
+  if (AUDIO_INPUT_KINDS.has(inputKind)) return false;
+  return !/audio|mic|speaker|wasapi/i.test(inputKind);
+}
+
+export function buildObsCaptureTargetList(opts: {
+  currentSceneName: string;
+  sceneNames: readonly string[];
+  inputs: readonly { inputName: string; inputKind?: string }[];
+  currentSceneSourceNames?: readonly string[];
+}): Omit<ObsCaptureTarget, "thumbDataUrl">[] {
+  const inSceneSet = new Set(opts.currentSceneSourceNames ?? []);
+  const inputTargets: Omit<ObsCaptureTarget, "thumbDataUrl">[] = [];
+  const seenInputs = new Set<string>();
+  for (const inp of opts.inputs) {
+    const name = inp.inputName.trim();
+    if (!name || seenInputs.has(name) || !isObsVideoCaptureInput(inp.inputKind)) continue;
+    seenInputs.add(name);
+    inputTargets.push({
+      name,
+      kind: "input",
+      inputKind: inp.inputKind,
+      inputKindLabel: formatObsInputKind(inp.inputKind),
+      isCurrent: inSceneSet.has(name),
+      inCurrentScene: inSceneSet.has(name),
+    });
+  }
+
+  const inputPriority = (t: Omit<ObsCaptureTarget, "thumbDataUrl">) => {
+    let score = 0;
+    if (t.inCurrentScene) score += 100;
+    if (t.inputKind === "game_capture") score += 40;
+    else if (t.inputKind === "window_capture") score += 30;
+    else if (t.inputKind === "monitor_capture" || t.inputKind === "screen_capture" || t.inputKind === "mac_screen_capture") score += 15;
+    if (/梦幻|XYQ|mhxy/i.test(t.name)) score += 20;
+    return score;
+  };
+  inputTargets.sort((a, b) => inputPriority(b) - inputPriority(a) || a.name.localeCompare(b.name, "zh-CN"));
+
+  const sceneTargets: Omit<ObsCaptureTarget, "thumbDataUrl">[] = [];
+  const seenScenes = new Set<string>();
+  for (const raw of opts.sceneNames) {
+    const name = raw.trim();
+    if (!name || seenScenes.has(name)) continue;
+    seenScenes.add(name);
+    sceneTargets.push({
+      name,
+      kind: "scene",
+      isCurrent: name === opts.currentSceneName,
+      inCurrentScene: name === opts.currentSceneName,
+    });
+  }
+  sceneTargets.sort((a, b) => {
+    if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+    const aGame = /梦幻|XYQ|mhxy/i.test(a.name) ? 0 : 1;
+    const bGame = /梦幻|XYQ|mhxy/i.test(b.name) ? 0 : 1;
+    if (aGame !== bGame) return aGame - bGame;
+    return a.name.localeCompare(b.name, "zh-CN");
+  });
+
+  return [...inputTargets, ...sceneTargets];
+}
+
 const OBS_CFG_KEY = "xuanzhi-obs-ws-config";
 export const DEFAULT_OBS_CONFIG: ObsConfig = {
   url: "ws://127.0.0.1:4455",
@@ -219,6 +322,76 @@ export class ObsWsClient {
       items.push({ name, isCurrent: name === current, thumbDataUrl });
     }
     return items;
+  }
+
+  async listCaptureTargetsWithThumbs(): Promise<ObsCaptureTarget[]> {
+    const sceneData = await this.request("GetSceneList");
+    const currentSceneName =
+      typeof sceneData.currentProgramSceneName === "string" ? sceneData.currentProgramSceneName : "";
+    const rawScenes = Array.isArray(sceneData.scenes) ? sceneData.scenes : [];
+    const sceneNames: string[] = [];
+    for (const s of rawScenes) {
+      if (s && typeof s === "object" && typeof (s as { sceneName?: unknown }).sceneName === "string") {
+        sceneNames.push((s as { sceneName: string }).sceneName);
+      }
+    }
+
+    const inputs: { inputName: string; inputKind?: string }[] = [];
+    try {
+      const inputData = await this.request("GetInputList");
+      const rawInputs = Array.isArray(inputData.inputs) ? inputData.inputs : [];
+      for (const inp of rawInputs) {
+        if (!inp || typeof inp !== "object") continue;
+        const rec = inp as { inputName?: unknown; inputKind?: unknown; unversionedInputKind?: unknown };
+        if (typeof rec.inputName === "string") {
+          const kind =
+            typeof rec.unversionedInputKind === "string" && rec.unversionedInputKind
+              ? rec.unversionedInputKind
+              : typeof rec.inputKind === "string"
+                ? rec.inputKind
+                : undefined;
+          inputs.push({ inputName: rec.inputName, inputKind: kind });
+        }
+      }
+    } catch {
+      // 旧版或受限 OBS 不支持 GetInputList 时仅列出场景
+    }
+
+    const currentSceneSourceNames: string[] = [];
+    if (currentSceneName) {
+      try {
+        const itemsData = await this.request("GetSceneItemList", { sceneName: currentSceneName });
+        const rawItems = Array.isArray(itemsData.sceneItems) ? itemsData.sceneItems : [];
+        for (const item of rawItems) {
+          if (!item || typeof item !== "object") continue;
+          const rec = item as { sourceName?: unknown; sceneItemEnabled?: unknown };
+          if (typeof rec.sourceName === "string" && rec.sceneItemEnabled !== false) {
+            currentSceneSourceNames.push(rec.sourceName);
+          }
+        }
+      } catch {
+        // 忽略当前场景源明细读取失败
+      }
+    }
+
+    const targets = buildObsCaptureTargetList({
+      currentSceneName,
+      sceneNames,
+      inputs,
+      currentSceneSourceNames,
+    });
+
+    const result: ObsCaptureTarget[] = [];
+    for (const target of targets.slice(0, 24)) {
+      let thumbDataUrl = "";
+      try {
+        thumbDataUrl = await this.getSourceScreenshot(target.name, 320, 180);
+      } catch {
+        // 单个源无缩略图时仍允许选中
+      }
+      result.push({ ...target, thumbDataUrl });
+    }
+    return result;
   }
 
   async getSourceScreenshot(sourceName: string, width?: number, height?: number): Promise<string> {

@@ -1,4 +1,5 @@
 import type { OcrRegion } from "../storage";
+import { ZHUAGUI_MAPS } from "./zhuaguiData";
 import { matchMapNameInText, parseAiCalibrationResponse, type ParsedGhostResult } from "./zhuaguiOcr";
 import { complete, taskKey } from "./zhuaguiPipeline";
 
@@ -15,11 +16,27 @@ export interface PanelEvidence {
   key: string;
 }
 
-const title = /钟馗|捉鬼|抓鬼|黑无常|鬼王|轮回司|小鬼任务|大鬼任务|小鬼|大鬼/;
+const title = /黑无常|黑无党|抓鬼王|捉鬼王|鬼王任务|千年厉鬼|鬼王|鬼玉|鬼主|免王|轮回司|大鬼任务|小鬼任务|钟馗|捉鬼|抓鬼|小鬼|大鬼/;
+const questClue = /任务追踪|当前任务|附近|一带|周围|降服|抓回?|捉回?|剩余|分钟|第?\d{1,2}[环个]/;
 const channel = /世界|当前频道|队伍频道|系统消息|[【\[](?:当前|队伍|帮派|传闻|好友|私聊)[】\]]/;
 const coords = /\d{1,3}\s*[,，.·]\s*\d{1,3}/;
 const cacheKey = "xuanzhi-zhuagui-panel-v1";
 const expiry = 30 * 86400000;
+
+export const PANEL_SCAN_STRIPS: readonly PanelRect[] = [
+  { x: 0.68, y: 0.06, w: 0.32, h: 0.72 },
+  { x: 0.0, y: 0.06, w: 0.34, h: 0.72 },
+];
+
+export function mapStripRectToFull(strip: PanelRect, local: PanelRect): PanelRect | null {
+  const mapped: PanelRect = {
+    x: strip.x + local.x * strip.w,
+    y: strip.y + local.y * strip.h,
+    w: local.w * strip.w,
+    h: local.h * strip.h,
+  };
+  return validPanel(mapped) ? mapped : null;
+}
 
 export function validPanel(r: PanelRect | undefined): r is PanelRect {
   return (
@@ -46,7 +63,7 @@ function sameRect(a: PanelRect, b: PanelRect): boolean {
   );
 }
 
-// 全画面只在本机处理。围绕任务标题寻找同列地图和坐标，避免把聊天区合并进来。
+// 全画面只在本机处理。围绕任务标题或跨行合并的专属地图+坐标寻找同列区域，避免把聊天区合并进来。
 export function locatePanel(regions: OcrRegion[], width: number, height: number): PanelRect | null {
   const boxes = regions
     .filter((r) => r.confidence >= 0.5 && r.bbox.every(Number.isFinite))
@@ -56,27 +73,112 @@ export function locatePanel(regions: OcrRegion[], width: number, height: number)
       top: r.bbox[1],
       right: r.bbox[2],
       bottom: r.bbox[3],
-    }));
+    }))
+    .sort((a, b) => a.top - b.top || a.left - b.left);
+
+  // 预计算跨两行合并文本（解决窄任务栏把“地狱迷\n宫三层”、“海底迷\n宫一层”拆断的问题）
+  const pairedNext = new Map<number, { idx: number; mergedText: string }>();
+  for (let i = 0; i < boxes.length; i++) {
+    const a = boxes[i];
+    const lineA = Math.max(10, a.bottom - a.top);
+    for (let j = i + 1; j < boxes.length; j++) {
+      const b = boxes[j];
+      if (b.top - a.bottom > lineA * 1.2) break;
+      if (b.top < a.top - lineA * 0.3) continue;
+      const horizClose =
+        Math.abs(b.left - a.left) <= Math.max(lineA * 4, (a.right - a.left) * 0.9) &&
+        b.left < a.right + lineA * 3;
+      if (horizClose) {
+        pairedNext.set(i, { idx: j, mergedText: a.text + b.text });
+        break;
+      }
+    }
+  }
+
+  const getMapMatchAt = (idx: number) => {
+    const selfId = matchMapNameInText(boxes[idx].text, true);
+    if (selfId) return { mapId: selfId, partnerIdx: -1, text: boxes[idx].text };
+    const next = pairedNext.get(idx);
+    if (next) {
+      const mergedId = matchMapNameInText(next.mergedText, true);
+      if (mergedId) return { mapId: mergedId, partnerIdx: next.idx, text: next.mergedText };
+    }
+    return null;
+  };
+
   let best: PanelRect | null = null;
   let score = 0;
-  for (const anchor of boxes) {
-    if (!title.test(anchor.text) || channel.test(anchor.text)) continue;
+
+  for (let i = 0; i < boxes.length; i++) {
+    const anchor = boxes[i];
+    if (channel.test(anchor.text)) continue;
+    const isTitleAnchor = title.test(anchor.text);
+    const mapAnchor = !isTitleAnchor ? getMapMatchAt(i) : null;
+    if (!isTitleAnchor && !mapAnchor) continue;
+
     const line = Math.max(10, anchor.bottom - anchor.top);
     const span = Math.min(width * 0.39, line * 19);
-    const near = boxes.filter(
-      (b) =>
+    const nearIndices: number[] = [];
+    for (let j = 0; j < boxes.length; j++) {
+      const b = boxes[j];
+      if (
         b.left >= anchor.left - 3 * line &&
         b.left < anchor.left + span &&
         b.top >= anchor.top - line * 6 &&
-        b.top <= anchor.top + line * 20,
-    );
-    const relevant = near.filter(
-      (b) => title.test(b.text) || coords.test(b.text) || matchMapNameInText(b.text, true) !== null,
-    );
-    const map = relevant.some((b) => matchMapNameInText(b.text, true) !== null);
-    const pair = relevant.some((b) => coords.test(b.text));
-    if (!map && !pair) continue;
-    const rank = Number(map) * 3 + Number(pair) * 2 + relevant.filter((b) => title.test(b.text)).length;
+        b.top <= anchor.top + line * 20
+      ) {
+        nearIndices.push(j);
+      }
+    }
+    if (nearIndices.some((idx) => channel.test(boxes[idx].text))) continue;
+
+    const relevantSet = new Set<number>();
+    let hasMap = false;
+    let hasPair = false;
+    let titleCount = 0;
+    let hasQuestClue = false;
+
+    for (const idx of nearIndices) {
+      const b = boxes[idx];
+      const isTitle = title.test(b.text);
+      const isCoord = coords.test(b.text);
+      const mInfo = getMapMatchAt(idx);
+      const isClue = questClue.test(b.text);
+      if (isTitle) titleCount += 1;
+      if (isCoord) hasPair = true;
+      if (isClue) hasQuestClue = true;
+      if (mInfo) {
+        hasMap = true;
+        relevantSet.add(idx);
+        if (mInfo.partnerIdx >= 0) {
+          relevantSet.add(mInfo.partnerIdx);
+          if (coords.test(mInfo.text)) hasPair = true;
+          if (questClue.test(mInfo.text)) hasQuestClue = true;
+        }
+      } else if (isTitle || isCoord || isClue) {
+        relevantSet.add(idx);
+      }
+    }
+
+    if (isTitleAnchor) {
+      if (!hasMap && !hasPair) continue;
+    } else if (mapAnchor) {
+      const exclusiveKinds = ZHUAGUI_MAPS[mapAnchor.mapId].ghostKinds;
+      const inMinimapCorner = anchor.left < width * 0.25 && anchor.top < height * 0.14;
+      // 缺标题兜底：仅支持专属地图 + 坐标，且需带任务上下文或为非左上角小地图区域的专属大鬼图
+      if (exclusiveKinds.length !== 1 || !hasPair) continue;
+      if (!hasQuestClue && (exclusiveKinds[0] !== "big" || inMinimapCorner)) continue;
+    }
+
+    const relevant = [...relevantSet].map((idx) => boxes[idx]);
+    if (relevant.length === 0) continue;
+
+    const rank =
+      (isTitleAnchor ? 4 : 0) +
+      Number(hasMap) * 3 +
+      Number(hasPair) * 2 +
+      titleCount +
+      Number(hasQuestClue);
     if (rank <= score) continue;
     const left = Math.max(0, Math.min(anchor.left, ...relevant.map((b) => b.left)) - line * 2);
     const top = Math.max(0, Math.min(anchor.top, ...relevant.map((b) => b.top)) - line * 2);
@@ -91,16 +193,44 @@ export function locatePanel(regions: OcrRegion[], width: number, height: number)
   return best;
 }
 
-export async function scanPanel(img: HTMLImageElement, recognize: (imgBase64: string) => Promise<OcrRegion[]>) {
+async function scanStrip(
+  img: HTMLImageElement,
+  strip: PanelRect,
+  maxW: number,
+  maxH: number,
+  recognize: (imgBase64: string) => Promise<OcrRegion[]>,
+): Promise<PanelRect | null> {
+  const sx = Math.max(0, Math.floor(img.naturalWidth * strip.x));
+  const sy = Math.max(0, Math.floor(img.naturalHeight * strip.y));
+  const sw = Math.max(32, Math.min(img.naturalWidth - sx, Math.floor(img.naturalWidth * strip.w)));
+  const sh = Math.max(32, Math.min(img.naturalHeight - sy, Math.floor(img.naturalHeight * strip.h)));
+  const scale = Math.min(1, maxW / sw, maxH / sh);
   const canvas = document.createElement("canvas");
-  const scale = Math.min(1, 1600 / img.naturalWidth, 1200 / img.naturalHeight);
-  canvas.width = Math.round(img.naturalWidth * scale);
-  canvas.height = Math.round(img.naturalHeight * scale);
+  canvas.width = Math.max(1, Math.round(sw * scale));
+  canvas.height = Math.max(1, Math.round(sh * scale));
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("无法创建任务栏定位画布");
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
   const boxes = await recognize(canvas.toDataURL("image/png").split(",")[1]);
-  return locatePanel(boxes, canvas.width, canvas.height);
+  const local = locatePanel(boxes, canvas.width, canvas.height);
+  if (!local) return null;
+  const actualStrip: PanelRect = {
+    x: sx / img.naturalWidth,
+    y: sy / img.naturalHeight,
+    w: sw / img.naturalWidth,
+    h: sh / img.naturalHeight,
+  };
+  return mapStripRectToFull(actualStrip, local);
+}
+
+export async function scanPanel(img: HTMLImageElement, recognize: (imgBase64: string) => Promise<OcrRegion[]>) {
+  // 1. 优先按 1:1 原分辨率扫描右侧常见任务追踪栏带，再扫左侧带，保留 12px 宋体清晰度
+  for (const strip of PANEL_SCAN_STRIPS) {
+    const found = await scanStrip(img, strip, img.naturalWidth, img.naturalHeight, recognize);
+    if (found) return found;
+  }
+  // 2. 兜底全图扫描
+  return scanStrip(img, { x: 0, y: 0, w: 1, h: 1 }, 1600, 1200, recognize);
 }
 
 export function comparable(tasks: ParsedGhostResult[]) {
