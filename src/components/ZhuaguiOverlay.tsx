@@ -199,6 +199,12 @@ export function ZhuaguiOverlay() {
     }
   }
 
+  function handleCaptureDiag() {
+    if (zhuagui.available) {
+      void emitTo("main", ZHUAGUI_EV.captureDiag, null);
+    }
+  }
+
   function handleOpenMain() {
     void zhuagui.showMainFromOverlay();
   }
@@ -238,6 +244,15 @@ export function ZhuaguiOverlay() {
           )}
           <span className="zg-pad-sep" aria-hidden="true" />
           <span className="zg-pad-metric">本时 {payload.hourCount} 只</span>
+          <button
+            type="button"
+            className="zg-dark-btn"
+            data-tauri-drag-region="false"
+            onClick={handleCaptureDiag}
+            title="抓拍当前诊断现场（保存原图、OCR结果与耗时到 samples/）"
+          >
+            抓拍
+          </button>
           <button type="button" className="zg-dark-btn" data-tauri-drag-region="false" onClick={handleOpenMain} title="打开主窗口">
             主窗
           </button>

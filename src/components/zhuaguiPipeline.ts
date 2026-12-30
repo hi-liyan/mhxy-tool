@@ -90,7 +90,7 @@ export function mergePasses(first: ParsedGhostResult[], second: ParsedGhostResul
 }
 
 export class TaskTracker {
-  private pending = new Map<GhostKind, { key: string; at: number }>();
+  private pending = new Map<GhostKind, { key: string; round: number | null; at: number }>();
   private stableSignature = "";
   private checkedAt = 0;
   private misses = 0;
@@ -203,10 +203,11 @@ export class TaskTracker {
       for (const old of [...this.dismissedMap.keys()]) {
         if (old.startsWith(kind + "|") && old !== key) this.dismissedMap.delete(old);
       }
-      if (live) this.pending.set(kind, { key, at: now });
+      if (live) this.pending.set(kind, { key, round: t.round, at: now });
       if (this.isDismissed(key, now, { round: t.round, ghostName: t.ghostName })) continue;
-      // 确认键只看 kind|mapId|x|y，不再因名号/后缀抖动阻塞上屏
-      const sameKeyAndWindow = prev?.key === key && now - prev.at < 6000;
+      // 允许环数缺失时补齐（null -> 3），但双帧均有环数且不一致（8 -> 9）时必须等待复核，防单帧环数误读误结算
+      const roundConflict = prev?.round !== null && prev?.round !== undefined && t.round !== null && prev.round !== t.round;
+      const sameKeyAndWindow = prev?.key === key && !roundConflict && now - prev.at < 6000;
       if (!live || sameKeyAndWindow) ready.push(t);
       else waiting = true;
     }
@@ -289,6 +290,7 @@ export interface AutoSettleObservation {
 export class AutoSettleTracker {
   private missing = new Map<GhostKind, { key: string; streak: number; firstAt: number; lastAt: number }>();
   private hiddenSinceAt: number | null = null;
+  private sawCombatDuringHide = false;
   private recentHideRecoveredAt: number | null = null;
 
   reset(kind?: GhostKind) {
@@ -297,6 +299,7 @@ export class AutoSettleTracker {
     } else {
       this.missing.clear();
       this.hiddenSinceAt = null;
+      this.sawCombatDuringHide = false;
       this.recentHideRecoveredAt = null;
     }
   }
@@ -309,21 +312,29 @@ export class AutoSettleTracker {
     fromLive: boolean;
     now: number;
     pendingRewardAt?: number | null;
+    sawCombat?: boolean;
+    hadCombatRecently?: boolean;
   }): AutoSettleObservation[] {
     if (!opts.fromLive) return [];
     // 任务栏被遮挡/进战斗隐藏时记录隐藏起止时间并重置缺失计数，绝不触发误结算
     if (!opts.panelVisible) {
       if (this.hiddenSinceAt === null && (opts.activeSmall || opts.activeBig)) {
         this.hiddenSinceAt = opts.now;
+        this.sawCombatDuringHide = Boolean(opts.sawCombat);
+      } else if (opts.sawCombat) {
+        this.sawCombatDuringHide = true;
       }
       this.missing.clear();
       return [];
     }
     if (this.hiddenSinceAt !== null) {
-      if (opts.now - this.hiddenSinceAt >= AUTO_SETTLE_HIDE_CONFIRM_MIN_MS) {
+      const hideLongEnough = opts.now - this.hiddenSinceAt >= AUTO_SETTLE_HIDE_CONFIRM_MIN_MS;
+      const combatConfirmed = this.sawCombatDuringHide || Boolean(opts.sawCombat || opts.hadCombatRecently);
+      if (hideLongEnough && combatConfirmed) {
         this.recentHideRecoveredAt = opts.now;
       }
       this.hiddenSinceAt = null;
+      this.sawCombatDuringHide = false;
     }
     const activeByKind: Record<GhostKind, ActiveGhostTask | null> = {
       small: opts.activeSmall,
@@ -376,6 +387,8 @@ export class AutoSettleTracker {
     fromLive: boolean;
     now: number;
     pendingRewardAt?: number | null;
+    sawCombat?: boolean;
+    hadCombatRecently?: boolean;
   }): GhostKind[] {
     return this.observeDetailed(opts).map((item) => item.kind);
   }

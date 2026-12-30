@@ -240,6 +240,16 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
         <button type="button" className="btn" onClick={() => setDiagOpen(true)}>
           识别设置
         </button>
+        {zhuagui.available && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void zg.captureDiagnosticSnapshot()}
+            title="把当前原图帧、裁剪框、OCR原始文字与分段耗时保存到 samples/ 供离线排查"
+          >
+            抓拍现场
+          </button>
+        )}
         <span className="zg-status-line">{zg.statusText}</span>
       </div>
 

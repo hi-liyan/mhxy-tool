@@ -23,6 +23,8 @@ export const ZHUAGUI_EV = {
   togglePrecision: "zhuagui-toggle-precision",
   /** zhuagui-pad → 主窗口：请求启停实时共享或监听 */
   toggleCapture: "zhuagui-toggle-capture",
+  /** zhuagui-pad → 主窗口：抓拍当前诊断现场 */
+  captureDiag: "zhuagui-capture-diag",
   /** zhuagui-pad → 主窗口：悬浮窗关闭 */
   overlayClosed: "zhuagui-overlay-closed",
 } as const;
@@ -231,8 +233,8 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
       autoSaveSamples: typeof p.autoSaveSamples === "boolean" ? p.autoSaveSamples : true,
       cropRect,
       chatRect,
-      ocrModelId: typeof p.ocrModelId === "string" && p.ocrModelId.trim() ? p.ocrModelId.trim() : "ocr-small",
-      visionModelId: typeof p.visionModelId === "string" && p.visionModelId.trim() ? p.visionModelId.trim() : "embed-mnv3s",
+      ocrModelId: "ocr-small",
+      visionModelId: "embed-mnv3s",
       gpuEnabled: typeof p.gpuEnabled === "boolean" ? p.gpuEnabled : true,
       gpuAdapterIndex:
         typeof p.gpuAdapterIndex === "number" && Number.isInteger(p.gpuAdapterIndex) && p.gpuAdapterIndex >= 0

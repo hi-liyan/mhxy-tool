@@ -874,14 +874,23 @@ test("进战斗任务栏变空不触发自动结算、方案 5C 三路径结算�
     source: "ocr",
   }, 0);
   const settle = new AutoSettleTracker();
-  // 进入战斗（4.5s 隐藏），绝不结算
-  assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: false, fromLive: true, now: 12_000 }), []);
-  assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: false, fromLive: true, now: 15_000 }), []);
+  // 进入战斗（4.5s 隐藏且检测到战斗态），绝不结算
+  assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: false, sawCombat: true, fromLive: true, now: 12_000 }), []);
+  assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: false, sawCombat: true, fromLive: true, now: 15_000 }), []);
   // 出战后任务栏复现且小鬼已不在任务栏上，连续 3 帧 >= 3.0s 确认为 confirmed
   assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 16_500 }), []);
   assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 18_000 }), []);
   const resAfterCombat = settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 19_600 });
   assert.deepEqual(resAfterCombat, [{ kind: "small", confirmed: true }]);
+
+  // P0 回归：单纯打开地图/界面遮挡 >= 4s 后恢复（未发生战斗），不得确认为 confirmed
+  settle.reset();
+  assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: false, sawCombat: false, fromLive: true, now: 12_000 }), []);
+  assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: false, sawCombat: false, fromLive: true, now: 17_000 }), []);
+  assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 18_500 }), []);
+  assert.deepEqual(settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 20_000 }), []);
+  const resAfterOcclusion = settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 21_600 });
+  assert.deepEqual(resAfterOcclusion, [{ kind: "small", confirmed: false }]);
 
   // 未经历战斗隐藏且无奖励提示时消失 -> confirmed: false（unverified）
   settle.reset();
@@ -897,13 +906,42 @@ test("进战斗任务栏变空不触发自动结算、方案 5C 三路径结算�
   const resReward = settle.observeDetailed({ activeSmall, activeBig: null, parsedTasks: [], panelVisible: true, fromLive: true, now: 33_100, pendingRewardAt: 28_000 });
   assert.deepEqual(resReward, [{ kind: "small", confirmed: true }]);
 
-  // 3. 路径 1：系统消息文案解析
+  // 3. 路径 1：系统消息文案解析（含否定词与频道过滤回归）
   assert.equal(parseGhostCompletionMessage("你完成了第8个捉鬼任务，获得了65000点经验").kind, "small");
   assert.equal(parseGhostCompletionMessage("你完成了第2个抓鬼王任务").kind, "big");
   assert.equal(parseGhostCompletionMessage("鬼王任务完成，获得三界功绩").kind, "big");
   assert.equal(parseGhostCompletionMessage("你获得了54321点经验，4200两银子。").kind, "generic");
   assert.equal(parseGhostCompletionMessage("你获得了5点三界功绩").kind, "generic");
   assert.equal(parseGhostCompletionMessage("【世界】谁去捉鬼？缺输出").matched, false);
+  assert.equal(parseGhostCompletionMessage("鬼王任务未完成").matched, false);
+  assert.equal(parseGhostCompletionMessage("【队伍】小鬼任务没有完成").matched, false);
+  assert.equal(parseGhostCompletionMessage("任务失败，未完成捉鬼任务").matched, false);
+  assert.equal(
+    parseGhostCompletionMessage("【队伍】鬼王任务完成\n你完成了第8个捉鬼任务").kind,
+    "small",
+  );
+
+  // P0 回归：8 → 9 → 8 单帧环数误读不得在单帧直接放行到 ready
+  const tracker = new TaskTracker();
+  const baseTask = {
+    kind: "small",
+    mapId: "al",
+    x: 100,
+    y: 80,
+    archetype: "unknown",
+    confidence: 0.92,
+    rawText: "钟馗 傲来国(100,80)",
+    coordPrecision: "range",
+  };
+  tracker.observe([{ ...baseTask, round: 8 }], "sig1", true, 1_000);
+  const frame2 = tracker.observe([{ ...baseTask, round: 8 }], "sig2", true, 1_500);
+  assert.equal(frame2.ready.length, 1);
+  assert.equal(frame2.ready[0].round, 8);
+  const jitterFrame = tracker.observe([{ ...baseTask, round: 9 }], "sig3", true, 2_000);
+  assert.equal(jitterFrame.ready.length, 0);
+  assert.equal(jitterFrame.waiting, true);
+  const recoverFrame = tracker.observe([{ ...baseTask, round: 8 }], "sig4", true, 2_500);
+  assert.equal(recoverFrame.ready.length, 0);
 
   // 4. OBS 采集源排序过滤与条带坐标映射
   const targets = buildObsCaptureTargetList({

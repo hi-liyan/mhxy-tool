@@ -224,6 +224,7 @@ export interface ZhuaguiContextValue {
   hasSavedPanel: boolean;
   hasLastFullFrame: boolean;
   getLastFullFrame: () => string | null;
+  captureDiagnosticSnapshot: () => Promise<void>;
   pendingAliases: PendingAliasCandidate[];
   obsConnected: boolean;
   obsClientRef: React.MutableRefObject<ObsWsClient | null>;
@@ -366,9 +367,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const lastHudObserveAtRef = useRef(0);
   const lastCombatDamageAtRef = useRef(0);
   const pendingRewardAtRef = useRef<number | null>(null);
+  const lastCombatSeenAtRef = useRef<number>(0);
   const lastChatSigRef = useRef("");
   const lastChatOcrAtRef = useRef(0);
-  const lastChatMatchedRef = useRef<{ key: string; at: number } | null>(null);
+  const consumedChatMessagesRef = useRef<Set<string>>(new Set());
+  const settledInstanceKeysRef = useRef<Set<string>>(new Set());
+  const lastDiagContextRef = useRef<Record<string, unknown> | null>(null);
+  const captureDiagFnRef = useRef<(() => Promise<void>) | null>(null);
   const combatSaveTimerRef = useRef<number | null>(null);
   const hardwareRef = useRef<SystemHardwareInfo | null>(null);
   hardwareRef.current = hardwareInfo;
@@ -422,9 +427,12 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     autoSettleTracker.current.reset();
     combatHitDeduplicatorRef.current.reset();
     pendingRewardAtRef.current = null;
+    lastCombatSeenAtRef.current = 0;
     lastChatSigRef.current = "";
     lastChatOcrAtRef.current = 0;
-    lastChatMatchedRef.current = null;
+    consumedChatMessagesRef.current.clear();
+    settledInstanceKeysRef.current.clear();
+    lastDiagContextRef.current = null;
     panelRef.current = new PanelSession();
     setHasPanelEvidence(false);
     setHasSavedPanel(false);
@@ -747,7 +755,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const getOcrOpts = useCallback((): ModelInferenceOpts => {
     const p = prefsRef.current;
     return {
-      modelId: p.ocrModelId,
+      modelId: "ocr-small",
       useGpu: p.gpuEnabled,
       gpuAdapterIndex: p.gpuAdapterIndex ?? hardwareRef.current?.preferredGpuIndex ?? null,
     };
@@ -756,7 +764,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const getVisionOpts = useCallback((): ModelInferenceOpts => {
     const p = prefsRef.current;
     return {
-      modelId: p.visionModelId,
+      modelId: "embed-mnv3s",
       useGpu: p.gpuEnabled,
       gpuAdapterIndex: p.gpuAdapterIndex ?? hardwareRef.current?.preferredGpuIndex ?? null,
     };
@@ -798,12 +806,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     const sorted = [...buf].sort((a, b) => a - b);
     const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? ms;
     setOcrP95Ms(Math.round(p95));
-    const curModel = prefsRef.current.ocrModelId;
-    if (buf.length >= 6 && p95 > 260 && curModel !== "ocr-small" && curModel !== "ocr-tiny") {
-      setPerfWarning(`当前 ${curModel} P95 耗时 ${Math.round(p95)} ms，建议确认 GPU 加速或切换回 PP-OCRv6 Small`);
-    } else if (p95 <= 220) {
-      setPerfWarning(null);
-    }
+    setPerfWarning(null);
   }, []);
 
   useEffect(() => {
@@ -881,8 +884,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     try {
       const p = prefsRef.current;
       const res = await zhuagui.benchmarkVision({
-        ocrModelId: p.ocrModelId,
-        visionModelId: p.visionModelId,
+        ocrModelId: "ocr-small",
+        visionModelId: "embed-mnv3s",
         useGpu: p.gpuEnabled,
         gpuAdapterIndex: p.gpuAdapterIndex ?? hardwareRef.current?.preferredGpuIndex ?? null,
       });
@@ -1293,6 +1296,15 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       const ref = kind === "small" ? smallRef : bigRef;
       const current = overrideTask ?? ref.current;
       if (!current) return;
+      const instanceKey = `${current.kind}|${current.mapId}|${current.x}|${current.y}|${current.acceptedAt}`;
+      if (mode !== "manual" && settledInstanceKeysRef.current.has(instanceKey)) {
+        return;
+      }
+      if (settledInstanceKeysRef.current.size >= 200) {
+        const oldest = settledInstanceKeysRef.current.values().next().value;
+        if (oldest !== undefined) settledInstanceKeysRef.current.delete(oldest);
+      }
+      settledInstanceKeysRef.current.add(instanceKey);
       const now = Date.now();
       const outcome: "confirmed" | "unverified" =
         mode === "manual" || mode === "auto_message"
@@ -2332,27 +2344,22 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const signal = parseGhostCompletionMessage(chatText);
         if (!signal.matched) return;
         const dedupKey = `${signal.kind}:${signal.matchedText ?? ""}`;
-        if (
-          lastChatMatchedRef.current &&
-          lastChatMatchedRef.current.key === dedupKey &&
-          now - lastChatMatchedRef.current.at < 12_000
-        ) {
+        if (consumedChatMessagesRef.current.has(dedupKey)) {
           return;
         }
-        lastChatMatchedRef.current = { key: dedupKey, at: now };
+        if (consumedChatMessagesRef.current.size >= 200) {
+          const oldest = consumedChatMessagesRef.current.values().next().value;
+          if (oldest !== undefined) consumedChatMessagesRef.current.delete(oldest);
+        }
+        consumedChatMessagesRef.current.add(dedupKey);
 
         if (signal.kind === "small" && smallRef.current) {
           settleTask("small", "auto_message", undefined, true);
         } else if (signal.kind === "big" && bigRef.current) {
           settleTask("big", "auto_message", undefined, true);
         } else if (signal.kind === "generic") {
-          if (smallRef.current && !bigRef.current) {
-            settleTask("small", "auto_message", undefined, true);
-          } else if (bigRef.current && !smallRef.current) {
-            settleTask("big", "auto_message", undefined, true);
-          } else if (smallRef.current && bigRef.current) {
-            pendingRewardAtRef.current = now;
-          }
+          // 通用经验/银子奖励不再直接结算任务，仅作为配合任务消失与战斗的辅助证据
+          pendingRewardAtRef.current = now;
         }
       } catch {
         // 消息栏辅助结算异常不阻塞主流程
@@ -2420,10 +2427,19 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           expandedTemp = expandPanel(panel.rect);
           setPanelStatus("未读全任务，自动扩框重试（Tier 2）");
         }
+        let locateMs = 0;
+        let locateAttempts = 0;
+        let locateHit = false;
         if (curPrefs.autoLocate && (!panel.rect || panel.misses >= 4 || panel.rescan) && (!fromLive || started >= panel.nextScan)) {
           panel.nextScan = started + 2000;
           const ocrOpts = getOcrOpts();
-          const found = await scanPanel(img, (b64) => zhuagui.recognize(b64, ocrOpts)).catch(() => null);
+          const locateStart = Date.now();
+          const found = await scanPanel(img, (b64) => {
+            locateAttempts += 1;
+            return zhuagui.recognize(b64, ocrOpts);
+          }).catch(() => null);
+          locateMs = Date.now() - locateStart;
+          locateHit = Boolean(found);
           if (stale()) return;
           panel.generation++;
           panel.evidence = undefined;
@@ -2449,7 +2465,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           }
         }
         const rect = expandedTemp ?? panel.rect ?? curPrefs.cropRect;
+        const preprocessStart = Date.now();
         const { signature, getOriginal, buildEnhancedPreview } = preprocessCropForOcr(img, rect, profile.preprocess);
+        const preprocessMs = Date.now() - preprocessStart;
         if (stale()) return;
         const hasOpenBattle = Boolean(roundTrackerRef.current.getActiveBattle());
         const needUnknownBoss =
@@ -2476,8 +2494,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           return;
         }
         const original = getOriginal();
-        const selectedModelMeta = MODEL_CATALOG.find((m) => m.id === curPrefs.ocrModelId);
-        let engine = selectedModelMeta?.name ?? curPrefs.ocrModelId;
+        const selectedModelMeta = MODEL_CATALOG.find((m) => m.id === "ocr-small");
+        let engine = selectedModelMeta?.name ?? "PP-OCRv6 Small（内置默认）";
         let usedLocalOcr = true;
         let hasBoxes = false;
         let lastRegions: OcrRegion[] = [];
@@ -2605,6 +2623,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           parsedTasks: multiTasks,
           hasPanelBounds: Boolean(panel.rect) || !curPrefs.autoLocate,
         });
+        const auxStart = Date.now();
         // 2. 若已开启可选消息栏框选，优先用轻量差分监听结算/奖励文案（路径 1）
         await observeChatCompletionFromFrame(img, fromLive, Date.now());
         // 3. 任务栏当前可见说明玩家不在战斗中，跳过战斗 HUD OCR（仅当尚有未收口战斗时核对退战）
@@ -2612,7 +2631,12 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           needCombatTrack && !waiting && (!panelVisible || hasOpenBattle);
         const liveHud = shouldObserveHud ? await observeCombatHudFromFrame(img, fromLive) : null;
         const inCombatNow = Boolean(liveHud?.outcome.inCombat || roundTrackerRef.current.getActiveBattle());
-        // 4. 方案 5C 路径 3：仅在同一来源、任务栏确实可见且非战斗态下判断消失；隐藏/进战斗时冻结任务不结算
+        const nowAfterHud = Date.now();
+        if (inCombatNow) lastCombatSeenAtRef.current = nowAfterHud;
+        const hadCombatRecently =
+          lastCombatSeenAtRef.current > 0 && nowAfterHud - lastCombatSeenAtRef.current <= 15_000;
+        const auxMs = nowAfterHud - auxStart;
+        // 4. 方案 5C 路径 3：仅在同一来源、任务栏确实可见且非战斗态下判断消失；隐藏期间须真实进战才确认完成
         if (!curPrefs.autoSettle) {
           autoSettleTracker.current.reset();
         } else if (fromLive && !panelChangedThisFrame && (smallRef.current || bigRef.current)) {
@@ -2622,8 +2646,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             parsedTasks: multiTasks,
             panelVisible: panelVisible && !inCombatNow,
             fromLive,
-            now: Date.now(),
+            now: nowAfterHud,
             pendingRewardAt: pendingRewardAtRef.current,
+            sawCombat: inCombatNow,
+            hadCombatRecently,
           });
           for (const item of settledList) {
             settleTask(item.kind, "auto_vanished", undefined, item.confirmed);
@@ -2671,9 +2697,25 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         if (status) setStatusText(status + (fromLive ? "，自动重试中" : ""));
         else if (waiting) setStatusText("已读到任务，正在复核下一帧");
         else if (!updated.length && ready.length) setStatusText("任务栏已复核，保留当前任务");
+        const totalMs = Date.now() - started;
+        const timings = { locateMs, locateAttempts, locateHit, preprocessMs, ocrMs, auxMs, totalMs };
+        lastDiagContextRef.current = {
+          ts: Date.now(),
+          engine,
+          rect,
+          panelBounds: panel.rect ?? null,
+          cropRect: curPrefs.cropRect,
+          chatRect: curPrefs.chatRect,
+          panelVisible,
+          inCombatNow,
+          rawText: text,
+          originalRegions,
+          parsedTasks: multiTasks,
+          timings,
+        };
         emitEvent("ocr_attempt", {
           engine,
-          ocrMs,
+          ...timings,
           taskCount: ready.length,
           waiting,
           missing,
@@ -2920,12 +2962,16 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       }
     });
     const unClosed = listen(ZHUAGUI_EV.overlayClosed, () => setOverlayOpen(false));
+    const unCaptureDiag = listen(ZHUAGUI_EV.captureDiag, () => {
+      void captureDiagFnRef.current?.();
+    });
     return () => {
       void unReady.then((fn) => fn());
       void unDone.then((fn) => fn());
       void unArch.then((fn) => fn());
       void unToggle.then((fn) => fn());
       void unClosed.then((fn) => fn());
+      void unCaptureDiag.then((fn) => fn());
     };
   }, [markDone, pushOverlay, setGhostArchetype, startNativeCapture, startObsCapture, stopShare]);
 
@@ -3099,7 +3145,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         return;
       }
       lastChatSigRef.current = "";
-      lastChatMatchedRef.current = null;
+      consumedChatMessagesRef.current.clear();
       setPrefs((p) => ({ ...p, chatRect: rect }));
       toast(rect ? "已保存系统消息栏区域（将自动监听抓鬼结算文案）" : "已清除系统消息栏框选");
     },
@@ -3272,6 +3318,41 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
 
   const getLastFullFrame = useCallback(() => lastFullFrameRef.current, []);
 
+  const captureDiagnosticSnapshot = useCallback(async () => {
+    if (!zhuagui.available) {
+      toast("抓拍诊断现场仅支持 Windows 桌面端", "err");
+      return;
+    }
+    const frame = lastFullFrameRef.current;
+    if (!frame) {
+      toast("请先开启实时共享或 Ctrl+V 粘贴一帧画面后再抓拍", "err");
+      return;
+    }
+    const meta = {
+      capturedAt: new Date().toISOString(),
+      panelStatus,
+      activeSmall: smallRef.current,
+      activeBig: bigRef.current,
+      ocrP95Ms,
+      runtimeStatus,
+      prefs: {
+        autoLocate: prefsRef.current.autoLocate,
+        autoSettle: prefsRef.current.autoSettle,
+        cropRect: prefsRef.current.cropRect,
+        chatRect: prefsRef.current.chatRect,
+        gpuEnabled: prefsRef.current.gpuEnabled,
+      },
+      lastFrameDiag: lastDiagContextRef.current,
+    };
+    const saved = await saveCropSample("diag_manual", frame, meta);
+    if (saved) {
+      toast(`已抓拍诊断现场：${saved}`);
+    } else {
+      toast("抓拍诊断现场失败，请检查数据目录权限", "err");
+    }
+  }, [ocrP95Ms, panelStatus, runtimeStatus, saveCropSample, toast]);
+  captureDiagFnRef.current = captureDiagnosticSnapshot;
+
   const value = useMemo<ZhuaguiContextValue>(
     () => ({
       prefs,
@@ -3321,6 +3402,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       hasSavedPanel,
       hasLastFullFrame,
       getLastFullFrame,
+      captureDiagnosticSnapshot,
       pendingAliases,
       obsConnected,
       obsClientRef,
@@ -3419,6 +3501,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       hasSavedPanel,
       hasLastFullFrame,
       getLastFullFrame,
+      captureDiagnosticSnapshot,
       pendingAliases,
       obsConnected,
       toggleOverlay,

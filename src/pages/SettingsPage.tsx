@@ -11,7 +11,6 @@ import { HotkeySettings } from "../components/hotkeys";
 import { AiSettingsCard } from "../components/AiSettingsCard";
 import { VisionSettingsCard } from "../components/VisionSettingsCard";
 import { useZhuagui } from "../components/ZhuaguiProvider";
-import { MODEL_CATALOG } from "../modelCatalog";
 import { zhuagui } from "../storage";
 import { CloudSyncCard } from "../components/CloudSyncCard";
 import { VaultSettingsCard } from "../components/VaultSettingsCard";
@@ -156,12 +155,10 @@ export default function SettingsPage({
     }
     if (key === "vision") {
       if (!zhuagui.available) return { label: "桌面端", tone: "muted" };
-      const curOcr = MODEL_CATALOG.find((m) => m.id === zg.prefs.ocrModelId);
-      const shortName = curOcr ? curOcr.id.replace("ocr-", "").toUpperCase() : zg.prefs.ocrModelId;
       if (zg.prefs.gpuEnabled && zg.hardwareInfo?.directmlRuntimeReady) {
-        return { label: `${shortName} · DML`, tone: "ok" };
+        return { label: "内置 · DML", tone: "ok" };
       }
-      return { label: shortName, tone: "muted" };
+      return { label: "内置", tone: "muted" };
     }
     if (key === "vault") {
       if (!vault.available) return { label: "桌面端", tone: "muted" };

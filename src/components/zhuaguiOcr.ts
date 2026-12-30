@@ -713,32 +713,48 @@ export interface GhostCompletionSignal {
   matchedText?: string;
 }
 
+const COMPLETION_CHANNEL_RE =
+  /[【\[](?:世界|当前|队伍|帮派|传闻|好友|私聊|门派|谣言|铃铛)[】\]]|世界频道|当前频道|队伍频道|帮派频道/;
+const COMPLETION_NEGATION_RE =
+  /未完成|没有完成|没完成|未能完成|未达成|尚未完成|没做完|任务失败|失败了?|已?超时|放弃了?|已?取消/;
+
 /**
  * 解析左下角系统/当前消息栏中的抓鬼完成与奖励文案。
+ * 逐行过滤玩家聊天频道与否定/失败语句，避免误判。
  */
 export function parseGhostCompletionMessage(rawText: string): GhostCompletionSignal {
-  const text = compactOcrText(rawText);
-  if (!text) return { matched: false, kind: null };
+  if (!rawText) return { matched: false, kind: null };
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((line) => compactOcrText(line))
+    .filter((line) => line.length > 0 && !COMPLETION_CHANNEL_RE.test(line) && !COMPLETION_NEGATION_RE.test(line));
+  if (lines.length === 0) return { matched: false, kind: null };
 
-  const bigMatch = text.match(
-    /完成了?第?\d{0,2}个?(?:黑无常|抓鬼王|捉鬼王|鬼王|大鬼)|(?:鬼王|大鬼)任务.{0,16}完成/,
-  );
-  if (bigMatch) {
-    return { matched: true, kind: "big", matchedText: bigMatch[0] };
+  for (const line of lines) {
+    const bigMatch = line.match(
+      /完成了?第?\d{0,2}个?(?:黑无常|抓鬼王|捉鬼王|鬼王|大鬼)|(?:鬼王|大鬼)任务.{0,12}(?:已完成|完成)/,
+    );
+    if (bigMatch) {
+      return { matched: true, kind: "big", matchedText: line };
+    }
   }
 
-  const smallMatch = text.match(
-    /完成了?第?\d{0,2}个?(?:钟馗|捉鬼|抓鬼|小鬼)|(?:捉鬼|抓鬼|小鬼)任务.{0,16}完成/,
-  );
-  if (smallMatch) {
-    return { matched: true, kind: "small", matchedText: smallMatch[0] };
+  for (const line of lines) {
+    const smallMatch = line.match(
+      /完成了?第?\d{0,2}个?(?:钟馗|捉鬼|抓鬼|小鬼)|(?:捉鬼|抓鬼|小鬼)任务.{0,12}(?:已完成|完成)/,
+    );
+    if (smallMatch) {
+      return { matched: true, kind: "small", matchedText: line };
+    }
   }
 
-  const rewardMatch = text.match(
-    /获得了?\d+点?经验.{0,24}(?:银子|金钱|储备金)|获得.{0,18}(?:三界功绩|金钱|银子)/,
-  );
-  if (rewardMatch) {
-    return { matched: true, kind: "generic", matchedText: rewardMatch[0] };
+  for (const line of lines) {
+    const rewardMatch = line.match(
+      /获得了?\d+点?经验.{0,24}(?:银子|金钱|储备金)|获得.{0,18}(?:三界功绩|金钱|银子)/,
+    );
+    if (rewardMatch) {
+      return { matched: true, kind: "generic", matchedText: line };
+    }
   }
 
   return { matched: false, kind: null };
