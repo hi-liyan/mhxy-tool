@@ -1631,7 +1631,7 @@ function VisionPanel({ active }: { active: boolean }) {
             </div>
             <div
               data-tauri-drag-region="false"
-              style={{ position: "relative", userSelect: "none", cursor: "crosshair", maxWidth: "100%", overflow: "hidden" }}
+              style={{ position: "relative", flexShrink: 0, userSelect: "none", cursor: "crosshair", width: "100%", maxWidth: "100%", overflow: "hidden" }}
               onMouseDown={(e) => {
                 const el = boxImgRef.current;
                 if (!el) return;

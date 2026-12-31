@@ -21,11 +21,9 @@ import {
 export default function ToolsPage({
   focusTool,
   onFocusToolHandled,
-  onOpenVisionSettings,
 }: {
   focusTool?: ToolKey | null;
   onFocusToolHandled?: () => void;
-  onOpenVisionSettings?: () => void;
 }) {
   const { toast } = useUi();
   const { backgroundActive: zhuaguiRunning } = useZhuagui();
@@ -87,7 +85,7 @@ export default function ToolsPage({
             {current.key === "characterXiulian" && <CharacterXiulianTool />}
             {current.key === "petXiulian" && <PetXiulianTool />}
             {current.key === "gangSkill" && <GangSkillTool />}
-            {current.key === "zhuagui" && <ZhuaguiTool onOpenVisionSettings={onOpenVisionSettings} />}
+            {current.key === "zhuagui" && <ZhuaguiTool />}
             {current.key === "guide" && <FixedDamageGuide onOpenCalculator={() => setTool("damage")} />}
           </div>
         </div>

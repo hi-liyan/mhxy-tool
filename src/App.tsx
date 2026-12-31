@@ -268,10 +268,6 @@ export default function App() {
               <ToolsPage
                 focusTool={focusTool}
                 onFocusToolHandled={() => setFocusTool(null)}
-                onOpenVisionSettings={() => {
-                  setFocusSettingsTab("vision");
-                  navigate("settings");
-                }}
               />
             </PageTransition>
           )}

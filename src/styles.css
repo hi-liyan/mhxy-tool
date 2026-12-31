@@ -8496,6 +8496,9 @@ nav button.active .nav-icon {
   overflow-y: auto;
   padding-right: 4px;
 }
+.zg-diag-body > * {
+  flex-shrink: 0;
+}
 .zg-diag-sec {
   display: flex;
   flex-direction: column;

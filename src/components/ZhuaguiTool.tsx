@@ -33,7 +33,7 @@ const VIEW_TAB_OPTIONS: SegOption<ZhuaguiViewTab>[] = [
   { key: "analytics", label: "数据分析" },
 ];
 
-export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: () => void }) {
+export function ZhuaguiTool() {
   const { toast } = useUi();
   const zg = useZhuagui();
 
@@ -1174,18 +1174,6 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
             <section className="zg-diag-sec">
               <div className="zg-panel-head">
                 <h4>自动结算</h4>
-                {onOpenVisionSettings && (
-                  <button
-                    type="button"
-                    className="btn sm"
-                    onClick={() => {
-                      setDiagOpen(false);
-                      onOpenVisionSettings();
-                    }}
-                  >
-                    设置 → 视觉与模型
-                  </button>
-                )}
               </div>
               <div className="zg-inline-controls">
                 <label className="zg-check">
@@ -1389,7 +1377,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
               </div>
               <div
                 data-tauri-drag-region="false"
-                style={{ position: "relative", userSelect: "none", cursor: "crosshair", maxWidth: "100%", overflow: "hidden" }}
+                style={{ position: "relative", flexShrink: 0, userSelect: "none", cursor: "crosshair", width: "100%", maxWidth: "100%", overflow: "hidden" }}
                 onMouseDown={(e) => {
                   const el = boxImgRef.current;
                   if (!el) return;
