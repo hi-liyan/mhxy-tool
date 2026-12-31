@@ -567,8 +567,8 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
   nwsj: {
     id: "nwsj",
     name: "女娲神迹",
-    width: 160,
-    height: 120,
+    width: 192,
+    height: 144,
     ghostKinds: ["big"],
     hasFlag: false,
     moonRecommended: true,
