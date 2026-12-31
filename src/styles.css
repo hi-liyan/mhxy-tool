@@ -913,7 +913,7 @@ nav button.active .nav-icon {
   grid-template-columns: minmax(230px, 0.85fr) minmax(360px, 1.35fr) minmax(260px, 1fr);
   grid-template-areas: "coin item list";
   gap: 12px;
-  align-items: start;
+  align-items: stretch;
   margin-bottom: 12px;
 }
 .session-ledger > .card {
@@ -2883,7 +2883,7 @@ nav button.active .nav-icon {
     "coin item"
     "list list";
   gap: 10px;
-  align-items: start;
+  align-items: stretch;
 }
 .detail-panel {
   background: var(--input);
