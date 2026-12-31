@@ -27,9 +27,6 @@ import { validPanel } from "./zhuaguiPanel";
 import { formatDuration, isLogEntryUnverified } from "./zhuaguiSync";
 import { useZhuagui } from "./ZhuaguiProvider";
 
-const FLAG_OPTIONS: ZhuaguiMapId[] = ["al", "cs"];
-const MOON_OPTIONS: ZhuaguiMapId[] = ["dm3", "tg", "jw", "byd", "wzs", "nwsj", "bjlz", "hd1", "qls", "hgs"];
-
 type ZhuaguiViewTab = "live" | "analytics";
 const VIEW_TAB_OPTIONS: SegOption<ZhuaguiViewTab>[] = [
   { key: "live", label: "实时抓鬼" },
@@ -41,7 +38,6 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
   const zg = useZhuagui();
 
   const [viewTab, setViewTab] = useState<ZhuaguiViewTab>("live");
-  const [moonOpen, setMoonOpen] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [boxSelectOpen, setBoxSelectOpen] = useState(false);
@@ -247,9 +243,6 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
           }
         >
           框选区域{zg.panelLocked ? " · 已锁定" : ""}
-        </button>
-        <button type="button" className="btn" onClick={() => setMoonOpen(true)}>
-          旗/月光
         </button>
         <button type="button" className="btn" onClick={() => setDiagOpen(true)}>
           识别设置
@@ -1116,45 +1109,6 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
             )}
           </div>
         </div>
-      )}
-
-      {/* 轻量设置弹窗：导标旗与月光宝匣定点 */}
-      {moonOpen && (
-        <Modal title="导标旗与月光定点设置" onClose={() => setMoonOpen(false)}>
-          <div className="zg-settings">
-            <div className="muted small">仅对勾选的导标旗与月光地图按“直达参考”排序；女娲神迹等需视队伍剧情解锁情况为准。</div>
-            <div>
-              <div className="small" style={{ marginBottom: 6 }}>
-                已配导标旗（小鬼常见）
-              </div>
-              <div className="zg-chip-group">
-                {FLAG_OPTIONS.map((id) => {
-                  const on = zg.prefs.flagMaps.includes(id);
-                  return (
-                    <button key={id} type="button" className={`zg-chip ${on ? "on" : ""}`} onClick={() => zg.toggleFlagMap(id)}>
-                      {ZHUAGUI_MAPS[id].name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <div>
-              <div className="small" style={{ marginBottom: 6 }}>
-                已配月光宝匣（大鬼/远图）
-              </div>
-              <div className="zg-chip-group">
-                {MOON_OPTIONS.map((id) => {
-                  const on = zg.prefs.moonMaps.includes(id);
-                  return (
-                    <button key={id} type="button" className={`zg-chip ${on ? "on" : ""}`} onClick={() => zg.toggleMoonMap(id)}>
-                      {ZHUAGUI_MAPS[id].name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </Modal>
       )}
 
       {/* 精简版识别设置与排错弹窗（日常开关前置，极客参数与样本库折叠收纳） */}
