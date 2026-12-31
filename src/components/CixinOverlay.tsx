@@ -28,7 +28,7 @@ export function CixinOverlay() {
       board,
       strategy: "speed",
       prefs: DEFAULT_CIXIN_PREFS,
-      watching: false,
+      sharing: false,
       result: recommendMoves(board, "speed", DEFAULT_CIXIN_PREFS),
       statusText: "等待游戏截图…",
     };
@@ -153,19 +153,19 @@ export function CixinOverlay() {
   return (
     <div className="quick-pad-root" data-tauri-drag-region="deep">
       <div className="quick-pad-head">
-        <span className="quick-pad-title" title={payload.sharing ? "实时共享中" : payload.watching ? "目录监听中" : "已暂停"}>
-          <span className={payload.sharing || payload.watching ? "cixin-watch-dot on" : "cixin-watch-dot"} />
-          <span>{payload.sharing ? "共享" : payload.watching ? "监听" : "暂停"}</span>
+        <span className="quick-pad-title" title={payload.sharing ? "实时识别中" : "已暂停"}>
+          <span className={payload.sharing ? "cixin-watch-dot on" : "cixin-watch-dot"} />
+          <span>{payload.sharing ? "共享" : "暂停"}</span>
         </span>
-        {(payload.sharing || payload.watching || payload.canToggleCapture) && (
+        {(payload.sharing || payload.canToggleCapture) && (
           <button
             type="button"
             className="quick-pad-btn"
             data-tauri-drag-region="false"
             onClick={handleToggleCapture}
-            title={payload.sharing || payload.watching ? "停止当前识别" : "恢复识别"}
+            title={payload.sharing ? "停止当前识别" : "恢复识别"}
           >
-            {payload.sharing || payload.watching ? "停" : "启"}
+            {payload.sharing ? "停" : "启"}
           </button>
         )}
         <div className="quick-pad-modes" data-tauri-drag-region="false">

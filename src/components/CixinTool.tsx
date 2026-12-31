@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { cixin, type CixinCaptureSource, type CixinWatcherImage } from "../storage";
+import { cixin, zhuagui, type CixinCaptureSource } from "../storage";
 import { Modal, SegmentedControl, useUi, type SegOption } from "./ui";
 import { BOARD_CELL_DATA, MAP_DEFS, TASK_META, type BoardCellData, type MapId, type TaskKind } from "./cixinData";
 import { CixinMapCanvas, type MapMarker } from "./CixinMapCanvas";
@@ -17,6 +17,7 @@ import {
   type StrategyMode,
 } from "./cixinEngine";
 import { parseHudOcrText, recognizeBoardFromImageData, recognizeBoardFromSource, type VisionResult } from "./cixinVision";
+import { readRows } from "./zhuaguiPipeline";
 import {
   buildMatchLogEntry,
   clearMatchLog,
@@ -31,27 +32,25 @@ import {
   ObsWsClient,
   loadObsConfig,
   saveObsConfig,
+  type ObsCaptureTarget,
   type ObsConfig,
-  type ObsSceneItem,
 } from "./obsClient";
 import {
   CIXIN_EV,
-  WATCHER_OWNER_EV,
-  claimWatcher,
-  getWatcherOwner,
-  loadSavedCixinDirs,
+  isValidBoardCropRect,
+  loadBoardCropRect,
   loadSavedCixinPrefs,
   loadSavedOverlaySize,
-  releaseWatcher,
-  saveCixinDirs,
+  removeBoardCropRect,
+  saveBoardCropRect,
   saveCixinPrefs,
+  type BoardCropRect,
   type CixinOverlayPayload,
-  type WatcherOwner,
 } from "./cixinSync";
 
 /**
  * 慈心渡鬼（善恶棋盘）工具：
- * 1. 「识图推荐」独立 Tab：只读监听截图目录 / 识别最新截图 / Ctrl+V 粘贴，输出 Top 3 推荐并联动右侧地图；
+ * 1. 「识图推荐」独立 Tab：窗口 / 屏幕 / OBS 直连实时识别 + 手动粘贴，支持框选棋盘区域并输出 Top 3 推荐；
  * 2. 「善恶棋盘位置图」独立 Tab：纯参考位置图（按地图 / 任务类型 / 落子权重 / 象限难度）；
  * 3. 「活动流程与秘籍」Tab：活动流程、任务应对与奖励说明。
  */
@@ -223,37 +222,46 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-type InputMode = "share" | "watch" | "paste";
+type InputMode = "share" | "paste";
 
 const INPUT_MODE_OPTIONS: SegOption<InputMode>[] = [
-  { key: "share", label: "实时共享" },
-  { key: "watch", label: "目录监听" },
+  { key: "share", label: "实时识别" },
   { key: "paste", label: "手动粘贴" },
 ];
 
-type PickerKind = "window" | "screen" | "camera" | "obs";
+type PickerKind = "window" | "screen" | "obs";
 
 const PICKER_KIND_OPTIONS: SegOption<PickerKind>[] = [
   { key: "window", label: "窗口" },
   { key: "screen", label: "整个屏幕" },
-  { key: "camera", label: "虚拟摄像头" },
   { key: "obs", label: "OBS 直连" },
 ];
 
-interface CameraSourceItem {
-  deviceId: string;
-  label: string;
+const OBS_RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10000, 10000] as const;
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("读取图片失败"));
+    };
+    reader.onerror = () => reject(new Error("读取图片失败"));
+    reader.readAsDataURL(blob);
+  });
 }
 
-function shortDirLabel(dirs: string[]): string {
-  if (dirs.length === 0) return "";
-  if (dirs.length > 1) return `${dirs.length} 个目录`;
-  const parts = dirs[0].split(/[\\/]+/).filter(Boolean);
-  return parts[parts.length - 1] ?? dirs[0];
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error("图片解码失败"));
+    el.src = src;
+  });
 }
 
 /**
- * 独立 Tab：识图推荐（保持常驻挂载，切换其他 Tab 时不丢失当前盘面、监听与位置记忆）
+ * 独立 Tab：识图推荐（保持常驻挂载，切换其他 Tab 时不丢失当前盘面、画面连接与位置记忆）
  */
 function VisionPanel({ active }: { active: boolean }) {
   const { toast, confirm } = useUi();
@@ -264,46 +272,68 @@ function VisionPanel({ active }: { active: boolean }) {
   const [strategy, setStrategy] = useState<StrategyMode>("speed");
   const [prefs, setPrefs] = useState<CixinPrefs>(() => loadSavedCixinPrefs(DEFAULT_CIXIN_PREFS));
   const [inputMode, setInputMode] = useState<InputMode>("share");
-  const [dirs, setDirs] = useState<string[]>(() => loadSavedCixinDirs());
-  const [watching, setWatching] = useState(false);
-  const watchingRef = useRef(watching);
-  watchingRef.current = watching;
   const [sharing, setSharing] = useState(false);
   const [shareLabel, setShareLabel] = useState<string>("");
+  const [sourceKey, setSourceKey] = useState<string>("__default__");
+  const [boardCrop, setBoardCrop] = useState<BoardCropRect | null>(() => loadBoardCropRect("__default__"));
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerKind, setPickerKind] = useState<PickerKind>("window");
   const [pickerSources, setPickerSources] = useState<CixinCaptureSource[]>([]);
-  const [pickerCameras, setPickerCameras] = useState<CameraSourceItem[]>([]);
-  const [pickerObsScenes, setPickerObsScenes] = useState<ObsSceneItem[]>([]);
+  const [pickerObsTargets, setPickerObsTargets] = useState<ObsCaptureTarget[]>([]);
   const [obsConfig, setObsConfig] = useState<ObsConfig>(() => loadObsConfig());
   const [obsConnected, setObsConnected] = useState(false);
   const [obsConnecting, setObsConnecting] = useState(false);
   const [pickerSelectedId, setPickerSelectedId] = useState<string>("");
   const [pickerLoading, setPickerLoading] = useState(false);
+
+  // 框选棋盘弹窗状态（对齐抓鬼最新框选交互）
+  const [boxSelectOpen, setBoxSelectOpen] = useState(false);
+  const [boxSnapshot, setBoxSnapshot] = useState<string | null>(null);
+  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
+  const [dragRect, setDragRect] = useState<BoardCropRect | null>(null);
+  const [boxCropPreview, setBoxCropPreview] = useState<string | null>(null);
+  const [boxTestResult, setBoxTestResult] = useState<{
+    busy: boolean;
+    ok?: boolean;
+    summary?: string;
+    error?: string;
+  } | null>(null);
+  const boxImgRef = useRef<HTMLImageElement | null>(null);
+
   const [currentLocation, setCurrentLocation] = useState<CurrentLocation | null>(null);
   const [logEnabled, setLogEnabled] = useState<boolean>(() => loadMatchLogEnabled());
   const [matchLog, setMatchLog] = useState<CixinMatchLogEntry[]>(() => loadMatchLog());
   const [statusMsg, setStatusMsg] = useState<string>("开局参考 · 选择画面开始或按 Ctrl+V 粘贴");
+
   const lastBoardHashRef = useRef<string>("");
   const prevBoardRef = useRef<BoardState | null>(null);
   const lastTop1Ref = useRef<string | null>(null);
+  const lastFullFrameRef = useRef<string | null>(null);
+  const sourceKeyRef = useRef<string>("__default__");
+  const boardCropRef = useRef<BoardCropRect | null>(boardCrop);
   const logEnabledRef = useRef(logEnabled);
-  useEffect(() => {
-    logEnabledRef.current = logEnabled;
-  }, [logEnabled]);
   const lastRecognizedAtRef = useRef<number>(0);
   const processSeqRef = useRef<number>(0);
+  const captureEpochRef = useRef<number>(0);
   const activeSourceRef = useRef<CixinCaptureSource | null>(null);
-  const activeCameraRef = useRef<CameraSourceItem | null>(null);
-  const activeObsSceneRef = useRef<string | null>(null);
+  const activeObsTargetRef = useRef<string | null>(null);
   const obsClientRef = useRef<ObsWsClient | null>(null);
-  const shareStreamRef = useRef<MediaStream | null>(null);
-  const shareVideoRef = useRef<HTMLVideoElement | null>(null);
+  const obsReconnectAttemptsRef = useRef<number>(0);
   const shareTimerRef = useRef<number | null>(null);
   const shareCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const thumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastThumbRef = useRef<Uint8ClampedArray | null>(null);
-  const shareBusyRef = useRef(false);
+  const sharingRef = useRef(false);
+
+  useEffect(() => {
+    logEnabledRef.current = logEnabled;
+  }, [logEnabled]);
+  useEffect(() => {
+    sourceKeyRef.current = sourceKey;
+  }, [sourceKey]);
+  useEffect(() => {
+    boardCropRef.current = boardCrop;
+  }, [boardCrop]);
 
   const engineResult = useMemo(
     () => recommendMoves(boardState, strategy, prefs, currentLocation),
@@ -323,7 +353,6 @@ function VisionPanel({ active }: { active: boolean }) {
       nextBoard: BoardState,
       nextStrategy: StrategyMode,
       nextPrefs: CixinPrefs,
-      nextWatching: boolean,
       nextSharing: boolean,
       nextLoc: CurrentLocation | null,
       nextStatus?: string,
@@ -334,14 +363,11 @@ function VisionPanel({ active }: { active: boolean }) {
           ? `${MAP_DEFS[nextLoc.mapId].name}(${nextLoc.x},${nextLoc.y})`
           : MAP_DEFS[nextLoc.mapId].name
         : undefined;
-      const canToggle = Boolean(
-        activeObsSceneRef.current || activeCameraRef.current || activeSourceRef.current || dirs.length > 0,
-      );
+      const canToggle = Boolean(activeObsTargetRef.current || activeSourceRef.current);
       const payload: CixinOverlayPayload = {
         board: nextBoard,
         strategy: nextStrategy,
         prefs: nextPrefs,
-        watching: nextWatching,
         sharing: nextSharing,
         canToggleCapture: canToggle,
         result: recommendMoves(nextBoard, nextStrategy, nextPrefs, nextLoc),
@@ -350,12 +376,33 @@ function VisionPanel({ active }: { active: boolean }) {
       };
       void emitTo("quick-pad", CIXIN_EV.boardUpdated, payload).catch(() => {});
     },
-    [dirs.length],
+    [],
   );
 
   useEffect(() => {
-    pushOverlay(boardState, strategy, prefs, watching, sharing, currentLocation, statusMsg);
-  }, [boardState, strategy, prefs, watching, sharing, currentLocation, statusMsg, pushOverlay]);
+    pushOverlay(boardState, strategy, prefs, sharing, currentLocation, statusMsg);
+  }, [boardState, strategy, prefs, sharing, currentLocation, statusMsg, pushOverlay]);
+
+  /**
+   * HUD 左上角 `地图名[X, Y]` 识别：优先走抓鬼内置 PP-OCRv6 Small，失败回退 Windows OCR。
+   */
+  const recognizeHudText = useCallback(async (hudCropBase64: string): Promise<string> => {
+    if (!cixin.available || !hudCropBase64) return "";
+    if (zhuagui.available) {
+      try {
+        const regions = await zhuagui.recognize(hudCropBase64, { modelId: "ocr-small" });
+        const text = readRows(regions.filter((r) => r.confidence >= 0.45));
+        if (text.trim()) return text;
+      } catch {
+        // PP-OCRv6 不可用或报错时静默回退 Windows OCR
+      }
+    }
+    try {
+      return await cixin.ocrHud(hudCropBase64);
+    } catch {
+      return "";
+    }
+  }, []);
 
   const applyVisionResult = useCallback(
     async (
@@ -393,16 +440,11 @@ function VisionPanel({ active }: { active: boolean }) {
       }
       let hudLoc = null;
       if (res.hudCropBase64 && cixin.available) {
-        try {
-          const ocrText = await cixin.ocrHud(res.hudCropBase64);
-          if (seq !== processSeqRef.current) return;
-          hudLoc = parseHudOcrText(ocrText);
-        } catch {
-          // OCR 失败时静默回退到差值反推
-        }
+        const ocrText = await recognizeHudText(res.hudCropBase64);
+        if (seq !== processSeqRef.current) return;
+        hudLoc = parseHudOcrText(ocrText);
       }
       if (hudLoc) {
-        // 优先使用截图左上角识别到的真实地图（有坐标用坐标，无坐标仅用地图），覆盖上一次记忆
         nextLoc = {
           mapId: hudLoc.mapId,
           x: hudLoc.x,
@@ -453,14 +495,24 @@ function VisionPanel({ active }: { active: boolean }) {
         : `已识别（白 ${nextEngine.counts.white} : 黑 ${nextEngine.counts.black}${locLabel}）`;
       setStatusMsg(msg);
     },
-    [currentLocation, prefs, strategy, toast],
+    [currentLocation, prefs, recognizeHudText, strategy, toast],
   );
+
+  const applyVisionResultRef = useRef(applyVisionResult);
+  useEffect(() => {
+    applyVisionResultRef.current = applyVisionResult;
+  }, [applyVisionResult]);
 
   const processImageSource = useCallback(
     async (source: Blob | string, silentIfNotBoard: boolean, force = false) => {
       const seq = ++processSeqRef.current;
       try {
-        const res = await recognizeBoardFromSource(source);
+        const dataUrl = typeof source === "string" ? source : await blobToDataUrl(source);
+        if (seq !== processSeqRef.current) return;
+        lastFullFrameRef.current = dataUrl;
+        const res = await recognizeBoardFromSource(dataUrl, {
+          boardRect: boardCropRef.current,
+        });
         await applyVisionResult(res, seq, silentIfNotBoard, force, false);
       } catch (e) {
         if (!silentIfNotBoard) {
@@ -471,31 +523,18 @@ function VisionPanel({ active }: { active: boolean }) {
     [applyVisionResult, toast],
   );
 
-  const applyVisionResultRef = useRef(applyVisionResult);
-  useEffect(() => {
-    applyVisionResultRef.current = applyVisionResult;
-  }, [applyVisionResult]);
-
   const stopShare = useCallback((silent = false) => {
+    captureEpochRef.current += 1;
     if (shareTimerRef.current !== null) {
-      window.clearInterval(shareTimerRef.current);
+      window.clearTimeout(shareTimerRef.current);
       shareTimerRef.current = null;
     }
-    const stream = shareStreamRef.current;
-    if (stream) {
-      for (const track of stream.getTracks()) {
-        track.stop();
-      }
-      shareStreamRef.current = null;
-    }
-    if (shareVideoRef.current) {
-      shareVideoRef.current.srcObject = null;
-    }
     lastThumbRef.current = null;
-    shareBusyRef.current = false;
+    obsReconnectAttemptsRef.current = 0;
+    sharingRef.current = false;
     setSharing(false);
     if (!silent) {
-      setStatusMsg("已停止实时共享");
+      setStatusMsg("已停止实时识别");
     }
   }, []);
 
@@ -507,9 +546,10 @@ function VisionPanel({ active }: { active: boolean }) {
     };
   }, [stopShare]);
 
-  const checkAndRecognizeCanvas = useCallback(async (source: CanvasImageSource, w: number, h: number) => {
-    if (w < 200 || h < 200) return;
-    // 第 1 层：64×36 极低分辨率缩略图对比，画面几乎无变化时直接跳过识别
+  const checkAndRecognizeCanvas = useCallback(async (source: HTMLImageElement, w: number, h: number, epoch: number) => {
+    if (w < 200 || h < 200 || epoch !== captureEpochRef.current) return;
+    const crop = boardCropRef.current;
+    // 第 1 层：64×36 极低分辨率缩略图对比（锁定框选时仅采样框选区域，避免聊天/动画触发无意义重算）
     const tw = 64;
     const th = 36;
     if (!thumbCanvasRef.current) {
@@ -520,7 +560,15 @@ function VisionPanel({ active }: { active: boolean }) {
     }
     const tCtx = thumbCanvasRef.current.getContext("2d", { willReadFrequently: true });
     if (!tCtx) return;
-    tCtx.drawImage(source, 0, 0, tw, th);
+    if (crop) {
+      const sx = Math.max(0, Math.floor(w * crop.x));
+      const sy = Math.max(0, Math.floor(h * crop.y));
+      const sw = Math.max(16, Math.min(w - sx, Math.round(w * crop.w)));
+      const sh = Math.max(16, Math.min(h - sy, Math.round(h * crop.h)));
+      tCtx.drawImage(source, sx, sy, sw, sh, 0, 0, tw, th);
+    } else {
+      tCtx.drawImage(source, 0, 0, tw, th);
+    }
     const tData = tCtx.getImageData(0, 0, tw, th).data;
     const prevThumb = lastThumbRef.current;
     if (prevThumb && prevThumb.length === tData.length) {
@@ -531,11 +579,11 @@ function VisionPanel({ active }: { active: boolean }) {
           Math.abs(tData[i + 1] - prevThumb[i + 1]) +
           Math.abs(tData[i + 2] - prevThumb[i + 2]);
       }
-      if (diffSum / (tw * th * 3) < 2.5) return;
+      if (diffSum / (tw * th * 3) < 2.2) return;
     }
     lastThumbRef.current = new Uint8ClampedArray(tData);
 
-    // 第 2 层：画全帧到离屏 canvas，直接调用内存级棋盘识别
+    // 第 2 层：画全帧到离屏 canvas，执行棋盘像素识别（传入锁定框选区域）
     if (!shareCanvasRef.current) {
       shareCanvasRef.current = document.createElement("canvas");
     }
@@ -547,8 +595,11 @@ function VisionPanel({ active }: { active: boolean }) {
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
     ctx.drawImage(source, 0, 0, w, h);
-    const res = recognizeBoardFromImageData(ctx.getImageData(0, 0, w, h));
-    // 实时捕获模式下过滤无合法落点的误识别帧（如白屏/浅色网页/弹窗动画），保留上一轮有效推荐
+    const res = recognizeBoardFromImageData(ctx.getImageData(0, 0, w, h), {
+      boardRect: crop,
+    });
+    if (epoch !== captureEpochRef.current) return;
+    // 实时捕获模式下过滤无合法落点的误识别帧，保留上一轮有效推荐
     if (!res.found || !res.board || res.reason) return;
     if (res.confidence < 0.55) return;
 
@@ -558,141 +609,117 @@ function VisionPanel({ active }: { active: boolean }) {
     await applyVisionResultRef.current(res, seq, true, false, true);
   }, []);
 
-  const captureShareFrame = useCallback(async () => {
-    if (shareBusyRef.current) return;
-
-    // OBS WebSocket 直连截图
-    const obsScene = activeObsSceneRef.current;
-    const obsClient = obsClientRef.current;
-    if (obsScene && obsClient) {
-      if (!obsClient.isOpen) {
-        stopShare(true);
-        setObsConnected(false);
-        setStatusMsg("OBS WebSocket 已断开");
-        toast("OBS WebSocket 已断开", "err");
-        return;
-      }
-      shareBusyRef.current = true;
+  /**
+   * 链式单帧捕获调度（对齐抓鬼 captureEpoch + setTimeout 模式），杜绝并发积压与旧源回写。
+   */
+  const captureOneFrame = useCallback(
+    async function capture(epoch: number) {
+      if (epoch !== captureEpochRef.current || !sharingRef.current) return;
+      let customScheduled = false;
       try {
-        const dataUrl = await obsClient.getSourceScreenshot(obsScene);
-        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = () => reject(new Error("OBS 画面解码失败"));
-          el.src = dataUrl;
-        });
-        await checkAndRecognizeCanvas(img, img.naturalWidth, img.naturalHeight);
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        if (/已断开|已关闭/.test(msg)) {
-          stopShare(true);
-          setObsConnected(false);
-          setStatusMsg(msg);
-          toast(msg, "err");
+        // OBS WebSocket 直连截图（含自动退避重连）
+        const obsTarget = activeObsTargetRef.current;
+        const obsClient = obsClientRef.current;
+        if (obsTarget && obsClient) {
+          if (!obsClient.isOpen) {
+            const attempt = obsReconnectAttemptsRef.current + 1;
+            if (attempt <= OBS_RECONNECT_DELAYS_MS.length) {
+              obsReconnectAttemptsRef.current = attempt;
+              setObsConnected(false);
+              setStatusMsg(`OBS 连接断开，正在第 ${attempt}/${OBS_RECONNECT_DELAYS_MS.length} 次重连…`);
+              const cfg = loadObsConfig();
+              try {
+                const nextClient = await ObsWsClient.connect(cfg.url, cfg.password, 3500);
+                if (epoch !== captureEpochRef.current) {
+                  nextClient.close();
+                  return;
+                }
+                obsClientRef.current = nextClient;
+                obsReconnectAttemptsRef.current = 0;
+                setObsConnected(true);
+                setStatusMsg(`OBS 已重连：${obsTarget}`);
+              } catch {
+                if (epoch === captureEpochRef.current) {
+                  customScheduled = true;
+                  shareTimerRef.current = window.setTimeout(
+                    () => void capture(epoch),
+                    OBS_RECONNECT_DELAYS_MS[attempt - 1],
+                  );
+                }
+                return;
+              }
+            } else {
+              obsReconnectAttemptsRef.current = 0;
+              stopShare(true);
+              setObsConnected(false);
+              setStatusMsg("OBS WebSocket 重连失败，请检查 OBS 后重新连接");
+              toast("OBS WebSocket 已断开", "err");
+              return;
+            }
+          } else {
+            obsReconnectAttemptsRef.current = 0;
+          }
+          const activeClient = obsClientRef.current;
+          if (!activeClient?.isOpen) return;
+          const dataUrl = await activeClient.getSourceScreenshot(obsTarget);
+          if (epoch !== captureEpochRef.current) return;
+          lastFullFrameRef.current = dataUrl;
+          const img = await loadImageElement(dataUrl);
+          if (epoch !== captureEpochRef.current) return;
+          await checkAndRecognizeCanvas(img, img.naturalWidth, img.naturalHeight, epoch);
+          return;
         }
-      } finally {
-        shareBusyRef.current = false;
-      }
-      return;
-    }
 
-    // 桌面端原生抓屏
-    const nativeSource = activeSourceRef.current;
-    if (nativeSource && cixin.available) {
-      shareBusyRef.current = true;
-      try {
-        const frame = await cixin.captureFrame(nativeSource.id);
-        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = () => reject(new Error("画面解码失败"));
-          el.src = `data:${frame.mime};base64,${frame.dataBase64}`;
-        });
-        await checkAndRecognizeCanvas(img, img.naturalWidth, img.naturalHeight);
+        // 桌面端原生抓屏
+        const nativeSource = activeSourceRef.current;
+        if (nativeSource && cixin.available) {
+          const frame = await cixin.captureFrame(nativeSource.id);
+          if (epoch !== captureEpochRef.current) return;
+          const dataUrl = `data:${frame.mime};base64,${frame.dataBase64}`;
+          lastFullFrameRef.current = dataUrl;
+          const img = await loadImageElement(dataUrl);
+          if (epoch !== captureEpochRef.current) return;
+          await checkAndRecognizeCanvas(img, img.naturalWidth, img.naturalHeight, epoch);
+        }
       } catch (e) {
+        if (epoch !== captureEpochRef.current) return;
         const msg = e instanceof Error ? e.message : String(e);
         if (/已关闭|已断开|已最小化/.test(msg)) {
           stopShare(true);
           setStatusMsg(msg);
           toast(msg, "err");
+          customScheduled = true;
         }
       } finally {
-        shareBusyRef.current = false;
+        if (epoch === captureEpochRef.current && sharingRef.current && !customScheduled) {
+          shareTimerRef.current = window.setTimeout(() => void capture(epoch), 750);
+        }
       }
-      return;
-    }
+    },
+    [checkAndRecognizeCanvas, stopShare, toast],
+  );
 
-    // 虚拟摄像头 / 浏览器共享流
-    const video = shareVideoRef.current;
-    if (!video || video.readyState < 2) return;
-    shareBusyRef.current = true;
-    try {
-      await checkAndRecognizeCanvas(video, video.videoWidth, video.videoHeight);
-    } finally {
-      shareBusyRef.current = false;
-    }
-  }, [checkAndRecognizeCanvas, stopShare, toast]);
-
-  const refreshCameraSources = useCallback(async () => {
-    if (!navigator.mediaDevices?.enumerateDevices) {
-      toast("当前环境不支持枚举摄像头设备", "err");
-      return;
-    }
-    setPickerLoading(true);
-    try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const videos = devices
-        .filter((d) => d.kind === "videoinput")
-        .map((d, idx) => ({
-          deviceId: d.deviceId,
-          label: d.label || `视频设备 ${idx + 1}`,
-        }))
-        .sort((a, b) => {
-          const aObs = /obs|virtual|虚拟/i.test(a.label) ? 0 : 1;
-          const bObs = /obs|virtual|虚拟/i.test(b.label) ? 0 : 1;
-          return aObs - bObs;
-        });
-      setPickerCameras(videos);
-      setPickerSelectedId((prev) => {
-        if (prev && videos.some((v) => v.deviceId === prev)) return prev;
-        return videos[0]?.deviceId ?? "";
-      });
-    } catch (e) {
-      toast(e instanceof Error ? e.message : "读取摄像头列表失败", "err");
-    } finally {
-      setPickerLoading(false);
-    }
-  }, [toast]);
-
-  const refreshObsScenes = useCallback(async () => {
+  const refreshObsTargets = useCallback(async () => {
     const client = obsClientRef.current;
     if (!client || !client.isOpen) return;
     setPickerLoading(true);
     try {
-      const scenes = await client.listScenesWithThumbs();
-      setPickerObsScenes(scenes);
+      const targets = await client.listCaptureTargetsWithThumbs();
+      setPickerObsTargets(targets);
       setPickerSelectedId((prev) => {
-        if (prev && scenes.some((s) => s.name === prev)) return prev;
-        return scenes[0]?.name ?? "";
+        if (prev && targets.some((t) => `${t.kind}:${t.name}` === prev)) return prev;
+        return targets[0] ? `${targets[0].kind}:${targets[0].name}` : "";
       });
     } catch (e) {
-      toast(e instanceof Error ? e.message : "获取 OBS 场景列表失败", "err");
+      toast(e instanceof Error ? e.message : "获取 OBS 采集源失败", "err");
     } finally {
       setPickerLoading(false);
     }
   }, [toast]);
 
   async function handleConnectObs() {
-    if (obsConnected && obsClientRef.current) {
-      if (activeObsSceneRef.current) {
-        stopShare(true);
-        activeObsSceneRef.current = null;
-      }
-      obsClientRef.current.close();
-      obsClientRef.current = null;
-      setObsConnected(false);
-      setPickerObsScenes([]);
-      toast("已断开 OBS 连接");
+    if (obsConnected && obsClientRef.current?.isOpen) {
+      await refreshObsTargets();
       return;
     }
     saveObsConfig(obsConfig);
@@ -702,25 +729,36 @@ function VisionPanel({ active }: { active: boolean }) {
       const client = await ObsWsClient.connect(obsConfig.url, obsConfig.password);
       obsClientRef.current = client;
       setObsConnected(true);
-      toast("已连接 OBS WebSocket");
-      const scenes = await client.listScenesWithThumbs();
-      setPickerObsScenes(scenes);
-      if (scenes[0]) setPickerSelectedId(scenes[0].name);
+      const targets = await client.listCaptureTargetsWithThumbs();
+      setPickerObsTargets(targets);
+      if (targets[0]) setPickerSelectedId(`${targets[0].kind}:${targets[0].name}`);
+      const inputCount = targets.filter((t) => t.kind === "input").length;
+      const sceneCount = targets.filter((t) => t.kind === "scene").length;
+      toast(`已连接 OBS（发现 ${inputCount} 个采集源，${sceneCount} 个场景）`);
     } catch (e) {
-      toast(e instanceof Error ? e.message : "连接 OBS 失败", "err");
       setObsConnected(false);
+      toast(e instanceof Error ? e.message : "连接 OBS 失败", "err");
     } finally {
       setObsConnecting(false);
     }
   }
 
-  const refreshCaptureSources = useCallback(async () => {
-    if (pickerKind === "camera") {
-      await refreshCameraSources();
-      return;
+  function handleDisconnectObs() {
+    if (activeObsTargetRef.current) {
+      stopShare(true);
+      activeObsTargetRef.current = null;
     }
+    obsClientRef.current?.close();
+    obsClientRef.current = null;
+    setObsConnected(false);
+    setPickerObsTargets([]);
+    setPickerSelectedId("");
+    toast("已断开 OBS 连接");
+  }
+
+  const refreshCaptureSources = useCallback(async () => {
     if (pickerKind === "obs") {
-      await refreshObsScenes();
+      await refreshObsTargets();
       return;
     }
     if (!cixin.available) return;
@@ -738,149 +776,78 @@ function VisionPanel({ active }: { active: boolean }) {
     } finally {
       setPickerLoading(false);
     }
-  }, [pickerKind, refreshCameraSources, refreshObsScenes, toast]);
+  }, [pickerKind, refreshObsTargets, toast]);
+
+  const applySourceKey = useCallback((nextKey: string) => {
+    sourceKeyRef.current = nextKey;
+    setSourceKey(nextKey);
+    const saved = loadBoardCropRect(nextKey);
+    boardCropRef.current = saved;
+    setBoardCrop(saved);
+  }, []);
 
   const startNativeCapture = useCallback(
-    async (source: CixinCaptureSource) => {
-      if (watching && cixin.available && getWatcherOwner() === "cixin") {
-        await cixin.stopWatch();
-        releaseWatcher("cixin");
-        setWatching(false);
-      }
+    (source: CixinCaptureSource) => {
       stopShare(true);
-      activeObsSceneRef.current = null;
-      activeCameraRef.current = null;
+      activeObsTargetRef.current = null;
       activeSourceRef.current = source;
+      const nextKey = source.kind === "screen" ? `screen:${source.title}` : `win:${source.title}`;
+      applySourceKey(nextKey);
       lastThumbRef.current = null;
+      sharingRef.current = true;
       setShareLabel(source.title);
       setSharing(true);
       setInputMode("share");
       setStatusMsg(`实时识别中 · ${source.title}`);
-      toast(watching ? `已开始识别「${source.title}」（已暂停目录监听）` : `已开始识别「${source.title}」`);
-      void captureShareFrame();
-      shareTimerRef.current = window.setInterval(() => {
-        void captureShareFrame();
-      }, 900);
+      toast(`已开始识别「${source.title}」`);
+      const epoch = captureEpochRef.current;
+      void captureOneFrame(epoch);
     },
-    [captureShareFrame, stopShare, toast, watching],
-  );
-
-  const startCameraCapture = useCallback(
-    async (cam: CameraSourceItem) => {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        toast("当前环境不支持读取虚拟摄像头", "err");
-        return;
-      }
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            deviceId: cam.deviceId ? { exact: cam.deviceId } : undefined,
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
-        });
-        const [track] = stream.getVideoTracks();
-        if (!track) {
-          for (const t of stream.getTracks()) t.stop();
-          toast("未获取到摄像头视频流", "err");
-          return;
-        }
-        if (watching && cixin.available) {
-          await cixin.stopWatch();
-          setWatching(false);
-        }
-        stopShare(true);
-        activeObsSceneRef.current = null;
-        activeSourceRef.current = null;
-        activeCameraRef.current = cam;
-        shareStreamRef.current = stream;
-        lastThumbRef.current = null;
-        track.addEventListener("ended", () => stopShare(false));
-
-        const video = shareVideoRef.current ?? document.createElement("video");
-        video.muted = true;
-        video.playsInline = true;
-        video.srcObject = stream;
-        shareVideoRef.current = video;
-        await video.play();
-
-        const label = cam.label || track.label || "虚拟摄像头";
-        activeCameraRef.current = { deviceId: cam.deviceId, label };
-        setShareLabel(label);
-        setSharing(true);
-        setInputMode("share");
-        setStatusMsg(`实时识别中 · ${label}`);
-        toast(`已接入「${label}」`);
-        void captureShareFrame();
-        shareTimerRef.current = window.setInterval(() => {
-          void captureShareFrame();
-        }, 900);
-      } catch (e) {
-        toast(`打开虚拟摄像头失败：${e instanceof Error ? e.message : String(e)}`, "err");
-      }
-    },
-    [captureShareFrame, stopShare, toast, watching],
+    [applySourceKey, captureOneFrame, stopShare, toast],
   );
 
   const startObsCapture = useCallback(
-    async (sceneName: string) => {
+    (targetName: string, kind: "input" | "scene") => {
       if (!obsClientRef.current?.isOpen) {
         toast("OBS WebSocket 未连接", "err");
         return;
       }
-      if (watching && cixin.available && getWatcherOwner() === "cixin") {
-        await cixin.stopWatch();
-        releaseWatcher("cixin");
-        setWatching(false);
-      }
       stopShare(true);
       activeSourceRef.current = null;
-      activeCameraRef.current = null;
-      activeObsSceneRef.current = sceneName;
+      activeObsTargetRef.current = targetName;
+      applySourceKey(`obs:${kind}:${targetName}`);
       lastThumbRef.current = null;
-      setShareLabel(`OBS: ${sceneName}`);
+      sharingRef.current = true;
+      setShareLabel(`OBS: ${targetName}`);
       setSharing(true);
       setInputMode("share");
-      setStatusMsg(`OBS 直连识别中 · ${sceneName}`);
-      toast(`已连接 OBS 场景「${sceneName}」`);
-      void captureShareFrame();
-      shareTimerRef.current = window.setInterval(() => {
-        void captureShareFrame();
-      }, 900);
+      setStatusMsg(`OBS 直连识别中 · ${targetName}`);
+      toast(`已连接 OBS ${kind === "input" ? "采集源" : "场景"}「${targetName}」`);
+      const epoch = captureEpochRef.current;
+      void captureOneFrame(epoch);
     },
-    [captureShareFrame, stopShare, toast, watching],
+    [applySourceKey, captureOneFrame, stopShare, toast],
   );
 
-  async function handleOpenPicker() {
+  function handleOpenPicker() {
     setPickerOpen(true);
     if (!cixin.available && (pickerKind === "window" || pickerKind === "screen")) {
-      setPickerKind("camera");
-      await refreshCameraSources();
+      setPickerKind("obs");
+      void refreshObsTargets();
       return;
     }
     void refreshCaptureSources();
   }
 
-  async function handleConfirmPicker() {
-    if (pickerKind === "camera") {
-      const cam = pickerCameras.find((c) => c.deviceId === pickerSelectedId);
-      if (!cam) {
-        toast("请先选择一个虚拟摄像头或视频设备", "err");
-        return;
-      }
-      setPickerOpen(false);
-      await startCameraCapture(cam);
-      return;
-    }
+  function handleConfirmPicker() {
     if (pickerKind === "obs") {
-      const scene = pickerObsScenes.find((s) => s.name === pickerSelectedId);
-      if (!scene) {
-        toast("请先连接 OBS 并选择一个场景", "err");
+      const target = pickerObsTargets.find((t) => `${t.kind}:${t.name}` === pickerSelectedId);
+      if (!target) {
+        toast("请先连接 OBS 并选择一个采集源或场景", "err");
         return;
       }
       setPickerOpen(false);
-      await startObsCapture(scene.name);
+      startObsCapture(target.name, target.kind);
       return;
     }
     const chosen = pickerSources.find((s) => s.id === pickerSelectedId);
@@ -889,8 +856,102 @@ function VisionPanel({ active }: { active: boolean }) {
       return;
     }
     setPickerOpen(false);
-    await startNativeCapture(chosen);
+    startNativeCapture(chosen);
   }
+
+  // 打开框选棋盘弹窗（对齐抓鬼：金色虚线回显上次区域，重新拖拽替换，点保存生效）
+  const openBoxSelector = useCallback(() => {
+    const snap = lastFullFrameRef.current;
+    if (!snap) {
+      toast("请先开启实时识别或 Ctrl+V 粘贴一帧游戏画面，再框选棋盘", "err");
+      return;
+    }
+    setBoxSnapshot(snap);
+    setDragRect(null);
+    setDragStart(null);
+    setBoxCropPreview(null);
+    setBoxTestResult(null);
+    setBoxSelectOpen(true);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!boxSelectOpen || !boxSnapshot || dragStart || !dragRect || !isValidBoardCropRect(dragRect)) {
+      if (!dragStart && !dragRect) setBoxCropPreview(null);
+      return;
+    }
+    const img = boxImgRef.current;
+    if (!img || !img.complete || img.naturalWidth === 0) return;
+    const sx = Math.max(0, Math.floor(img.naturalWidth * dragRect.x));
+    const sy = Math.max(0, Math.floor(img.naturalHeight * dragRect.y));
+    const sw = Math.max(24, Math.min(img.naturalWidth - sx, Math.floor(img.naturalWidth * dragRect.w)));
+    const sh = Math.max(24, Math.min(img.naturalHeight - sy, Math.floor(img.naturalHeight * dragRect.h)));
+    const canvas = document.createElement("canvas");
+    canvas.width = sw;
+    canvas.height = sh;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+    setBoxCropPreview(canvas.toDataURL("image/png"));
+    setBoxTestResult(null);
+  }, [boxSelectOpen, boxSnapshot, dragRect, dragStart]);
+
+  const handleTestBoxCrop = useCallback(async () => {
+    if (!boxSnapshot || !dragRect || !isValidBoardCropRect(dragRect)) return;
+    setBoxTestResult({ busy: true });
+    try {
+      const res = await recognizeBoardFromSource(boxSnapshot, { boardRect: dragRect });
+      if (!res.found || !res.board) {
+        setBoxTestResult({
+          busy: false,
+          ok: false,
+          error: res.reason ?? "未在框选区域内检测到 8×8 善恶棋盘",
+        });
+        return;
+      }
+      const eng = recommendMoves(res.board, strategy, prefs, currentLocation);
+      const top = eng.recommendations[0];
+      const topText = top ? ` · Top1 ${top.label} ${top.scene}(${top.x},${top.y})` : "";
+      setBoxTestResult({
+        busy: false,
+        ok: true,
+        summary: `白 ${eng.counts.white} : 黑 ${eng.counts.black}${topText}`,
+      });
+    } catch (e) {
+      setBoxTestResult({
+        busy: false,
+        ok: false,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }, [boxSnapshot, currentLocation, dragRect, prefs, strategy]);
+
+  const handleSaveBoxCrop = useCallback(() => {
+    if (!dragRect || !isValidBoardCropRect(dragRect)) return;
+    saveBoardCropRect(sourceKeyRef.current, dragRect);
+    boardCropRef.current = dragRect;
+    setBoardCrop(dragRect);
+    lastThumbRef.current = null;
+    setBoxSelectOpen(false);
+    setBoxSnapshot(null);
+    toast("已保存并锁定棋盘区域");
+    if (lastFullFrameRef.current) {
+      void processImageSource(lastFullFrameRef.current, false, true);
+    }
+  }, [dragRect, processImageSource, toast]);
+
+  const handleClearBoxCrop = useCallback(() => {
+    removeBoardCropRect(sourceKeyRef.current);
+    boardCropRef.current = null;
+    setBoardCrop(null);
+    lastThumbRef.current = null;
+    setDragRect(null);
+    setBoxCropPreview(null);
+    setBoxTestResult(null);
+    toast("已清除棋盘框选，恢复全图自动定位");
+    if (lastFullFrameRef.current) {
+      void processImageSource(lastFullFrameRef.current, true, true);
+    }
+  }, [processImageSource, toast]);
 
   useEffect(() => {
     if (!active) return;
@@ -913,161 +974,45 @@ function VisionPanel({ active }: { active: boolean }) {
   }, [active, processImageSource]);
 
   useEffect(() => {
-    const onOwner = (ev: Event) => {
-      const owner = (ev as CustomEvent<WatcherOwner>).detail;
-      if (owner !== "cixin" && watchingRef.current) {
-        setWatching(false);
-        setStatusMsg("目录监听已切换至抓鬼助手");
-      }
-    };
-    window.addEventListener(WATCHER_OWNER_EV, onOwner);
-    return () => window.removeEventListener(WATCHER_OWNER_EV, onOwner);
-  }, []);
-
-  useEffect(() => {
     if (!cixin.available) return;
-    const un1 = listen<CixinWatcherImage>(CIXIN_EV.watcherImage, (ev) => {
-      if (!watchingRef.current || getWatcherOwner() !== "cixin") return;
-      const dataUrl = `data:${ev.payload.mime};base64,${ev.payload.dataBase64}`;
-      void processImageSource(dataUrl, true);
-    });
-    const un2 = listen<StrategyMode>(CIXIN_EV.setStrategy, (ev) => {
+    const un1 = listen<StrategyMode>(CIXIN_EV.setStrategy, (ev) => {
       setStrategy(ev.payload);
     });
-    const un3 = listen(CIXIN_EV.overlayReady, () => {
-      pushOverlay(boardState, strategy, prefs, watching, sharing, currentLocation, statusMsg);
+    const un2 = listen(CIXIN_EV.overlayReady, () => {
+      pushOverlay(boardState, strategy, prefs, sharing, currentLocation, statusMsg);
     });
-    const un4 = listen(CIXIN_EV.toggleCapture, () => {
-      if (sharing) {
+    const un3 = listen(CIXIN_EV.toggleCapture, () => {
+      if (sharingRef.current) {
         stopShare(false);
-      } else if (watching) {
-        if (getWatcherOwner() === "cixin") {
-          void cixin.stopWatch();
-          releaseWatcher("cixin");
-        }
-        setWatching(false);
-        setStatusMsg("已暂停目录监听");
-      } else if (activeObsSceneRef.current && obsClientRef.current?.isOpen) {
-        void startObsCapture(activeObsSceneRef.current);
-      } else if (activeCameraRef.current) {
-        void startCameraCapture(activeCameraRef.current);
+      } else if (activeObsTargetRef.current && obsClientRef.current?.isOpen) {
+        const kind = sourceKeyRef.current.startsWith("obs:scene:") ? "scene" : "input";
+        startObsCapture(activeObsTargetRef.current, kind);
       } else if (activeSourceRef.current && cixin.available) {
-        void startNativeCapture(activeSourceRef.current);
-      } else if (dirs.length > 0 && cixin.available) {
-        void handleToggleWatch();
+        startNativeCapture(activeSourceRef.current);
       }
     });
     return () => {
       void un1.then((fn) => fn());
       void un2.then((fn) => fn());
       void un3.then((fn) => fn());
-      void un4.then((fn) => fn());
     };
   }, [
     boardState,
     currentLocation,
-    dirs.length,
     prefs,
-    processImageSource,
     pushOverlay,
-    sharing,
-    startCameraCapture,
     startNativeCapture,
     startObsCapture,
     statusMsg,
     stopShare,
     strategy,
-    watching,
+    sharing,
   ]);
-
-  async function resolveCurrentDirs(): Promise<string[]> {
-    if (dirs.length === 0) {
-      throw new Error("请先点击「选择目录」指定梦幻截图目录（screen\\jd 或 screen\\wm）");
-    }
-    const resolved: string[] = [];
-    for (const p of dirs) {
-      const list = await cixin.resolveDirs(p);
-      for (const item of list) {
-        if (!resolved.includes(item)) resolved.push(item);
-      }
-    }
-    return resolved;
-  }
-
-  async function handlePickDir() {
-    try {
-      const picked = await cixin.pickDir();
-      if (!picked) return;
-      const resolved = await cixin.resolveDirs(picked);
-      setDirs(resolved);
-      saveCixinDirs(resolved);
-      if (sharing) {
-        stopShare(true);
-      }
-      const activeDirs = await cixin.startWatch(resolved);
-      claimWatcher("cixin");
-      setDirs(activeDirs);
-      saveCixinDirs(activeDirs);
-      setWatching(true);
-      setInputMode("watch");
-      setStatusMsg(`正在只读监听 ${shortDirLabel(activeDirs)}`);
-      toast(`已定位并开始监听：${shortDirLabel(activeDirs)}`);
-    } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), "err");
-    }
-  }
-
-  async function handleToggleWatch() {
-    if (!cixin.available) {
-      toast("目录监听仅桌面版可用，浏览器预览请直接 Ctrl+V 粘贴截图", "err");
-      return;
-    }
-    if (watching) {
-      if (getWatcherOwner() === "cixin") {
-        await cixin.stopWatch();
-        releaseWatcher("cixin");
-      }
-      setWatching(false);
-      setStatusMsg("已暂停目录监听");
-      return;
-    }
-    try {
-      const resolved = await resolveCurrentDirs();
-      const activeDirs = await cixin.startWatch(resolved);
-      claimWatcher("cixin");
-      if (sharing) {
-        stopShare(true);
-      }
-      setDirs(activeDirs);
-      saveCixinDirs(activeDirs);
-      setWatching(true);
-      setStatusMsg(`正在只读监听 ${shortDirLabel(activeDirs)}`);
-      toast(sharing ? "已开启截图目录监听（已自动停止实时共享）" : "已开启截图目录监听");
-    } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), "err");
-    }
-  }
-
-  async function handleReadLatest() {
-    if (!cixin.available) {
-      toast("读取目录最新图片仅桌面版可用，浏览器预览请按 Ctrl+V 粘贴截图", "err");
-      return;
-    }
-    try {
-      const resolved = await resolveCurrentDirs();
-      saveCixinDirs(resolved);
-      const latest = await cixin.readLatest(resolved);
-      const dataUrl = `data:${latest.mime};base64,${latest.dataBase64}`;
-      await processImageSource(dataUrl, false, true);
-    } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), "err");
-    }
-  }
 
   async function handleOpenOverlay() {
     try {
       await cixin.openOverlay(loadSavedOverlaySize());
-      pushOverlay(boardState, strategy, prefs, watching, sharing, currentLocation, statusMsg);
+      pushOverlay(boardState, strategy, prefs, sharing, currentLocation, statusMsg);
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "err");
     }
@@ -1187,7 +1132,7 @@ function VisionPanel({ active }: { active: boolean }) {
                     <span className="cixin-watch-dot on" />
                     <span className="cixin-status-chip-text">{shareLabel || "实时识别中"}</span>
                   </span>
-                  <button type="button" className="btn small" onClick={() => void handleOpenPicker()}>
+                  <button type="button" className="btn small" onClick={handleOpenPicker}>
                     切换画面
                   </button>
                   <button type="button" className="btn small primary" onClick={() => stopShare(false)}>
@@ -1196,46 +1141,10 @@ function VisionPanel({ active }: { active: boolean }) {
                 </>
               ) : (
                 <>
-                  <button type="button" className="btn small primary" onClick={() => void handleOpenPicker()}>
+                  <button type="button" className="btn small primary" onClick={handleOpenPicker}>
                     选择画面并开始
                   </button>
-                  <span className="muted small">支持选游戏窗口或整个屏幕，无原生共享条</span>
-                </>
-              ))}
-
-            {inputMode === "watch" &&
-              (dirs.length === 0 ? (
-                <>
-                  <button type="button" className="btn small primary" onClick={() => void handlePickDir()}>
-                    选择目录
-                  </button>
-                  <span className="muted small">指定截图目录（screen\jd 或 screen\wm）</span>
-                </>
-              ) : (
-                <>
-                  <span
-                    className={watching ? "cixin-status-chip on" : "cixin-status-chip"}
-                    title={dirs.join("\n")}
-                  >
-                    <span className={watching ? "cixin-watch-dot on" : "cixin-watch-dot"} />
-                    <span className="cixin-status-chip-text">
-                      {watching ? "监听中：" : "已选："}
-                      {shortDirLabel(dirs)}
-                    </span>
-                  </span>
-                  <button type="button" className="btn small" onClick={() => void handleReadLatest()}>
-                    重算最新
-                  </button>
-                  <button type="button" className="btn small" onClick={() => void handlePickDir()}>
-                    换目录
-                  </button>
-                  <button
-                    type="button"
-                    className={watching ? "btn small primary" : "btn small"}
-                    onClick={() => void handleToggleWatch()}
-                  >
-                    {watching ? "停止" : "开始监听"}
-                  </button>
+                  <span className="muted small">支持窗口、屏幕与 OBS 直连</span>
                 </>
               ))}
 
@@ -1247,6 +1156,19 @@ function VisionPanel({ active }: { active: boolean }) {
                 <span className="muted small">或直接将图片拖入下方棋盘区域</span>
               </>
             )}
+
+            <button
+              type="button"
+              className={boardCrop ? "btn small" : "btn small"}
+              onClick={openBoxSelector}
+              title={
+                lastFullFrameRef.current
+                  ? "拖拽框选 8×8 善恶棋盘区域（按画面源自动记忆并锁定）"
+                  : "请先开启实时识别或 Ctrl+V 粘贴一帧画面"
+              }
+            >
+              {boardCrop ? "已框选棋盘" : "框选棋盘"}
+            </button>
           </div>
 
           <button type="button" className="btn small cixin-overlay-btn" onClick={() => void handleOpenOverlay()}>
@@ -1363,13 +1285,13 @@ function VisionPanel({ active }: { active: boolean }) {
         </div>
 
         <div className="cixin-safety-note">
-          安全提示：仅作纯视觉参考（退出慈心工具即自动停止捕获与监听），请保持全程真人手动点击与跑图，切勿搭配连点器、鼠标宏或同步器使用。
+          安全提示：仅作纯视觉参考（退出慈心工具即自动停止捕获），请保持全程真人手动点击与跑图，切勿搭配连点器、鼠标宏或同步器使用。
         </div>
       </section>
 
       {pickerOpen && (
         <Modal
-          title="选择要识别的画面"
+          title="选择要识别的画面（窗口 / 屏幕 / OBS 直连）"
           width={680}
           onClose={() => setPickerOpen(false)}
           footer={
@@ -1381,7 +1303,7 @@ function VisionPanel({ active }: { active: boolean }) {
                 type="button"
                 className="btn primary"
                 disabled={!pickerSelectedId}
-                onClick={() => void handleConfirmPicker()}
+                onClick={handleConfirmPicker}
               >
                 开始实时识别
               </button>
@@ -1396,10 +1318,8 @@ function VisionPanel({ active }: { active: boolean }) {
               onChange={(k) => {
                 setPickerKind(k);
                 setPickerSelectedId("");
-                if (k === "camera") {
-                  void refreshCameraSources();
-                } else if (k === "obs") {
-                  void refreshObsScenes();
+                if (k === "obs") {
+                  void refreshObsTargets();
                 } else {
                   const first = pickerSources.find((s) => s.kind === k);
                   if (first) setPickerSelectedId(first.id);
@@ -1431,23 +1351,28 @@ function VisionPanel({ active }: { active: boolean }) {
                 className="input cixin-obs-pwd"
                 value={obsConfig.password}
                 onChange={(e) => setObsConfig((c) => ({ ...c, password: e.target.value }))}
-                placeholder="密码（可选）"
+                placeholder="WebSocket 密码（可选）"
                 disabled={obsConnected}
               />
               <button
                 type="button"
-                className={obsConnected ? "btn small" : "btn small primary"}
+                className="btn small primary"
                 disabled={obsConnecting}
                 onClick={() => void handleConnectObs()}
               >
-                {obsConnecting ? "连接中..." : obsConnected ? "断开" : "连接 OBS"}
+                {obsConnecting ? "连接中..." : obsConnected ? "刷新采集源" : "连接 OBS"}
               </button>
+              {obsConnected && (
+                <button type="button" className="btn small" onClick={handleDisconnectObs}>
+                  断开
+                </button>
+              )}
             </div>
           )}
 
-          <div className="cixin-picker-grid">
-            {(pickerKind === "window" || pickerKind === "screen") &&
-              pickerSources
+          {(pickerKind === "window" || pickerKind === "screen") && (
+            <div className="cixin-picker-grid">
+              {pickerSources
                 .filter((s) => s.kind === pickerKind)
                 .map((src) => (
                   <button
@@ -1460,7 +1385,7 @@ function VisionPanel({ active }: { active: boolean }) {
                     onDoubleClick={() => {
                       setPickerSelectedId(src.id);
                       setPickerOpen(false);
-                      void startNativeCapture(src);
+                      startNativeCapture(src);
                     }}
                   >
                     <div className="cixin-picker-thumb">
@@ -1479,98 +1404,268 @@ function VisionPanel({ active }: { active: boolean }) {
                   </button>
                 ))}
 
-            {pickerKind === "camera" &&
-              pickerCameras.map((cam) => (
-                <button
-                  key={cam.deviceId || cam.label}
-                  type="button"
-                  className={
-                    pickerSelectedId === cam.deviceId
-                      ? "cixin-picker-card active"
-                      : "cixin-picker-card"
-                  }
-                  onClick={() => setPickerSelectedId(cam.deviceId)}
-                  onDoubleClick={() => {
-                    setPickerSelectedId(cam.deviceId);
-                    setPickerOpen(false);
-                    void startCameraCapture(cam);
-                  }}
-                >
-                  <div className="cixin-picker-thumb">
-                    <span className="muted small">
-                      {/obs|virtual|虚拟/i.test(cam.label) ? "OBS 虚拟画面" : "视频设备"}
-                    </span>
+              {!pickerLoading &&
+                pickerSources.filter((s) => s.kind === pickerKind).length === 0 && (
+                  <div className="muted small cixin-picker-empty">
+                    {cixin.available
+                      ? `未找到可用的${pickerKind === "window" ? "窗口" : "屏幕"}，请确认目标窗口未最小化后点「刷新列表」。`
+                      : "窗口/屏幕原生捕获仅桌面版可用，浏览器预览请切换「OBS 直连」。"}
                   </div>
-                  <div className="cixin-picker-title" title={cam.label}>
-                    {cam.label}
-                  </div>
-                  <div className="cixin-picker-meta">低特征 · 零原生共享条</div>
-                </button>
-              ))}
+                )}
+            </div>
+          )}
 
-            {pickerKind === "obs" &&
-              pickerObsScenes.map((scene) => (
-                <button
-                  key={scene.name}
-                  type="button"
-                  className={
-                    pickerSelectedId === scene.name
-                      ? "cixin-picker-card active"
-                      : "cixin-picker-card"
-                  }
-                  onClick={() => setPickerSelectedId(scene.name)}
-                  onDoubleClick={() => {
-                    setPickerSelectedId(scene.name);
-                    setPickerOpen(false);
-                    void startObsCapture(scene.name);
-                  }}
-                >
-                  <div className="cixin-picker-thumb">
-                    {scene.thumbDataUrl ? (
-                      <img src={scene.thumbDataUrl} alt={scene.name} />
-                    ) : (
-                      <span className="muted small">无预览图</span>
-                    )}
+          {pickerKind === "obs" && (
+            <>
+              {pickerObsTargets.some((t) => t.kind === "input") && (
+                <>
+                  <div className="zg-picker-section-title">采集源（推荐，无黑边更快）</div>
+                  <div className="cixin-picker-grid">
+                    {pickerObsTargets
+                      .filter((t) => t.kind === "input")
+                      .map((item) => {
+                        const key = `input:${item.name}`;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            className={pickerSelectedId === key ? "cixin-picker-card active" : "cixin-picker-card"}
+                            onClick={() => setPickerSelectedId(key)}
+                            onDoubleClick={() => {
+                              setPickerSelectedId(key);
+                              setPickerOpen(false);
+                              startObsCapture(item.name, "input");
+                            }}
+                          >
+                            <div className="cixin-picker-thumb">
+                              {item.thumbDataUrl ? (
+                                <img src={item.thumbDataUrl} alt={item.name} />
+                              ) : (
+                                <span className="muted small">无预览图</span>
+                              )}
+                            </div>
+                            <div className="cixin-picker-title" title={item.name}>
+                              {item.inCurrentScene ? "● " : ""}
+                              {item.name}
+                            </div>
+                            <div className="cixin-picker-meta">
+                              {item.inputKindLabel || "采集源"}
+                            </div>
+                          </button>
+                        );
+                      })}
                   </div>
-                  <div className="cixin-picker-title" title={scene.name}>
-                    {scene.name}
-                  </div>
-                  <div className="cixin-picker-meta">
-                    {scene.isCurrent ? "当前场景" : "OBS 场景"}
-                  </div>
-                </button>
-              ))}
+                </>
+              )}
 
-            {!pickerLoading &&
-              (pickerKind === "window" || pickerKind === "screen") &&
-              pickerSources.filter((s) => s.kind === pickerKind).length === 0 && (
+              {pickerObsTargets.some((t) => t.kind === "scene") && (
+                <>
+                  <div className="zg-picker-section-title">场景</div>
+                  <div className="cixin-picker-grid">
+                    {pickerObsTargets
+                      .filter((t) => t.kind === "scene")
+                      .map((sc) => {
+                        const key = `scene:${sc.name}`;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            className={pickerSelectedId === key ? "cixin-picker-card active" : "cixin-picker-card"}
+                            onClick={() => setPickerSelectedId(key)}
+                            onDoubleClick={() => {
+                              setPickerSelectedId(key);
+                              setPickerOpen(false);
+                              startObsCapture(sc.name, "scene");
+                            }}
+                          >
+                            <div className="cixin-picker-thumb">
+                              {sc.thumbDataUrl ? (
+                                <img src={sc.thumbDataUrl} alt={sc.name} />
+                              ) : (
+                                <span className="muted small">无预览图</span>
+                              )}
+                            </div>
+                            <div className="cixin-picker-title" title={sc.name}>
+                              {sc.isCurrent ? "● " : ""}
+                              {sc.name}
+                            </div>
+                            <div className="cixin-picker-meta">
+                              {sc.isCurrent ? "当前场景" : "OBS 场景"}
+                            </div>
+                          </button>
+                        );
+                      })}
+                  </div>
+                </>
+              )}
+
+              {!pickerLoading && !obsConnected && (
                 <div className="muted small cixin-picker-empty">
-                  {cixin.available
-                    ? `未找到可用的${pickerKind === "window" ? "窗口" : "屏幕"}，请确认目标窗口未最小化后点「刷新列表」。`
-                    : "窗口/屏幕原生捕获仅桌面版可用，浏览器预览请切换「虚拟摄像头」或「OBS 直连」。"}
+                  请在 OBS 开启「工具 → WebSocket 服务器设置」（默认端口 4455），然后点击上方「连接 OBS」。
                 </div>
               )}
 
-            {!pickerLoading && pickerKind === "camera" && pickerCameras.length === 0 && (
-              <div className="muted small cixin-picker-empty">
-                未检测到虚拟摄像头。请在 OBS 中点击「启动虚拟摄像机」，再点「刷新列表」。
+              {!pickerLoading && obsConnected && pickerObsTargets.length === 0 && (
+                <div className="muted small cixin-picker-empty">
+                  已连接 OBS，但未读取到采集源或场景，请点击「刷新采集源」。
+                </div>
+              )}
+            </>
+          )}
+        </Modal>
+      )}
+
+      {boxSelectOpen && boxSnapshot && (
+        <Modal
+          title="拖拽框选善恶棋盘区域（按画面源记忆并锁定）"
+          width={720}
+          onClose={() => {
+            setBoxSelectOpen(false);
+            setBoxSnapshot(null);
+          }}
+        >
+          <div className="zg-diag-body">
+            <div className="muted small">
+              在下方游戏画面上按住鼠标左键拖出完整的 8×8 善恶棋盘矩形（可贴边框选）；点击「保存棋盘区域」后生效，关闭弹窗不会覆盖原框选。
+            </div>
+            <div
+              data-tauri-drag-region="false"
+              style={{ position: "relative", userSelect: "none", cursor: "crosshair", maxWidth: "100%", overflow: "hidden" }}
+              onMouseDown={(e) => {
+                const el = boxImgRef.current;
+                if (!el) return;
+                const r = el.getBoundingClientRect();
+                const x = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+                const y = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+                setDragStart({ x, y });
+                setDragRect({ x, y, w: 0, h: 0 });
+                setBoxCropPreview(null);
+                setBoxTestResult(null);
+              }}
+              onMouseMove={(e) => {
+                if (!dragStart) return;
+                const el = boxImgRef.current;
+                if (!el) return;
+                const r = el.getBoundingClientRect();
+                const cx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+                const cy = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+                setDragRect({
+                  x: Math.min(dragStart.x, cx),
+                  y: Math.min(dragStart.y, cy),
+                  w: Math.abs(cx - dragStart.x),
+                  h: Math.abs(cy - dragStart.y),
+                });
+              }}
+              onMouseUp={() => setDragStart(null)}
+              onMouseLeave={() => setDragStart(null)}
+            >
+              <img
+                ref={boxImgRef}
+                src={boxSnapshot}
+                alt="游戏画面"
+                draggable={false}
+                style={{ display: "block", width: "100%", height: "auto" }}
+              />
+              {boardCrop && !dragRect && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${boardCrop.x * 100}%`,
+                    top: `${boardCrop.y * 100}%`,
+                    width: `${boardCrop.w * 100}%`,
+                    height: `${boardCrop.h * 100}%`,
+                    border: "2px dashed var(--gold)",
+                    background: "color-mix(in srgb, var(--gold) 14%, transparent)",
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+              {dragRect && dragRect.w > 0.01 && dragRect.h > 0.01 && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${dragRect.x * 100}%`,
+                    top: `${dragRect.y * 100}%`,
+                    width: `${dragRect.w * 100}%`,
+                    height: `${dragRect.h * 100}%`,
+                    border: "2px solid var(--red)",
+                    background: "color-mix(in srgb, var(--red) 15%, transparent)",
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+            </div>
+
+            {boxCropPreview && (
+              <div className="card zg-panel" style={{ padding: 10 }}>
+                <div className="zg-panel-head" style={{ marginBottom: 6 }}>
+                  <span className="small">
+                    <b>裁剪预览</b>（保存后仅在此区域内识别棋盘，HUD 坐标仍从原图提取）
+                  </span>
+                  {dragRect && isValidBoardCropRect(dragRect) && (
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={boxTestResult?.busy}
+                      onClick={() => void handleTestBoxCrop()}
+                    >
+                      {boxTestResult?.busy ? "试识中…" : "试识此区域"}
+                    </button>
+                  )}
+                </div>
+                <img
+                  src={boxCropPreview}
+                  alt="棋盘裁剪预览"
+                  style={{ display: "block", maxWidth: "100%", maxHeight: 180, border: "1px solid var(--line)" }}
+                />
+                {boxTestResult && !boxTestResult.busy && (
+                  <div className="small" style={{ marginTop: 6 }}>
+                    {boxTestResult.ok ? (
+                      <span>
+                        识别成功：<b>{boxTestResult.summary}</b>
+                      </span>
+                    ) : (
+                      <span style={{ color: "var(--red-dark)" }}>
+                        未命中：{boxTestResult.error}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
-            {!pickerLoading && pickerKind === "obs" && !obsConnected && (
-              <div className="muted small cixin-picker-empty">
-                请在 OBS 开启「工具 → WebSocket 服务器设置」（默认端口 4455），然后点击上方「连接 OBS」。
+            <div className="zg-form-actions">
+              <span className="muted small">
+                {(() => {
+                  if (!dragRect) {
+                    return boardCrop ? "已用虚线标出上次框选区域，拖拽可重新框选" : "尚未框选";
+                  }
+                  if (isValidBoardCropRect(dragRect)) {
+                    return `X ${Math.round(dragRect.x * 100)}% · Y ${Math.round(dragRect.y * 100)}% · 宽 ${Math.round(dragRect.w * 100)}% · 高 ${Math.round(dragRect.h * 100)}%`;
+                  }
+                  return "框选范围过小（宽高均需 ≥ 12%）";
+                })()}
+              </span>
+              <div style={{ display: "flex", gap: 8 }}>
+                {boardCrop && (
+                  <button type="button" className="btn" onClick={handleClearBoxCrop}>
+                    清除框选
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={!dragRect || !isValidBoardCropRect(dragRect)}
+                  onClick={handleSaveBoxCrop}
+                >
+                  保存棋盘区域
+                </button>
               </div>
-            )}
-
-            {!pickerLoading && pickerKind === "obs" && obsConnected && pickerObsScenes.length === 0 && (
-              <div className="muted small cixin-picker-empty">
-                已连接 OBS，但未读取到场景，请点击「刷新列表」。
-              </div>
-            )}
+            </div>
           </div>
         </Modal>
       )}
+
 
       <div className="cixin-layout">
         <section className="card cixin-board-card" data-tauri-drag-region="false">
@@ -2268,14 +2363,10 @@ const TABS: [TabKey, string][] = [
 export function CixinTool() {
   const [tab, setTab] = useState<TabKey>("vision");
 
-  // 退出慈心渡鬼工具（组件卸载）时，仅在慈心自身持有 watcher 时才停止监听
+  // 退出慈心渡鬼工具（组件卸载）时关闭悬浮窗
   useEffect(() => {
     return () => {
       if (cixin.available) {
-        if (getWatcherOwner() === "cixin") {
-          void cixin.stopWatch();
-          releaseWatcher("cixin");
-        }
         void cixin.closeOverlay();
       }
     };

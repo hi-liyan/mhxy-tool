@@ -621,6 +621,6 @@ pub async fn cixin_capture_frame(source_id: String) -> Result<CaptureFrame, Stri
     #[cfg(not(target_os = "windows"))]
     {
         let _ = source_id;
-        Err("当前系统暂不支持原生抓屏，请改用目录监听或 Ctrl+V 粘贴".into())
+        Err("当前系统暂不支持原生抓屏，请改用 OBS 直连或 Ctrl+V 粘贴".into())
     }
 }

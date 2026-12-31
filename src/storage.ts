@@ -742,12 +742,6 @@ export const appUpdater = {
   },
 };
 
-export interface CixinWatcherImage {
-  path: string;
-  mime: string;
-  dataBase64: string;
-}
-
 export interface CixinCaptureSource {
   id: string;
   kind: "window" | "screen";
@@ -766,30 +760,6 @@ export interface CixinCaptureFrame {
 
 export const cixin = {
   available: inTauri,
-  pickDir: async (): Promise<string | null> => {
-    requireTauri("目录选择");
-    return invoke<string | null>("cixin_pick_dir");
-  },
-  resolveDirs: async (inputPath: string): Promise<string[]> => {
-    requireTauri("目录校验");
-    return invoke<string[]>("cixin_resolve_dirs", { inputPath });
-  },
-  startWatch: async (dirs: string[]): Promise<string[]> => {
-    requireTauri("目录监听");
-    return invoke<string[]>("cixin_watch_start", { dirs });
-  },
-  stopWatch: async (): Promise<void> => {
-    if (!inTauri) return;
-    return invoke<void>("cixin_watch_stop");
-  },
-  watchStatus: async (): Promise<{ running: boolean; dirs: string[] }> => {
-    if (!inTauri) return { running: false, dirs: [] };
-    return invoke<{ running: boolean; dirs: string[] }>("cixin_watch_status");
-  },
-  readLatest: async (dirs: string[]): Promise<CixinWatcherImage> => {
-    requireTauri("读取最新截图");
-    return invoke<CixinWatcherImage>("cixin_read_latest", { dirs });
-  },
   listCaptureSources: async (): Promise<CixinCaptureSource[]> => {
     requireTauri("画面列表");
     return invoke<CixinCaptureSource[]>("cixin_list_capture_sources");

@@ -228,7 +228,6 @@ pub fn run() {
 
     #[cfg(desktop)]
     let builder = builder
-        .manage(cixin_watcher::WatcherState::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::show_main_window(app);
         }))
@@ -342,12 +341,6 @@ pub fn run() {
             zhuagui::zhuagui_clear_samples,
             zhuagui::zhuagui_open_samples_dir,
             zhuagui::zhuagui_ai_calibrate,
-            cixin_watcher::cixin_pick_dir,
-            cixin_watcher::cixin_resolve_dirs,
-            cixin_watcher::cixin_watch_start,
-            cixin_watcher::cixin_watch_stop,
-            cixin_watcher::cixin_watch_status,
-            cixin_watcher::cixin_read_latest,
             cixin_watcher::cixin_ocr_hud,
             cixin_capture::cixin_list_capture_sources,
             cixin_capture::cixin_capture_frame,

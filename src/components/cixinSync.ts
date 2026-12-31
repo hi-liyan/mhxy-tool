@@ -7,53 +7,103 @@ export const CIXIN_EV = {
   setStrategy: "cixin-set-strategy",
   /** 悬浮小窗 → 主窗口：小窗挂载就绪，请求同步当前盘面 */
   overlayReady: "cixin-overlay-ready",
-  /** 悬浮小窗 → 主窗口：请求启停当前实时共享或目录监听 */
+  /** 悬浮小窗 → 主窗口：请求启停当前实时识别 */
   toggleCapture: "cixin-toggle-capture",
   /** 悬浮小窗 → 主窗口：请求关闭/停止 */
   overlayClosed: "cixin-overlay-closed",
-  /** Rust → 主窗口：目录监听捕获到新增截图 */
-  watcherImage: "cixin-watcher-image",
 } as const;
 
 export interface CixinOverlayPayload {
   board: BoardState;
   strategy: StrategyMode;
   prefs: CixinPrefs;
-  watching: boolean;
-  sharing?: boolean;
+  sharing: boolean;
   canToggleCapture?: boolean;
   result: EngineResult;
   statusText?: string;
   currentLocationName?: string;
 }
 
+/** 归一化棋盘框选区域（0~1 比例坐标） */
+export interface BoardCropRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 const PREFS_KEY = "xuanzhi-cixin-prefs";
-
-export type WatcherOwner = "cixin" | "zhuagui" | null;
-export const WATCHER_OWNER_EV = "xuanzhi-watcher-owner";
-let currentWatcherOwner: WatcherOwner = null;
-
-export function getWatcherOwner(): WatcherOwner {
-  return currentWatcherOwner;
-}
-
-export function claimWatcher(owner: Exclude<WatcherOwner, null>): void {
-  const prev = currentWatcherOwner;
-  currentWatcherOwner = owner;
-  if (prev !== owner && typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent<WatcherOwner>(WATCHER_OWNER_EV, { detail: owner }));
-  }
-}
-
-export function releaseWatcher(owner: Exclude<WatcherOwner, null>): void {
-  if (currentWatcherOwner !== owner) return;
-  currentWatcherOwner = null;
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent<WatcherOwner>(WATCHER_OWNER_EV, { detail: null }));
-  }
-}
-const DIRS_KEY = "xuanzhi-cixin-dirs";
+const BOARD_CROPS_KEY = "xuanzhi-cixin-board-crops";
 const OVERLAY_SIZE_KEY = "xuanzhi-cixin-overlay-size";
+const DEFAULT_CROP_SOURCE_KEY = "__default__";
+
+export function isValidBoardCropRect(rect: BoardCropRect | null | undefined): rect is BoardCropRect {
+  if (!rect) return false;
+  const { x, y, w, h } = rect;
+  if (![x, y, w, h].every((v) => typeof v === "number" && Number.isFinite(v))) return false;
+  return x >= 0 && y >= 0 && w >= 0.12 && h >= 0.12 && x + w <= 1.0001 && y + h <= 1.0001;
+}
+
+export function normalizeBoardSourceKey(sourceKey?: string | null): string {
+  const trimmed = sourceKey?.trim() ?? "";
+  return trimmed || DEFAULT_CROP_SOURCE_KEY;
+}
+
+function readAllBoardCrops(): Record<string, BoardCropRect> {
+  try {
+    const raw = localStorage.getItem(BOARD_CROPS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, BoardCropRect> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (isValidBoardCropRect(v as BoardCropRect)) {
+        out[k] = v as BoardCropRect;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function loadBoardCropRect(sourceKey?: string | null): BoardCropRect | null {
+  const all = readAllBoardCrops();
+  const key = normalizeBoardSourceKey(sourceKey);
+  return all[key] ?? all[DEFAULT_CROP_SOURCE_KEY] ?? null;
+}
+
+export function saveBoardCropRect(sourceKey: string | null | undefined, rect: BoardCropRect): void {
+  if (!isValidBoardCropRect(rect)) return;
+  try {
+    const all = readAllBoardCrops();
+    const key = normalizeBoardSourceKey(sourceKey);
+    const clean: BoardCropRect = {
+      x: Math.max(0, Math.min(1, rect.x)),
+      y: Math.max(0, Math.min(1, rect.y)),
+      w: Math.max(0, Math.min(1 - rect.x, rect.w)),
+      h: Math.max(0, Math.min(1 - rect.y, rect.h)),
+    };
+    all[key] = clean;
+    if (key !== DEFAULT_CROP_SOURCE_KEY && !all[DEFAULT_CROP_SOURCE_KEY]) {
+      all[DEFAULT_CROP_SOURCE_KEY] = clean;
+    }
+    localStorage.setItem(BOARD_CROPS_KEY, JSON.stringify(all));
+  } catch {
+    // 忽略浏览器存储限制
+  }
+}
+
+export function removeBoardCropRect(sourceKey?: string | null): void {
+  try {
+    const all = readAllBoardCrops();
+    const key = normalizeBoardSourceKey(sourceKey);
+    delete all[key];
+    localStorage.setItem(BOARD_CROPS_KEY, JSON.stringify(all));
+  } catch {
+    // 忽略浏览器存储限制
+  }
+}
 
 export interface OverlayWindowSize {
   width: number;
@@ -90,25 +140,6 @@ export function saveOverlaySize(width: number, height: number): void {
       height: Math.min(1200, Math.max(OVERLAY_MIN_SIZE.height, Math.round(height))),
     };
     localStorage.setItem(OVERLAY_SIZE_KEY, JSON.stringify(safe));
-  } catch {
-    // 忽略浏览器存储限制
-  }
-}
-
-export function loadSavedCixinDirs(): string[] {
-  try {
-    const raw = localStorage.getItem(DIRS_KEY);
-    if (!raw) return [];
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr.filter((s): s is string => typeof s === "string" && s.trim().length > 0) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveCixinDirs(dirs: string[]): void {
-  try {
-    localStorage.setItem(DIRS_KEY, JSON.stringify(dirs));
   } catch {
     // 忽略浏览器存储限制
   }
