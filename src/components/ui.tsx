@@ -264,6 +264,7 @@ export function WanInput({
   placeholder,
   autoFocus,
   onEnter,
+  allowNegative = false,
   ref,
 }: {
   value: string;
@@ -271,6 +272,7 @@ export function WanInput({
   placeholder?: string;
   autoFocus?: boolean;
   onEnter?: () => void;
+  allowNegative?: boolean;
   ref?: Ref<HTMLInputElement>;
 }) {
   const innerRef = useRef<HTMLInputElement>(null);
@@ -284,7 +286,7 @@ export function WanInput({
       <input
         ref={ref ?? innerRef}
         type="number"
-        min={0}
+        min={allowNegative ? undefined : 0}
         step="any"
         value={displayValue}
         placeholder={placeholder}

@@ -41,6 +41,13 @@ export function fromWan(s: string): number | null {
   return Math.round(v * WAN);
 }
 
+/** 允许负值的 "万" 输入框 → 原始梦幻币（用于梦幻币支出的负值记录） */
+export function fromSignedWan(s: string): number | null {
+  const v = parseFloat(s);
+  if (!Number.isFinite(v)) return null;
+  return Math.round(v * WAN);
+}
+
 /** 1 元 = n 梦幻币 → 单价（元/万两）输入框的值 */
 export function toUnitPrice(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return "";

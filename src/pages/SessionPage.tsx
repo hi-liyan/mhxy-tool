@@ -327,7 +327,7 @@ function ActiveSession({
         </div>
         <div className="stats">
           <Stat label="总收益" value={fmtCoin(st.income)} tone="gold" />
-          <Stat label="梦幻币收益" value={fmtCoin(st.coinIncome)} tone="gold" />
+          <Stat label="梦幻币" value={fmtCoin(st.coinIncome)} tone={st.coinIncome < 0 ? "loss" : "gold"} />
           <Stat label="物品收益" value={fmtCoin(st.itemIncome)} tone="gold" />
           <Stat label="点卡消耗" value={fmtCoin(st.cost)} sub={`${fmtPoints(st.points)} 点`} tone="loss" />
           <Stat label="净收益" value={fmtCoin(st.profit)} tone={profitTone(st.profit)} />

@@ -3,6 +3,7 @@
  * 纯函数，不依赖 React。
  */
 import type { Drop, ItemDrop, Session } from "./types";
+import { accountHours } from "./sessionTime";
 import { sessionStats } from "./utils";
 
 export type Granularity = "day" | "week" | "month";
@@ -220,4 +221,184 @@ export function windfallEvents(sessions: Session[], threshold: number): Windfall
     }
   }
   return out.sort((a, b) => b.value - a.value);
+}
+
+// ---------- 玩法重心 / 开号数 / 时段 ----------
+
+export const ACTIVITY_RULES: { key: string; label: string; keywords: string[] }[] = [
+  { key: "zhuagui", label: "抓鬼", keywords: ["抓鬼", "鬼王", "钟馗", "大小鬼"] },
+  { key: "fuben", label: "副本", keywords: ["副本", "乌鸡", "水陆", "秘境", "金兜", "通天", "大闹", "石猴", "齐天", "红孩儿", "猴王", "车迟", "无底洞", "前世", "五更", "九色鹿", "维摩诘"] },
+  { key: "lingdang", label: "铃铛", keywords: ["铃铛", "降妖伏魔"] },
+  { key: "cixin", label: "慈心渡鬼", keywords: ["慈心", "渡鬼"] },
+  { key: "shibamen", label: "门派闯关", keywords: ["门派", "十八门", "闯关"] },
+  { key: "shimen", label: "师门", keywords: ["师门"] },
+  { key: "shenqi", label: "神器", keywords: ["神器"] },
+  { key: "watu", label: "挖图", keywords: ["挖图", "藏宝图", "高图", "低图"] },
+  { key: "fengyao", label: "封妖/星宿", keywords: ["封妖", "星宿", "地煞", "天罡", "夜叉", "妖怪"] },
+  { key: "weekend", label: "周末活动", keywords: ["周末", "彩虹", "文韵", "科举", "英雄大会", "比武", "帮战"] },
+  { key: "expense", label: "支出/消费", keywords: ["买装备", "点修", "点技能", "买宝宝", "合宝石", "收货", "消费", "打书", "灵饰"] },
+];
+
+export function classifySessionActivity(s: Session): { key: string; label: string } {
+  const text = [s.note, ...s.drops.map((d) => d.note ?? "")].filter(Boolean).join(" ");
+  if (text.trim()) {
+    for (const rule of ACTIVITY_RULES) {
+      if (rule.keywords.some((kw) => text.includes(kw))) {
+        return { key: rule.key, label: rule.label };
+      }
+    }
+  }
+  return { key: "other", label: "其他/未标注" };
+}
+
+export type QuadrantKey = "core" | "grow" | "fill" | "trim";
+
+export const QUADRANT_META: Record<QuadrantKey, { label: string; hint: string }> = {
+  core: { label: "主力压舱", hint: "保持节奏" },
+  grow: { label: "高潜加仓", hint: "建议加时间" },
+  fill: { label: "闲时补位", hint: "顺手做" },
+  trim: { label: "低效减负", hint: "建议缩减" },
+};
+
+export interface ActivityStat extends Breakdown {
+  key: string;
+  label: string;
+  durationShare: number;
+  hourly: number | null;
+  stableHourly: number | null;
+  coinPerHour: number | null;
+  regularPerHour: number | null;
+  windfallShare: number;
+  quadrant: QuadrantKey;
+}
+
+export function activityStats(sessions: Session[], threshold: number): ActivityStat[] {
+  const groups = new Map<string, { label: string; list: Session[] }>();
+  for (const s of sessions) {
+    const { key, label } = classifySessionActivity(s);
+    const g = groups.get(key) ?? { label, list: [] };
+    g.list.push(s);
+    groups.set(key, g);
+  }
+  const totalDur = sessions.reduce((acc, s) => acc + sessionStats(s).duration, 0);
+  const overallStableHourly = perHour(breakdown(sessions, threshold).stable, totalDur) ?? 0;
+
+  const raw = [...groups.entries()].map(([key, g]) => {
+    const b = breakdown(g.list, threshold);
+    return {
+      key,
+      label: g.label,
+      ...b,
+      durationShare: totalDur > 0 ? b.duration / totalDur : 0,
+      hourly: perHour(b.profit, b.duration),
+      stableHourly: perHour(b.stable, b.duration),
+      coinPerHour: perHour(b.coin, b.duration),
+      regularPerHour: perHour(b.regular, b.duration),
+      windfallShare: b.income > 0 ? b.windfall / b.income : 0,
+      quadrant: "fill" as QuadrantKey,
+    };
+  });
+
+  const avgShare = raw.length ? 1 / raw.length : 0;
+  return raw
+    .map((item) => {
+      const highEff = (item.stableHourly ?? -Infinity) >= overallStableHourly;
+      const highTime = item.durationShare >= avgShare;
+      const quadrant: QuadrantKey = highEff ? (highTime ? "core" : "grow") : highTime ? "trim" : "fill";
+      return { ...item, quadrant };
+    })
+    .sort((a, b) => (b.stableHourly ?? -Infinity) - (a.stableHourly ?? -Infinity));
+}
+
+export interface GroupEffStat extends Breakdown {
+  key: string;
+  label: string;
+  hourly: number | null;
+  stableHourly: number | null;
+  perAccountStableHourly: number | null;
+  costRatio: number | null;
+}
+
+export function accountCountStats(sessions: Session[], threshold: number): GroupEffStat[] {
+  const groups = new Map<string, { label: string; order: number; list: Session[]; accHours: number }>();
+  for (const s of sessions) {
+    const durH = sessionStats(s).duration / 3_600_000;
+    const ah = accountHours(s);
+    const avgN = durH > 0 ? Math.max(1, Math.round(ah / durH)) : Math.max(1, s.accounts.length);
+    const key = avgN >= 5 ? "5+" : String(avgN);
+    const label = avgN >= 5 ? (avgN === 5 ? "5开" : `${avgN}开`) : `${avgN}开`;
+    const g = groups.get(key) ?? { label, order: avgN, list: [], accHours: 0 };
+    if (avgN > g.order) g.order = avgN;
+    g.list.push(s);
+    g.accHours += ah;
+    groups.set(key, g);
+  }
+  return [...groups.entries()]
+    .sort((a, b) => a[1].order - b[1].order)
+    .map(([key, g]) => {
+      const b = breakdown(g.list, threshold);
+      const stableHourly = perHour(b.stable, b.duration);
+      return {
+        key,
+        label: g.label,
+        ...b,
+        hourly: perHour(b.profit, b.duration),
+        stableHourly,
+        perAccountStableHourly: g.accHours > 0 ? b.stable / g.accHours : null,
+        costRatio: b.income > 0 ? b.cost / b.income : null,
+      };
+    });
+}
+
+const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+const WEEKDAY_NAMES = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+export function weekdayStats(sessions: Session[], threshold: number): GroupEffStat[] {
+  const buckets = new Map<number, Session[]>();
+  for (const d of WEEKDAY_ORDER) buckets.set(d, []);
+  for (const s of sessions) {
+    const wd = new Date(s.startAt).getDay();
+    buckets.get(wd)!.push(s);
+  }
+  return WEEKDAY_ORDER.map((wd) => {
+    const list = buckets.get(wd)!;
+    const b = breakdown(list, threshold);
+    return {
+      key: String(wd),
+      label: WEEKDAY_NAMES[wd],
+      ...b,
+      hourly: perHour(b.profit, b.duration),
+      stableHourly: perHour(b.stable, b.duration),
+      perAccountStableHourly: null,
+      costRatio: b.income > 0 ? b.cost / b.income : null,
+    };
+  });
+}
+
+const TIME_SLOTS = [
+  { key: "morning", label: "上午 06–12", match: (h: number) => h >= 6 && h < 12 },
+  { key: "afternoon", label: "下午 12–18", match: (h: number) => h >= 12 && h < 18 },
+  { key: "evening", label: "晚间 18–23", match: (h: number) => h >= 18 && h < 23 },
+  { key: "night", label: "深夜 23–06", match: (h: number) => h >= 23 || h < 6 },
+];
+
+export function timeSlotStats(sessions: Session[], threshold: number): GroupEffStat[] {
+  return TIME_SLOTS.map((slot) => {
+    const list = sessions.filter((s) => slot.match(new Date(s.startAt).getHours()));
+    const b = breakdown(list, threshold);
+    return {
+      key: slot.key,
+      label: slot.label,
+      ...b,
+      hourly: perHour(b.profit, b.duration),
+      stableHourly: perHour(b.stable, b.duration),
+      perAccountStableHourly: null,
+      costRatio: b.income > 0 ? b.cost / b.income : null,
+    };
+  });
+}
+
+/** 每小时点卡保本成本 */
+export function breakEvenHourly(b: Pick<Breakdown, "cost" | "duration">): number | null {
+  return perHour(b.cost, b.duration);
 }

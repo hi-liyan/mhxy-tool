@@ -276,7 +276,7 @@ export async function renderReport(data: ReportData): Promise<Blob> {
       value: data.cost > 0 ? `-${fmtCoin(data.cost)}` : "0",
       color: data.cost > 0 ? p.loss : p.muted,
     });
-    metrics.push({ label: "梦幻币", value: fmtCoin(data.coinIncome), color: p.text });
+    metrics.push({ label: "梦幻币", value: fmtCoin(data.coinIncome), color: data.coinIncome < 0 ? p.loss : p.text });
     metrics.push({ label: "物品估值", value: fmtCoin(data.itemIncome), color: p.gold });
   }
 

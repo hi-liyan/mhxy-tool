@@ -40,7 +40,7 @@ export function startSession(d: DB, accountIds?: string[], at = Date.now()): Ses
 }
 
 export function coinDrop(coins: number, time = Date.now(), note?: string): CoinDrop {
-  if (!(coins > 0)) throw new LedgerError("请输入梦幻币数量");
+  if (!Number.isFinite(coins) || coins === 0) throw new LedgerError("请输入非零梦幻币数量");
   return { id: uid(), time, kind: "coin", coins, note };
 }
 

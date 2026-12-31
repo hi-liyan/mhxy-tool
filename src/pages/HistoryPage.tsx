@@ -162,7 +162,7 @@ export default function HistoryPage({ focusSessionId, onFocusHandled }: { focusS
       <div className="stats" style={{ marginBottom: 12 }}>
         <Stat label="场次" value={list.length} sub={fmtDuration(total.duration)} />
         <Stat label="点卡消耗" value={fmtCoin(total.cost)} sub={`${fmtPoints(total.points)} 点`} tone="loss" />
-        <Stat label="梦幻币收入" value={fmtCoin(total.coinIncome)} tone="gold" />
+        <Stat label="梦幻币" value={fmtSignedCoin(total.coinIncome)} tone={total.coinIncome < 0 ? "loss" : "gold"} />
         <Stat label="物品价值" value={fmtCoin(total.itemIncome)} tone="gold" />
         <Stat
           label="净收益"
@@ -206,7 +206,7 @@ export default function HistoryPage({ focusSessionId, onFocusHandled }: { focusS
                       </div>
                       <div className="history-day-nums">
                         <span className="num small loss history-day-sub">-{fmtCoin(g.stats.cost)}</span>
-                        <span className="num small gold history-day-sub">+{fmtCoin(g.stats.income)}</span>
+                        <span className={`num small history-day-sub ${g.stats.income < 0 ? "loss" : "gold"}`}>{fmtSignedCoin(g.stats.income)}</span>
                         <b className={`num ${profitTone(g.stats.profit)}`}>{fmtSignedCoin(g.stats.profit)}</b>
                         <span className="chev">{dayOpen ? "▾" : "▸"}</span>
                       </div>
@@ -341,8 +341,8 @@ function SessionDetail({ session }: { session: Session }) {
       )}
 
       <div className="stats session-detail-stats">
-        <Stat label="总收益" value={fmtCoin(st.income)} tone="gold" />
-        <Stat label="梦幻币收益" value={fmtCoin(st.coinIncome)} tone="gold" />
+        <Stat label="总收益" value={fmtSignedCoin(st.income)} tone={st.income < 0 ? "loss" : "gold"} />
+        <Stat label="梦幻币" value={fmtSignedCoin(st.coinIncome)} tone={st.coinIncome < 0 ? "loss" : "gold"} />
         <Stat label="物品收益" value={fmtCoin(st.itemIncome)} tone="gold" />
         <Stat label="点卡消耗" value={fmtCoin(st.cost)} sub={`${fmtPoints(st.points)} 点`} tone="loss" />
         <Stat label="净收益" value={fmtSignedCoin(st.profit)} tone={profitTone(st.profit)} />
@@ -400,8 +400,8 @@ function SessionDetail({ session }: { session: Session }) {
 
       <div className="session-detail-foot">
         <div className="muted small session-detail-summary">
-          <span>总收益 <b className="gold">+{fmtCoin(st.income)}</b></span>
-          <span>梦幻币 <b className="gold">+{fmtCoin(st.coinIncome)}</b></span>
+          <span>总收益 <b className={st.income < 0 ? "loss" : "gold"}>{fmtSignedCoin(st.income)}</b></span>
+          <span>梦幻币 <b className={st.coinIncome < 0 ? "loss" : "gold"}>{fmtSignedCoin(st.coinIncome)}</b></span>
           <span>物品 <b className="gold">+{fmtCoin(st.itemIncome)}</b></span>
           <span>点卡 <b className="loss">-{fmtCoin(st.cost)}</b></span>
           <span>净收益 <b className={profitTone(st.profit)}>{fmtSignedCoin(st.profit)}</b></span>

@@ -1,31 +1,31 @@
 import { useState } from "react";
 import type { Drop, Item } from "../types";
 import { useStore } from "../store";
-import { applyItemPrice, dropValue, fmtCoin, fmtTime, fromWan, uid } from "../utils";
+import { applyItemPrice, dropValue, fmtCoin, fmtSignedCoin, fmtTime, fromSignedWan, fromWan, uid } from "../utils";
 import { ItemIcon, ItemPicker, PriceUpdateModal } from "./items";
 import { Modal, WanInput, useUi } from "./ui";
 
 export const QUICK_WAN = [10, 50, 100, 500];
 
-/** 录入梦幻币收入 */
+/** 录入梦幻币收支（支持填负值记录支出） */
 export function CoinDropForm({ onAdd, defaultTime, autoFocus = false }: { onAdd: (d: Drop) => void; defaultTime?: () => number; autoFocus?: boolean }) {
   const { toast } = useUi();
   const [coin, setCoin] = useState("");
   const [note, setNote] = useState("");
 
   const addCoin = () => {
-    const v = fromWan(coin);
-    if (!v) return toast("请输入梦幻币数量", "err");
+    const v = fromSignedWan(coin);
+    if (v === null || v === 0) return toast("请输入非零梦幻币数量（支出填负值）", "err");
     onAdd({ id: uid(), time: defaultTime?.() ?? Date.now(), kind: "coin", coins: v, note: note.trim() || undefined });
     setCoin("");
     setNote("");
-    toast(`已记录 ${fmtCoin(v)} 梦幻币`);
+    toast(v < 0 ? `已记录支出 ${fmtCoin(Math.abs(v))} 梦幻币` : `已记录 ${fmtCoin(v)} 梦幻币`);
   };
 
   return (
     <div className="form drop-subform">
       <div className="row">
-        <WanInput value={coin} onChange={setCoin} placeholder="获得多少万" autoFocus={autoFocus} onEnter={addCoin} />
+        <WanInput value={coin} onChange={setCoin} placeholder="多少万（支出填负值）" autoFocus={autoFocus} allowNegative onEnter={addCoin} />
         <button className="btn primary" onClick={addCoin}>
           记录
         </button>
@@ -37,7 +37,12 @@ export function CoinDropForm({ onAdd, defaultTime, autoFocus = false }: { onAdd:
           </button>
         ))}
       </div>
-      <input placeholder="备注（可选），如：抓鬼 / 副本" value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addCoin()} />
+      <input
+        placeholder="备注（可选），如：抓鬼 / 点修 / 买装备"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && addCoin()}
+      />
     </div>
   );
 }
@@ -188,22 +193,24 @@ export function DropForm({ onAdd, defaultTime }: { onAdd: (d: Drop) => void; def
   );
 }
 
-/** 收入明细列表 */
+/** 收支明细列表 */
 export function DropList({ drops, onRemove }: { drops: Drop[]; onRemove?: (id: string) => void }) {
   const { items } = useStore();
-  if (drops.length === 0) return <div className="empty">还没有收入记录</div>;
+  if (drops.length === 0) return <div className="empty">还没有收支记录</div>;
   const sorted = [...drops].sort((a, b) => b.time - a.time);
   return (
     <ul className="drop-list">
       {sorted.map((d) => {
         const item = d.kind === "item" ? items.find((x) => x.id === d.itemId) : undefined;
+        const val = dropValue(d);
+        const isOut = d.kind === "coin" && d.coins < 0;
         return (
           <li key={d.id}>
             <span className="time">{fmtTime(d.time)}</span>
             {d.kind === "coin" ? (
               <>
-                <div className="coin-icon">币</div>
-                <span className="title">梦幻币</span>
+                <div className={`coin-icon ${isOut ? "out" : ""}`}>{isOut ? "支" : "币"}</div>
+                <span className="title">{isOut ? "梦幻币支出" : "梦幻币"}</span>
               </>
             ) : (
               <>
@@ -215,7 +222,7 @@ export function DropList({ drops, onRemove }: { drops: Drop[]; onRemove?: (id: s
               </>
             )}
             {d.note && <span className="note">{d.note}</span>}
-            <span className="amount gain">+{fmtCoin(dropValue(d))}</span>
+            <span className={`amount ${val < 0 ? "loss" : "gain"}`}>{fmtSignedCoin(val)}</span>
             {onRemove && (
               <button className="icon-btn del" onClick={() => onRemove(d.id)} title="删除">
                 ✕

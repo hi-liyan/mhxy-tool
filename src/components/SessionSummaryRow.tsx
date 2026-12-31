@@ -19,11 +19,11 @@ export function SessionSummaryRow({ session, trailing }: { session: Session; tra
       <div className="history-row-metrics">
         <span className="metric-chip">
           <span className="muted">总收益</span>
-          <b className="num gold">+{fmtCoin(st.income)}</b>
+          <b className={`num ${st.income < 0 ? "loss" : "gold"}`}>{fmtSignedCoin(st.income)}</b>
         </span>
         <span className="metric-chip">
           <span className="muted">梦幻币</span>
-          <b className="num gold">+{fmtCoin(st.coinIncome)}</b>
+          <b className={`num ${st.coinIncome < 0 ? "loss" : "gold"}`}>{fmtSignedCoin(st.coinIncome)}</b>
         </span>
         <span className="metric-chip">
           <span className="muted">物品</span>
