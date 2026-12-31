@@ -424,17 +424,23 @@ export function parseHudOcrText(rawText: string): HudLocation | null {
 
 /**
  * 裁剪截图左上角游戏 HUD 区域（`地图名[X, Y]`），放大 3 倍输出 PNG Base64 供 OCR 识别。
+ * @param useFrameTopLeft 为 true 时（单游戏窗口 / OBS 采集源）直接裁剪画面绝对左上角，避免玩家拖动棋盘弹窗导致偏移。
  */
 export function extractHudCropBase64(
   srcCanvas: HTMLCanvasElement,
   imgW: number,
   imgH: number,
   boardRect: BoardRect,
+  useFrameTopLeft = false,
 ): string | null {
-  const estWinW = boardRect.w / 0.46;
-  const estWinH = boardRect.h / 0.62;
-  const estLeft = Math.max(0, Math.round(boardRect.x - boardRect.w * 0.92));
-  const estTop = Math.max(0, Math.round(boardRect.y - boardRect.h * 0.36));
+  const estLeft = useFrameTopLeft
+    ? 0
+    : Math.max(0, Math.round(boardRect.x - boardRect.w * 0.92));
+  const estTop = useFrameTopLeft
+    ? 0
+    : Math.max(0, Math.round(boardRect.y - boardRect.h * 0.36));
+  const estWinW = useFrameTopLeft ? imgW : boardRect.w / 0.46;
+  const estWinH = useFrameTopLeft ? imgH : boardRect.h / 0.62;
 
   const cropW = Math.min(imgW - estLeft, Math.max(160, Math.round(estWinW * 0.30)));
   const cropH = Math.min(imgH - estTop, Math.max(70, Math.round(estWinH * 0.16)));

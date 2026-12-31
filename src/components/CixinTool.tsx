@@ -670,7 +670,11 @@ function VisionPanel({ active }: { active: boolean }) {
 
       // 第 3 层：仅盘面哈希变化时才生成 3× HUD 裁剪图并派发异步 OCR
       if (res.board.join("") === lastBoardHashRef.current) return true;
-      res.hudCropBase64 = cixin.available ? extractHudCropBase64(canvas, w, h, res.rect) : null;
+      const isSingleWindowSource =
+        sourceKeyRef.current.startsWith("win:") || sourceKeyRef.current.startsWith("obs:input:");
+      res.hudCropBase64 = cixin.available
+        ? extractHudCropBase64(canvas, w, h, res.rect, isSingleWindowSource)
+        : null;
       const seq = ++processSeqRef.current;
       applyVisionResultRef.current(res, seq, true, false, true);
       return true;
@@ -1257,7 +1261,7 @@ function VisionPanel({ active }: { active: boolean }) {
               onClick={openBoxSelector}
               title={
                 lastFullFrameRef.current
-                  ? "拖拽框选 8×8 善恶棋盘区域（按画面源自动记忆并锁定）"
+                  ? "可选：拖拽框选 8×8 善恶棋盘区域（单游戏窗口默认全图识别即可；全屏/多开时推荐框选）"
                   : "请先开启实时识别或 Ctrl+V 粘贴一帧画面"
               }
             >
@@ -1623,7 +1627,7 @@ function VisionPanel({ active }: { active: boolean }) {
         >
           <div className="zg-diag-body">
             <div className="muted small">
-              在下方游戏画面上按住鼠标左键拖出完整的 8×8 善恶棋盘矩形（可贴边框选）；点击「保存棋盘区域」后生效，关闭弹窗不会覆盖原框选。
+              单游戏窗口/OBS 采集源默认全图识别即可；若使用「整个屏幕」或多开平铺画面，建议按住鼠标左键拖出完整的 8×8 善恶棋盘矩形（可贴边框选），点击「保存棋盘区域」后按画面源锁定，不影响左上角地图坐标识别。
             </div>
             <div
               data-tauri-drag-region="false"
