@@ -71,7 +71,11 @@ export default function ToolsPage({
   return (
     <>
       {keepCixinMounted && (
-        <div className="page sect-page" hidden={!cixinActive}>
+        <div
+          className="page sect-page"
+          hidden={!cixinActive}
+          style={cixinActive ? undefined : { display: "none" }}
+        >
           <div className="page-head">
             <h1>慈心渡鬼</h1>
             <button className="btn" onClick={() => setTool(null)}>

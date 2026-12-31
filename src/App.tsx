@@ -82,6 +82,7 @@ export default function App() {
   const [focusSessionId, setFocusSessionId] = useState<string | null>(null);
   const [focusPetId, setFocusPetId] = useState<string | null>(null);
   const [focusTool, setFocusTool] = useState<ToolKey | null>(null);
+  const clearFocusTool = useCallback(() => setFocusTool(null), []);
   const [activeTool, setActiveTool] = useState<ToolKey | null>(null);
   const [focusSettingsTab, setFocusSettingsTab] = useState<SettingsTab | null>(null);
   const { backgroundActive: zhuaguiRunning } = useZhuagui();
@@ -307,7 +308,7 @@ export default function App() {
             <PageTransition active={page === "tools"}>
               <ToolsPage
                 focusTool={focusTool}
-                onFocusToolHandled={() => setFocusTool(null)}
+                onFocusToolHandled={clearFocusTool}
                 onActiveToolChange={setActiveTool}
               />
             </PageTransition>

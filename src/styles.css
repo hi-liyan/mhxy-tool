@@ -3537,6 +3537,9 @@ nav button.active .nav-icon {
 }
 
 /* ---------- 工具箱：十九门派攻略 ---------- */
+.page.sect-page[hidden] {
+  display: none;
+}
 .page.sect-page {
   height: 100%;
   box-sizing: border-box;
