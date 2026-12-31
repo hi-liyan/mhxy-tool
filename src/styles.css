@@ -356,6 +356,37 @@ nav button.active .nav-icon {
   z-index: 1;
   flex-shrink: 0;
 }
+.bg-dock-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bg-dock-pill {
+  border: 1px solid color-mix(in srgb, var(--gold) 42%, transparent);
+  background: color-mix(in srgb, var(--gold) 14%, transparent);
+  color: var(--paper-2);
+  border-radius: var(--radius-sm);
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.bg-dock-pill:hover {
+  background: color-mix(in srgb, var(--gold) 24%, transparent);
+  border-color: color-mix(in srgb, var(--gold) 70%, transparent);
+}
+.bg-dock-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 28%, transparent);
+  flex-shrink: 0;
+}
 .side-foot .muted {
   color: rgba(235, 206, 156, 0.78);
 }

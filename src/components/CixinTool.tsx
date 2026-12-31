@@ -53,6 +53,7 @@ import {
   removeBoardCropRect,
   saveBoardCropRect,
   saveCixinPrefs,
+  setCixinBackgroundState,
   type BoardCropRect,
   type CixinOverlayPayload,
 } from "./cixinSync";
@@ -410,6 +411,10 @@ function VisionPanel({ active }: { active: boolean }) {
   useEffect(() => {
     pushOverlay(boardState, strategy, prefs, sharing, currentLocation, statusMsg);
   }, [boardState, strategy, prefs, sharing, currentLocation, statusMsg, pushOverlay]);
+
+  useEffect(() => {
+    setCixinBackgroundState({ active: sharing, label: shareLabel });
+  }, [sharing, shareLabel]);
 
   /**
    * HUD 左上角 `地图名[X, Y]` 识别：优先走抓鬼内置 PP-OCRv6 Small，失败回退 Windows OCR。
@@ -1385,9 +1390,6 @@ function VisionPanel({ active }: { active: boolean }) {
           </div>
         </div>
 
-        <div className="cixin-safety-note">
-          安全提示：仅作纯视觉参考（退出慈心工具即自动停止捕获），请保持全程真人手动点击与跑图，切勿搭配连点器、鼠标宏或同步器使用。
-        </div>
       </section>
 
       {pickerOpen && (
@@ -2463,15 +2465,6 @@ const TABS: [TabKey, string][] = [
 
 export function CixinTool() {
   const [tab, setTab] = useState<TabKey>("vision");
-
-  // 退出慈心渡鬼工具（组件卸载）时关闭悬浮窗
-  useEffect(() => {
-    return () => {
-      if (cixin.available) {
-        void cixin.closeOverlay();
-      }
-    };
-  }, []);
 
   return (
     <>

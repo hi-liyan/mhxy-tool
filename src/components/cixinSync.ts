@@ -164,3 +164,36 @@ export function saveCixinPrefs(prefs: CixinPrefs): void {
     // 忽略
   }
 }
+
+export interface CixinBackgroundState {
+  active: boolean;
+  label: string;
+}
+
+const CIXIN_BG_EV = "xuanzhi-cixin-bg-state";
+let currentCixinBg: CixinBackgroundState = { active: false, label: "" };
+
+export function getCixinBackgroundState(): CixinBackgroundState {
+  return currentCixinBg;
+}
+
+export function setCixinBackgroundState(next: CixinBackgroundState): void {
+  if (currentCixinBg.active === next.active && currentCixinBg.label === next.label) return;
+  currentCixinBg = next;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<CixinBackgroundState>(CIXIN_BG_EV, { detail: next }));
+  }
+}
+
+export function subscribeCixinBackgroundState(
+  listener: (state: CixinBackgroundState) => void,
+): () => void {
+  listener(currentCixinBg);
+  const handler = (ev: Event) => {
+    listener((ev as CustomEvent<CixinBackgroundState>).detail);
+  };
+  window.addEventListener(CIXIN_BG_EV, handler);
+  return () => {
+    window.removeEventListener(CIXIN_BG_EV, handler);
+  };
+}

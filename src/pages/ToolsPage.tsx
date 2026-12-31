@@ -4,6 +4,7 @@ import { FixedDamageWeaponCompareTool } from "../components/FixedDamageWeaponCom
 import { FixedDamageGuide } from "../components/FixedDamageGuide";
 import { SectRushGuide } from "../components/SectRushGuide";
 import { CixinTool } from "../components/CixinTool";
+import { getCixinBackgroundState, subscribeCixinBackgroundState } from "../components/cixinSync";
 import { ZhuaguiTool } from "../components/ZhuaguiTool";
 import { useZhuagui } from "../components/ZhuaguiProvider";
 import { CharacterXiulianTool } from "../components/CharacterXiulianTool";
@@ -21,20 +22,33 @@ import {
 export default function ToolsPage({
   focusTool,
   onFocusToolHandled,
+  onActiveToolChange,
 }: {
   focusTool?: ToolKey | null;
   onFocusToolHandled?: () => void;
+  onActiveToolChange?: (tool: ToolKey | null) => void;
 }) {
   const { toast } = useUi();
   const { backgroundActive: zhuaguiRunning } = useZhuagui();
+  const [cixinBg, setCixinBg] = useState(() => getCixinBackgroundState());
   const [tool, setTool] = useState<ToolKey | null>(null);
+  const [cixinMounted, setCixinMounted] = useState(false);
   const [pinned, setPinned] = useState<ToolKey[]>(() => loadPinnedTools());
+
+  useEffect(() => {
+    return subscribeCixinBackgroundState(setCixinBg);
+  }, []);
 
   useEffect(() => {
     const sync = () => setPinned(loadPinnedTools());
     window.addEventListener(PINNED_CHANGED_EV, sync);
     return () => window.removeEventListener(PINNED_CHANGED_EV, sync);
   }, []);
+
+  useEffect(() => {
+    if (tool === "cixin") setCixinMounted(true);
+    onActiveToolChange?.(tool);
+  }, [tool, onActiveToolChange]);
 
   useEffect(() => {
     if (!focusTool) return;
@@ -51,94 +65,109 @@ export default function ToolsPage({
   };
 
   const current = TOOLS.find((t) => t.key === tool);
-
-  if (current) {
-    const fixedLayout = current.key === "sectRush" || current.key === "cixin";
-    if (fixedLayout) {
-      return (
-        <div className="page sect-page">
-          <div className="page-head">
-            <h1>{current.title}</h1>
-            <button className="btn" onClick={() => setTool(null)}>
-              ← 返回工具箱
-            </button>
-          </div>
-          {current.key === "sectRush" && <SectRushGuide />}
-          {current.key === "cixin" && <CixinTool />}
-        </div>
-      );
-    }
-    return (
-      <div className="tool-detail-page">
-        <div className="tool-fixed-top">
-          <div className="page-head">
-            <h1>{current.title}</h1>
-            <button className="btn" onClick={() => setTool(null)}>
-              ← 返回工具箱
-            </button>
-          </div>
-        </div>
-        <div className="tool-scroll-body">
-          <div className="tool-scroll-inner">
-            {current.key === "damage" && <FixedDamageTool />}
-            {current.key === "weaponCompare" && <FixedDamageWeaponCompareTool />}
-            {current.key === "characterXiulian" && <CharacterXiulianTool />}
-            {current.key === "petXiulian" && <PetXiulianTool />}
-            {current.key === "gangSkill" && <GangSkillTool />}
-            {current.key === "zhuagui" && <ZhuaguiTool />}
-            {current.key === "guide" && <FixedDamageGuide onOpenCalculator={() => setTool("damage")} />}
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const cixinActive = current?.key === "cixin";
+  const keepCixinMounted = cixinMounted || cixinBg.active;
 
   return (
-    <div className="page">
-      <h1>工具箱</h1>
-      <div className="tool-grid">
-        {TOOLS.map((t) => {
-          const isPinned = pinned.includes(t.key);
-          return (
-            <div
-              key={t.key}
-              className={`tool-card ${!t.ready ? "disabled" : ""}`}
-              role="button"
-              tabIndex={t.ready ? 0 : -1}
-              aria-disabled={!t.ready}
-              onClick={() => t.ready && setTool(t.key)}
-              onKeyDown={(e) => {
-                if (!t.ready) return;
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  setTool(t.key);
-                }
-              }}
-            >
-              <span className="tool-card-tags">
-                <span className={t.ready ? "tool-tag" : "tool-tag off"}>
-                  {t.key === "zhuagui" && zhuaguiRunning ? "后台识别中" : t.tag}
-                </span>
-                {t.ready && (
-                  <button
-                    type="button"
-                    className={`tool-pin-btn ${isPinned ? "on" : ""}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      togglePin(t.key, t.title);
-                    }}
-                    title={isPinned ? "取消固定到总览首页" : "固定到总览首页"}
-                  >
-                    {isPinned ? "已固定" : "固定"}
-                  </button>
-                )}
-              </span>
-              <b>{t.title}</b>
-              <span className="muted small">{t.desc}</span>
+    <>
+      {keepCixinMounted && (
+        <div className="page sect-page" hidden={!cixinActive}>
+          <div className="page-head">
+            <h1>慈心渡鬼</h1>
+            <button className="btn" onClick={() => setTool(null)}>
+              ← 返回工具箱
+            </button>
+          </div>
+          <CixinTool />
+        </div>
+      )}
+
+      {!cixinActive && current && (
+        current.key === "sectRush" ? (
+          <div className="page sect-page">
+            <div className="page-head">
+              <h1>{current.title}</h1>
+              <button className="btn" onClick={() => setTool(null)}>
+                ← 返回工具箱
+              </button>
             </div>
-          );
-        })}
-      </div>
-    </div>
+            <SectRushGuide />
+          </div>
+        ) : (
+          <div className="tool-detail-page">
+            <div className="tool-fixed-top">
+              <div className="page-head">
+                <h1>{current.title}</h1>
+                <button className="btn" onClick={() => setTool(null)}>
+                  ← 返回工具箱
+                </button>
+              </div>
+            </div>
+            <div className="tool-scroll-body">
+              <div className="tool-scroll-inner">
+                {current.key === "damage" && <FixedDamageTool />}
+                {current.key === "weaponCompare" && <FixedDamageWeaponCompareTool />}
+                {current.key === "characterXiulian" && <CharacterXiulianTool />}
+                {current.key === "petXiulian" && <PetXiulianTool />}
+                {current.key === "gangSkill" && <GangSkillTool />}
+                {current.key === "zhuagui" && <ZhuaguiTool />}
+                {current.key === "guide" && <FixedDamageGuide onOpenCalculator={() => setTool("damage")} />}
+              </div>
+            </div>
+          </div>
+        )
+      )}
+
+      {!current && (
+        <div className="page">
+          <h1>工具箱</h1>
+          <div className="tool-grid">
+            {TOOLS.map((t) => {
+              const isPinned = pinned.includes(t.key);
+              const isBgRunning =
+                (t.key === "zhuagui" && zhuaguiRunning) || (t.key === "cixin" && cixinBg.active);
+              return (
+                <div
+                  key={t.key}
+                  className={`tool-card ${!t.ready ? "disabled" : ""}`}
+                  role="button"
+                  tabIndex={t.ready ? 0 : -1}
+                  aria-disabled={!t.ready}
+                  onClick={() => t.ready && setTool(t.key)}
+                  onKeyDown={(e) => {
+                    if (!t.ready) return;
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setTool(t.key);
+                    }
+                  }}
+                >
+                  <span className="tool-card-tags">
+                    <span className={t.ready ? "tool-tag" : "tool-tag off"}>
+                      {isBgRunning ? "后台识别中" : t.tag}
+                    </span>
+                    {t.ready && (
+                      <button
+                        type="button"
+                        className={`tool-pin-btn ${isPinned ? "on" : ""}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          togglePin(t.key, t.title);
+                        }}
+                        title={isPinned ? "取消固定到总览首页" : "固定到总览首页"}
+                      >
+                        {isPinned ? "已固定" : "固定"}
+                      </button>
+                    )}
+                  </span>
+                  <b>{t.title}</b>
+                  <span className="muted small">{t.desc}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </>
   );
 }
