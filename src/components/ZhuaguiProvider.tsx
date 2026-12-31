@@ -393,6 +393,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const combatHitDeduplicatorRef = useRef(new CombatHitDeduplicator());
   const lastHudObserveAtRef = useRef(0);
   const lastHudInCombatRef = useRef<{ at: number; inCombat: boolean }>({ at: 0, inCombat: false });
+  const acceptTimerAnchorRef = useRef<{ kind: GhostKind; acceptedAt: number; taskKey: string } | null>(null);
+  const acceptCycleHistoryRef = useRef<number[]>([]);
+  const [acceptTiming, setAcceptTiming] = useState<{
+    anchor: { kind: GhostKind; acceptedAt: number } | null;
+    lastCycleSec?: number;
+    avgCycleSec?: number;
+  }>({ anchor: null });
   const lastCombatDamageAtRef = useRef(0);
   const pendingRewardAtRef = useRef<number | null>(null);
   const lastCombatSeenAtRef = useRef<number>(0);
@@ -457,6 +464,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     pendingRewardAtRef.current = null;
     lastHudObserveAtRef.current = 0;
     lastHudInCombatRef.current = { at: 0, inCombat: false };
+    acceptTimerAnchorRef.current = null;
+    setAcceptTiming((prev) => (prev.anchor ? { ...prev, anchor: null } : prev));
     lastCombatSeenAtRef.current = 0;
     lastChatSigRef.current = "";
     lastChatOcrAtRef.current = 0;
@@ -1248,6 +1257,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         hourCount: stats.hourCount,
         hourRoundCount: stats.hourRoundCount,
         avgDurationSec: stats.avgDurationSec,
+        timerAnchor: acceptTiming.anchor,
+        lastCycleSec: acceptTiming.lastCycleSec,
+        avgCycleSec: acceptTiming.avgCycleSec,
         lastEntry: logEntries[0] ?? null,
         statusText,
         combatStats: combatStatsSummary,
@@ -1264,6 +1276,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       stats.hourCount,
       stats.hourRoundCount,
       stats.avgDurationSec,
+      acceptTiming,
       logEntries,
       statusText,
       combatStatsSummary,
@@ -1666,6 +1679,25 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         now,
       );
       if (!next) return false;
+      if (!prev || next.acceptedAt !== prev.acceptedAt) {
+        const key = taskKey(next);
+        const curAnchor = acceptTimerAnchorRef.current;
+        if (!curAnchor || now - curAnchor.acceptedAt >= 600_000) {
+          acceptTimerAnchorRef.current = { kind, acceptedAt: now, taskKey: key };
+          setAcceptTiming((prevTiming) => ({ ...prevTiming, anchor: { kind, acceptedAt: now } }));
+        } else if (curAnchor.kind === kind && curAnchor.taskKey !== key) {
+          const cycleSec = Math.max(1, Math.round((now - curAnchor.acceptedAt) / 1000));
+          const hist = [...acceptCycleHistoryRef.current, cycleSec].slice(-30);
+          acceptCycleHistoryRef.current = hist;
+          const avgCycleSec = Math.round(hist.reduce((a, b) => a + b, 0) / hist.length);
+          acceptTimerAnchorRef.current = { kind, acceptedAt: now, taskKey: key };
+          setAcceptTiming({
+            anchor: { kind, acceptedAt: now },
+            lastCycleSec: cycleSec,
+            avgCycleSec,
+          });
+        }
+      }
       ref.current = next;
       if (kind === "small") setSmallGhost(next);
       else setBigGhost(next);

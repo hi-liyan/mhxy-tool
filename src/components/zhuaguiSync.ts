@@ -131,6 +131,9 @@ export interface ZhuaguiOverlayPayload {
   hourCount: number;
   hourRoundCount?: number;
   avgDurationSec?: number;
+  timerAnchor?: { kind: GhostKind; acceptedAt: number } | null;
+  lastCycleSec?: number;
+  avgCycleSec?: number;
   lastEntry: ZhuaguiLogEntry | null;
   statusText: string;
   combatStats?: OverlayCombatStatsSummary;

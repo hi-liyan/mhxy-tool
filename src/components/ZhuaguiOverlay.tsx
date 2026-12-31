@@ -75,7 +75,9 @@ export function ZhuaguiOverlay() {
   isExpandedRef.current = isExpanded;
   const isActive = payload.sharing;
   const showToggleBtn = isActive || payload.canToggleCapture;
-  const showFoot = hasTasks && (payload.lastEntry !== null || Boolean(payload.avgDurationSec));
+  const showFoot =
+    hasTasks &&
+    (Boolean(payload.lastCycleSec) || Boolean(payload.avgCycleSec) || payload.lastEntry !== null);
 
   // 有活跃任务时每秒刷新实时计时
   useEffect(() => {
@@ -268,7 +270,10 @@ export function ZhuaguiOverlay() {
               const { task, rank } = item;
               const map = ZHUAGUI_MAPS[task.mapId];
               const kindText = task.kind === "small" ? "小鬼" : "大鬼";
-              const elapsedSec = Math.max(0, Math.floor((nowMs - task.acceptedAt) / 1000));
+              const isTimerAnchor = payload.timerAnchor?.kind === task.kind;
+              const elapsedSec = isTimerAnchor
+                ? Math.max(0, Math.floor((nowMs - payload.timerAnchor!.acceptedAt) / 1000))
+                : 0;
               return (
                 <section
                   key={task.kind}
@@ -288,9 +293,11 @@ export function ZhuaguiOverlay() {
                         {task.round !== null ? `·${task.round}环` : ""}
                       </span>
                     </span>
-                    <span className="zg-pad-timer" title="当前任务已用时">
-                      {formatDuration(elapsedSec)}
-                    </span>
+                    {isTimerAnchor && (
+                      <span className="zg-pad-timer" title="距上次接同类任务已用时">
+                        {formatDuration(elapsedSec)}
+                      </span>
+                    )}
                     <button
                       type="button"
                       className="zg-dark-btn done"
@@ -319,14 +326,13 @@ export function ZhuaguiOverlay() {
 
         {showFoot && (
           <footer className="zg-pad-foot" data-tauri-drag-region="false">
-            {payload.lastEntry && (
-              <>
-                上环：{ZHUAGUI_MAPS[payload.lastEntry.mapId]?.name ?? payload.lastEntry.mapId}{" "}
-                {formatDuration(payload.lastEntry.durationSec)}
-              </>
-            )}
-            {payload.avgDurationSec && payload.avgDurationSec > 0 ? (
-              <> · 均 {formatDuration(payload.avgDurationSec)}</>
+            {payload.lastCycleSec && payload.lastCycleSec > 0 ? (
+              <>上轮：{formatDuration(payload.lastCycleSec)}</>
+            ) : payload.lastEntry ? (
+              <>上环：{ZHUAGUI_MAPS[payload.lastEntry.mapId]?.name ?? payload.lastEntry.mapId}</>
+            ) : null}
+            {payload.avgCycleSec && payload.avgCycleSec > 0 ? (
+              <> · 均 {formatDuration(payload.avgCycleSec)}</>
             ) : null}
           </footer>
         )}
