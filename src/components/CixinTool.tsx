@@ -16,7 +16,13 @@ import {
   type CurrentLocation,
   type StrategyMode,
 } from "./cixinEngine";
-import { parseHudOcrText, recognizeBoardFromImageData, recognizeBoardFromSource, type VisionResult } from "./cixinVision";
+import {
+  extractHudCropBase64,
+  parseHudOcrText,
+  recognizeBoardFromImageData,
+  recognizeBoardFromSource,
+  type VisionResult,
+} from "./cixinVision";
 import { readRows } from "./zhuaguiPipeline";
 import {
   buildMatchLogEntry,
@@ -29,9 +35,12 @@ import {
   type CixinMatchLogEntry,
 } from "./cixinMatchLog";
 import {
-  ObsWsClient,
+  closeSharedObsClient,
+  connectSharedObsClient,
+  getSharedObsClient,
   loadObsConfig,
   saveObsConfig,
+  subscribeObsConnection,
   type ObsCaptureTarget,
   type ObsConfig,
 } from "./obsClient";
@@ -317,8 +326,12 @@ function VisionPanel({ active }: { active: boolean }) {
   const captureEpochRef = useRef<number>(0);
   const activeSourceRef = useRef<CixinCaptureSource | null>(null);
   const activeObsTargetRef = useRef<string | null>(null);
-  const obsClientRef = useRef<ObsWsClient | null>(null);
   const obsReconnectAttemptsRef = useRef<number>(0);
+  const obsConnectBusyRef = useRef<boolean>(false);
+  const strategyRef = useRef<StrategyMode>(strategy);
+  const prefsRef = useRef<CixinPrefs>(prefs);
+  const currentLocationRef = useRef<CurrentLocation | null>(currentLocation);
+  const manualLocSeqRef = useRef<number>(0);
   const shareTimerRef = useRef<number | null>(null);
   const shareCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const thumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -334,6 +347,21 @@ function VisionPanel({ active }: { active: boolean }) {
   useEffect(() => {
     boardCropRef.current = boardCrop;
   }, [boardCrop]);
+  useEffect(() => {
+    strategyRef.current = strategy;
+  }, [strategy]);
+  useEffect(() => {
+    prefsRef.current = prefs;
+  }, [prefs]);
+  useEffect(() => {
+    currentLocationRef.current = currentLocation;
+  }, [currentLocation]);
+
+  useEffect(() => {
+    return subscribeObsConnection((connected) => {
+      setObsConnected(connected);
+    });
+  }, []);
 
   const engineResult = useMemo(
     () => recommendMoves(boardState, strategy, prefs, currentLocation),
@@ -405,7 +433,7 @@ function VisionPanel({ active }: { active: boolean }) {
   }, []);
 
   const applyVisionResult = useCallback(
-    async (
+    (
       res: VisionResult,
       seq: number,
       silentIfNotBoard: boolean,
@@ -419,55 +447,72 @@ function VisionPanel({ active }: { active: boolean }) {
         }
         return;
       }
+
+      const now = Date.now();
+      // 超过 10 分钟无新识图，视为新一轮活动，自动清理旧位置记忆（即使盘面未变也触发过期清理）
+      const expired = lastRecognizedAtRef.current > 0 && now - lastRecognizedAtRef.current > 10 * 60 * 1000;
+      if (expired) {
+        prevBoardRef.current = null;
+        currentLocationRef.current = null;
+        setCurrentLocation(null);
+      }
+
       const hash = res.board.join("");
-      if (!force && hash === lastBoardHashRef.current) {
+      const boardChanged = hash !== lastBoardHashRef.current;
+      if (!force && !boardChanged) {
         if (!silentIfUnchanged) {
           setStatusMsg("盘面未变化（已复用当前推荐）");
         }
         return;
       }
-      const boardChanged = hash !== lastBoardHashRef.current;
-      lastBoardHashRef.current = hash;
-      const now = Date.now();
-      // 超过 10 分钟无新识图，视为新一轮活动，自动清理旧位置记忆
-      const expired = lastRecognizedAtRef.current > 0 && now - lastRecognizedAtRef.current > 10 * 60 * 1000;
+
       const prevBoardBefore = expired ? null : prevBoardRef.current;
-      const prevLocBefore = expired ? null : currentLocation;
-      let nextLoc = expired ? null : currentLocation;
-      if (expired) {
-        prevBoardRef.current = null;
-        setCurrentLocation(null);
-      }
-      let hudLoc = null;
-      if (res.hudCropBase64 && cixin.available) {
-        const ocrText = await recognizeHudText(res.hudCropBase64);
-        if (seq !== processSeqRef.current) return;
-        hudLoc = parseHudOcrText(ocrText);
-      }
-      if (hudLoc) {
-        nextLoc = {
-          mapId: hudLoc.mapId,
-          x: hudLoc.x,
-          y: hudLoc.y,
-          source: "ocr_hud",
-        };
-        setCurrentLocation(nextLoc);
-      } else if (prevBoardBefore && boardChanged) {
+      const prevLocBefore = expired ? null : currentLocationRef.current;
+      let nextLoc = prevLocBefore;
+      if (prevBoardBefore && boardChanged) {
         const inferred = inferLocationFromBoardDiff(prevBoardBefore, res.board);
         if (inferred !== undefined) {
           nextLoc = inferred;
+          currentLocationRef.current = inferred;
           setCurrentLocation(inferred);
         }
       }
-      if (logEnabledRef.current && prevBoardBefore && boardChanged) {
+
+      // 立即提交盘面与推荐，绝不被 HUD OCR 阻塞
+      lastBoardHashRef.current = hash;
+      lastRecognizedAtRef.current = now;
+      prevBoardRef.current = res.board;
+      setBoardState(res.board);
+      setHasRecognized(true);
+
+      const curStrategy = strategyRef.current;
+      const curPrefs = prefsRef.current;
+      const prevTop1 = lastTop1Ref.current;
+      const nextEngine = recommendMoves(res.board, curStrategy, curPrefs, nextLoc);
+      lastTop1Ref.current = nextEngine.recommendations[0]?.label ?? null;
+      if (nextEngine.recommendations.length > 0) {
+        setSelectedIdx(nextEngine.recommendations[0].idx);
+      }
+      const formatStatus = (loc: CurrentLocation | null) => {
+        const locCoord =
+          loc?.x !== undefined && loc?.y !== undefined ? `(${loc.x},${loc.y})` : "";
+        const locLabel = loc ? ` · 所在:${MAP_DEFS[loc.mapId].name}${locCoord}` : "";
+        return res.reason
+          ? res.reason
+          : `已识别（白 ${nextEngine.counts.white} : 黑 ${nextEngine.counts.black}${locLabel}）`;
+      };
+      setStatusMsg(formatStatus(nextLoc));
+
+      const flushMatchLog = (ocrLoc: { mapId: MapId; x?: number; y?: number } | null) => {
+        if (!logEnabledRef.current || !prevBoardBefore || !boardChanged) return;
         const entry = buildMatchLogEntry({
           ts: now,
           prevBoard: prevBoardBefore,
-          nextBoard: res.board,
+          nextBoard: res.board!,
           prevLoc: prevLocBefore,
-          ocrLoc: hudLoc ? { mapId: hudLoc.mapId, x: hudLoc.x, y: hudLoc.y } : null,
-          strategy,
-          recommendedTop1: lastTop1Ref.current,
+          ocrLoc,
+          strategy: curStrategy,
+          recommendedTop1: prevTop1,
         });
         if (entry) {
           setMatchLog((prev) => {
@@ -476,26 +521,37 @@ function VisionPanel({ active }: { active: boolean }) {
             return next;
           });
         }
-      }
-      lastRecognizedAtRef.current = now;
-      prevBoardRef.current = res.board;
-      setBoardState(res.board);
-      setHasRecognized(true);
+      };
 
-      const nextEngine = recommendMoves(res.board, strategy, prefs, nextLoc);
-      lastTop1Ref.current = nextEngine.recommendations[0]?.label ?? null;
-      if (nextEngine.recommendations.length > 0) {
-        setSelectedIdx(nextEngine.recommendations[0].idx);
+      // HUD OCR 异步执行：不阻塞下一次抓帧与落子推荐
+      if (res.hudCropBase64 && cixin.available) {
+        const locSeqAtStart = manualLocSeqRef.current;
+        void recognizeHudText(res.hudCropBase64).then((ocrText) => {
+          if (seq !== processSeqRef.current) return;
+          const hudLoc = parseHudOcrText(ocrText);
+          if (hudLoc && locSeqAtStart === manualLocSeqRef.current) {
+            const freshLoc: CurrentLocation = {
+              mapId: hudLoc.mapId,
+              x: hudLoc.x,
+              y: hudLoc.y,
+              source: "ocr_hud",
+            };
+            currentLocationRef.current = freshLoc;
+            setCurrentLocation(freshLoc);
+            const refinedEngine = recommendMoves(res.board!, strategyRef.current, prefsRef.current, freshLoc);
+            lastTop1Ref.current = refinedEngine.recommendations[0]?.label ?? null;
+            if (refinedEngine.recommendations.length > 0) {
+              setSelectedIdx(refinedEngine.recommendations[0].idx);
+            }
+            setStatusMsg(formatStatus(freshLoc));
+          }
+          flushMatchLog(hudLoc ? { mapId: hudLoc.mapId, x: hudLoc.x, y: hudLoc.y } : null);
+        });
+      } else {
+        flushMatchLog(null);
       }
-      const locCoord =
-        nextLoc?.x !== undefined && nextLoc?.y !== undefined ? `(${nextLoc.x},${nextLoc.y})` : "";
-      const locLabel = nextLoc ? ` · 所在:${MAP_DEFS[nextLoc.mapId].name}${locCoord}` : "";
-      const msg = res.reason
-        ? res.reason
-        : `已识别（白 ${nextEngine.counts.white} : 黑 ${nextEngine.counts.black}${locLabel}）`;
-      setStatusMsg(msg);
     },
-    [currentLocation, prefs, recognizeHudText, strategy, toast],
+    [recognizeHudText, toast],
   );
 
   const applyVisionResultRef = useRef(applyVisionResult);
@@ -513,7 +569,7 @@ function VisionPanel({ active }: { active: boolean }) {
         const res = await recognizeBoardFromSource(dataUrl, {
           boardRect: boardCropRef.current,
         });
-        await applyVisionResult(res, seq, silentIfNotBoard, force, false);
+        applyVisionResult(res, seq, silentIfNotBoard, force, false);
       } catch (e) {
         if (!silentIfNotBoard) {
           toast(e instanceof Error ? e.message : "识图失败", "err");
@@ -525,6 +581,7 @@ function VisionPanel({ active }: { active: boolean }) {
 
   const stopShare = useCallback((silent = false) => {
     captureEpochRef.current += 1;
+    processSeqRef.current += 1;
     if (shareTimerRef.current !== null) {
       window.clearTimeout(shareTimerRef.current);
       shareTimerRef.current = null;
@@ -540,88 +597,102 @@ function VisionPanel({ active }: { active: boolean }) {
 
   useEffect(() => {
     return () => {
+      // 卸载慈心工具时不关闭全局共享 OBS 连接（抓鬼可能仍在使用）
       stopShare(true);
-      obsClientRef.current?.close();
-      obsClientRef.current = null;
     };
   }, [stopShare]);
 
-  const checkAndRecognizeCanvas = useCallback(async (source: HTMLImageElement, w: number, h: number, epoch: number) => {
-    if (w < 200 || h < 200 || epoch !== captureEpochRef.current) return;
-    const crop = boardCropRef.current;
-    // 第 1 层：64×36 极低分辨率缩略图对比（锁定框选时仅采样框选区域，避免聊天/动画触发无意义重算）
-    const tw = 64;
-    const th = 36;
-    if (!thumbCanvasRef.current) {
-      const c = document.createElement("canvas");
-      c.width = tw;
-      c.height = th;
-      thumbCanvasRef.current = c;
-    }
-    const tCtx = thumbCanvasRef.current.getContext("2d", { willReadFrequently: true });
-    if (!tCtx) return;
-    if (crop) {
-      const sx = Math.max(0, Math.floor(w * crop.x));
-      const sy = Math.max(0, Math.floor(h * crop.y));
-      const sw = Math.max(16, Math.min(w - sx, Math.round(w * crop.w)));
-      const sh = Math.max(16, Math.min(h - sy, Math.round(h * crop.h)));
-      tCtx.drawImage(source, sx, sy, sw, sh, 0, 0, tw, th);
-    } else {
-      tCtx.drawImage(source, 0, 0, tw, th);
-    }
-    const tData = tCtx.getImageData(0, 0, tw, th).data;
-    const prevThumb = lastThumbRef.current;
-    if (prevThumb && prevThumb.length === tData.length) {
-      let diffSum = 0;
-      for (let i = 0; i < tData.length; i += 4) {
-        diffSum +=
-          Math.abs(tData[i] - prevThumb[i]) +
-          Math.abs(tData[i + 1] - prevThumb[i + 1]) +
-          Math.abs(tData[i + 2] - prevThumb[i + 2]);
+  const checkAndRecognizeCanvas = useCallback(
+    (source: HTMLImageElement, w: number, h: number, epoch: number): boolean => {
+      if (w < 200 || h < 200 || epoch !== captureEpochRef.current) return false;
+      const crop = boardCropRef.current;
+      // 第 1 层：64×36 极低分辨率缩略图对比（锁定框选时仅采样框选区域）
+      const tw = 64;
+      const th = 36;
+      if (!thumbCanvasRef.current) {
+        const c = document.createElement("canvas");
+        c.width = tw;
+        c.height = th;
+        thumbCanvasRef.current = c;
       }
-      if (diffSum / (tw * th * 3) < 2.2) return;
-    }
-    lastThumbRef.current = new Uint8ClampedArray(tData);
+      const tCtx = thumbCanvasRef.current.getContext("2d", { willReadFrequently: true });
+      if (!tCtx) return false;
+      if (crop) {
+        const sx = Math.max(0, Math.floor(w * crop.x));
+        const sy = Math.max(0, Math.floor(h * crop.y));
+        const sw = Math.max(16, Math.min(w - sx, Math.round(w * crop.w)));
+        const sh = Math.max(16, Math.min(h - sy, Math.round(h * crop.h)));
+        tCtx.drawImage(source, sx, sy, sw, sh, 0, 0, tw, th);
+      } else {
+        tCtx.drawImage(source, 0, 0, tw, th);
+      }
+      const tData = tCtx.getImageData(0, 0, tw, th).data;
+      const prevThumb = lastThumbRef.current;
+      const diffThreshold = crop ? 1.8 : 1.5;
+      if (prevThumb && prevThumb.length === tData.length) {
+        let diffSum = 0;
+        for (let i = 0; i < tData.length; i += 4) {
+          diffSum +=
+            Math.abs(tData[i] - prevThumb[i]) +
+            Math.abs(tData[i + 1] - prevThumb[i + 1]) +
+            Math.abs(tData[i + 2] - prevThumb[i + 2]);
+        }
+        if (diffSum / (tw * th * 3) < diffThreshold) {
+          return true;
+        }
+      }
 
-    // 第 2 层：画全帧到离屏 canvas，执行棋盘像素识别（传入锁定框选区域）
-    if (!shareCanvasRef.current) {
-      shareCanvasRef.current = document.createElement("canvas");
-    }
-    const canvas = shareCanvasRef.current;
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return;
-    ctx.drawImage(source, 0, 0, w, h);
-    const res = recognizeBoardFromImageData(ctx.getImageData(0, 0, w, h), {
-      boardRect: crop,
-    });
-    if (epoch !== captureEpochRef.current) return;
-    // 实时捕获模式下过滤无合法落点的误识别帧，保留上一轮有效推荐
-    if (!res.found || !res.board || res.reason) return;
-    if (res.confidence < 0.55) return;
+      // 第 2 层：复用 shareCanvasRef 避免二次 putImageData，且先跳过 3× HUD 裁剪编码
+      if (!shareCanvasRef.current) {
+        shareCanvasRef.current = document.createElement("canvas");
+      }
+      const canvas = shareCanvasRef.current;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return false;
+      ctx.drawImage(source, 0, 0, w, h);
+      const res = recognizeBoardFromImageData(ctx.getImageData(0, 0, w, h), {
+        boardRect: crop,
+        sourceCanvas: canvas,
+        skipHudCrop: true,
+      });
+      if (epoch !== captureEpochRef.current) return false;
 
-    // 第 3 层：仅盘面哈希变化时才更新状态并调用 1 次 HUD OCR
-    if (res.board.join("") === lastBoardHashRef.current) return;
-    const seq = ++processSeqRef.current;
-    await applyVisionResultRef.current(res, seq, true, false, true);
-  }, []);
+      // 关键修复：仅在确实识别出合法盘面后才提交 lastThumbRef，防止淡入/动画帧锁死导致漏识
+      const minConf = crop ? 0.5 : 0.55;
+      if (!res.found || !res.board || !res.rect || res.reason || res.confidence < minConf) {
+        return false;
+      }
+      lastThumbRef.current = new Uint8ClampedArray(tData);
+
+      // 第 3 层：仅盘面哈希变化时才生成 3× HUD 裁剪图并派发异步 OCR
+      if (res.board.join("") === lastBoardHashRef.current) return true;
+      res.hudCropBase64 = cixin.available ? extractHudCropBase64(canvas, w, h, res.rect) : null;
+      const seq = ++processSeqRef.current;
+      applyVisionResultRef.current(res, seq, true, false, true);
+      return true;
+    },
+    [],
+  );
 
   /**
-   * 链式单帧捕获调度（对齐抓鬼 captureEpoch + setTimeout 模式），杜绝并发积压与旧源回写。
+   * 链式单帧捕获调度（对齐抓鬼 captureEpoch + 动态 setTimeout 模式），杜绝并发积压与旧源回写。
    */
   const captureOneFrame = useCallback(
     async function capture(epoch: number) {
       if (epoch !== captureEpochRef.current || !sharingRef.current) return;
       let customScheduled = false;
+      let boardStable = false;
+      const isObsMode = Boolean(activeObsTargetRef.current);
       try {
-        // OBS WebSocket 直连截图（含自动退避重连）
+        // OBS WebSocket 共享直连截图（含自动退避重连）
         const obsTarget = activeObsTargetRef.current;
-        const obsClient = obsClientRef.current;
-        if (obsTarget && obsClient) {
-          if (!obsClient.isOpen) {
+        if (obsTarget) {
+          let activeClient = getSharedObsClient();
+          if (!activeClient) {
             const attempt = obsReconnectAttemptsRef.current + 1;
             if (attempt <= OBS_RECONNECT_DELAYS_MS.length) {
               obsReconnectAttemptsRef.current = attempt;
@@ -629,12 +700,8 @@ function VisionPanel({ active }: { active: boolean }) {
               setStatusMsg(`OBS 连接断开，正在第 ${attempt}/${OBS_RECONNECT_DELAYS_MS.length} 次重连…`);
               const cfg = loadObsConfig();
               try {
-                const nextClient = await ObsWsClient.connect(cfg.url, cfg.password, 3500);
-                if (epoch !== captureEpochRef.current) {
-                  nextClient.close();
-                  return;
-                }
-                obsClientRef.current = nextClient;
+                activeClient = await connectSharedObsClient(cfg.url, cfg.password, 3500, true);
+                if (epoch !== captureEpochRef.current) return;
                 obsReconnectAttemptsRef.current = 0;
                 setObsConnected(true);
                 setStatusMsg(`OBS 已重连：${obsTarget}`);
@@ -654,19 +721,18 @@ function VisionPanel({ active }: { active: boolean }) {
               setObsConnected(false);
               setStatusMsg("OBS WebSocket 重连失败，请检查 OBS 后重新连接");
               toast("OBS WebSocket 已断开", "err");
+              customScheduled = true;
               return;
             }
           } else {
             obsReconnectAttemptsRef.current = 0;
           }
-          const activeClient = obsClientRef.current;
-          if (!activeClient?.isOpen) return;
           const dataUrl = await activeClient.getSourceScreenshot(obsTarget);
           if (epoch !== captureEpochRef.current) return;
           lastFullFrameRef.current = dataUrl;
           const img = await loadImageElement(dataUrl);
           if (epoch !== captureEpochRef.current) return;
-          await checkAndRecognizeCanvas(img, img.naturalWidth, img.naturalHeight, epoch);
+          boardStable = checkAndRecognizeCanvas(img, img.naturalWidth, img.naturalHeight, epoch);
           return;
         }
 
@@ -679,12 +745,13 @@ function VisionPanel({ active }: { active: boolean }) {
           lastFullFrameRef.current = dataUrl;
           const img = await loadImageElement(dataUrl);
           if (epoch !== captureEpochRef.current) return;
-          await checkAndRecognizeCanvas(img, img.naturalWidth, img.naturalHeight, epoch);
+          boardStable = checkAndRecognizeCanvas(img, img.naturalWidth, img.naturalHeight, epoch);
         }
       } catch (e) {
         if (epoch !== captureEpochRef.current) return;
         const msg = e instanceof Error ? e.message : String(e);
-        if (/已关闭|已断开|已最小化/.test(msg)) {
+        // OBS 模式下不因“已断开”停用，交由 finally 调度下一拍触发退避重连
+        if (!isObsMode && /已关闭|已最小化/.test(msg)) {
           stopShare(true);
           setStatusMsg(msg);
           toast(msg, "err");
@@ -692,7 +759,9 @@ function VisionPanel({ active }: { active: boolean }) {
         }
       } finally {
         if (epoch === captureEpochRef.current && sharingRef.current && !customScheduled) {
-          shareTimerRef.current = window.setTimeout(() => void capture(epoch), 750);
+          // 动态节拍：等待玩家打开棋盘时 350ms 快速捕捉；已稳定看到棋盘时 650ms 省资源
+          const nextDelay = boardStable ? 650 : 350;
+          shareTimerRef.current = window.setTimeout(() => void capture(epoch), nextDelay);
         }
       }
     },
@@ -700,8 +769,8 @@ function VisionPanel({ active }: { active: boolean }) {
   );
 
   const refreshObsTargets = useCallback(async () => {
-    const client = obsClientRef.current;
-    if (!client || !client.isOpen) return;
+    const client = getSharedObsClient();
+    if (!client) return;
     setPickerLoading(true);
     try {
       const targets = await client.listCaptureTargetsWithThumbs();
@@ -718,16 +787,16 @@ function VisionPanel({ active }: { active: boolean }) {
   }, [toast]);
 
   async function handleConnectObs() {
-    if (obsConnected && obsClientRef.current?.isOpen) {
+    if (obsConnectBusyRef.current) return;
+    if (getSharedObsClient()) {
       await refreshObsTargets();
       return;
     }
     saveObsConfig(obsConfig);
+    obsConnectBusyRef.current = true;
     setObsConnecting(true);
     try {
-      obsClientRef.current?.close();
-      const client = await ObsWsClient.connect(obsConfig.url, obsConfig.password);
-      obsClientRef.current = client;
+      const client = await connectSharedObsClient(obsConfig.url, obsConfig.password);
       setObsConnected(true);
       const targets = await client.listCaptureTargetsWithThumbs();
       setPickerObsTargets(targets);
@@ -739,6 +808,7 @@ function VisionPanel({ active }: { active: boolean }) {
       setObsConnected(false);
       toast(e instanceof Error ? e.message : "连接 OBS 失败", "err");
     } finally {
+      obsConnectBusyRef.current = false;
       setObsConnecting(false);
     }
   }
@@ -748,12 +818,11 @@ function VisionPanel({ active }: { active: boolean }) {
       stopShare(true);
       activeObsTargetRef.current = null;
     }
-    obsClientRef.current?.close();
-    obsClientRef.current = null;
+    closeSharedObsClient();
     setObsConnected(false);
     setPickerObsTargets([]);
     setPickerSelectedId("");
-    toast("已断开 OBS 连接");
+    toast("已断开 OBS 共享连接");
   }
 
   const refreshCaptureSources = useCallback(async () => {
@@ -786,6 +855,15 @@ function VisionPanel({ active }: { active: boolean }) {
     setBoardCrop(saved);
   }, []);
 
+  const resetBoardTrackingForNewSource = useCallback(() => {
+    lastThumbRef.current = null;
+    lastBoardHashRef.current = "";
+    prevBoardRef.current = null;
+    lastTop1Ref.current = null;
+    lastFullFrameRef.current = null;
+    lastRecognizedAtRef.current = 0;
+  }, []);
+
   const startNativeCapture = useCallback(
     (source: CixinCaptureSource) => {
       stopShare(true);
@@ -793,7 +871,7 @@ function VisionPanel({ active }: { active: boolean }) {
       activeSourceRef.current = source;
       const nextKey = source.kind === "screen" ? `screen:${source.title}` : `win:${source.title}`;
       applySourceKey(nextKey);
-      lastThumbRef.current = null;
+      resetBoardTrackingForNewSource();
       sharingRef.current = true;
       setShareLabel(source.title);
       setSharing(true);
@@ -803,12 +881,12 @@ function VisionPanel({ active }: { active: boolean }) {
       const epoch = captureEpochRef.current;
       void captureOneFrame(epoch);
     },
-    [applySourceKey, captureOneFrame, stopShare, toast],
+    [applySourceKey, captureOneFrame, resetBoardTrackingForNewSource, stopShare, toast],
   );
 
   const startObsCapture = useCallback(
     (targetName: string, kind: "input" | "scene") => {
-      if (!obsClientRef.current?.isOpen) {
+      if (!getSharedObsClient()) {
         toast("OBS WebSocket 未连接", "err");
         return;
       }
@@ -816,7 +894,7 @@ function VisionPanel({ active }: { active: boolean }) {
       activeSourceRef.current = null;
       activeObsTargetRef.current = targetName;
       applySourceKey(`obs:${kind}:${targetName}`);
-      lastThumbRef.current = null;
+      resetBoardTrackingForNewSource();
       sharingRef.current = true;
       setShareLabel(`OBS: ${targetName}`);
       setSharing(true);
@@ -826,7 +904,7 @@ function VisionPanel({ active }: { active: boolean }) {
       const epoch = captureEpochRef.current;
       void captureOneFrame(epoch);
     },
-    [applySourceKey, captureOneFrame, stopShare, toast],
+    [applySourceKey, captureOneFrame, resetBoardTrackingForNewSource, stopShare, toast],
   );
 
   function handleOpenPicker() {
@@ -973,22 +1051,49 @@ function VisionPanel({ active }: { active: boolean }) {
     return () => window.removeEventListener("paste", onPaste);
   }, [active, processImageSource]);
 
+  const overlaySyncRef = useRef({
+    pushOverlay,
+    boardState,
+    strategy,
+    prefs,
+    sharing,
+    currentLocation,
+    statusMsg,
+    stopShare,
+    startObsCapture,
+    startNativeCapture,
+  });
+  overlaySyncRef.current = {
+    pushOverlay,
+    boardState,
+    strategy,
+    prefs,
+    sharing,
+    currentLocation,
+    statusMsg,
+    stopShare,
+    startObsCapture,
+    startNativeCapture,
+  };
+
   useEffect(() => {
     if (!cixin.available) return;
     const un1 = listen<StrategyMode>(CIXIN_EV.setStrategy, (ev) => {
       setStrategy(ev.payload);
     });
     const un2 = listen(CIXIN_EV.overlayReady, () => {
-      pushOverlay(boardState, strategy, prefs, sharing, currentLocation, statusMsg);
+      const s = overlaySyncRef.current;
+      s.pushOverlay(s.boardState, s.strategy, s.prefs, s.sharing, s.currentLocation, s.statusMsg);
     });
     const un3 = listen(CIXIN_EV.toggleCapture, () => {
+      const s = overlaySyncRef.current;
       if (sharingRef.current) {
-        stopShare(false);
-      } else if (activeObsTargetRef.current && obsClientRef.current?.isOpen) {
+        s.stopShare(false);
+      } else if (activeObsTargetRef.current && getSharedObsClient()) {
         const kind = sourceKeyRef.current.startsWith("obs:scene:") ? "scene" : "input";
-        startObsCapture(activeObsTargetRef.current, kind);
+        s.startObsCapture(activeObsTargetRef.current, kind);
       } else if (activeSourceRef.current && cixin.available) {
-        startNativeCapture(activeSourceRef.current);
+        s.startNativeCapture(activeSourceRef.current);
       }
     });
     return () => {
@@ -996,18 +1101,7 @@ function VisionPanel({ active }: { active: boolean }) {
       void un2.then((fn) => fn());
       void un3.then((fn) => fn());
     };
-  }, [
-    boardState,
-    currentLocation,
-    prefs,
-    pushOverlay,
-    startNativeCapture,
-    startObsCapture,
-    statusMsg,
-    stopShare,
-    strategy,
-    sharing,
-  ]);
+  }, []);
 
   async function handleOpenOverlay() {
     try {
@@ -1207,7 +1301,10 @@ function VisionPanel({ active }: { active: boolean }) {
               value={currentLocation?.mapId ?? ""}
               onChange={(e) => {
                 const v = e.target.value as MapId | "";
-                setCurrentLocation(v ? { mapId: v, source: "manual" } : null);
+                manualLocSeqRef.current += 1;
+                const next = v ? { mapId: v, source: "manual" as const } : null;
+                currentLocationRef.current = next;
+                setCurrentLocation(next);
               }}
               title="连续识图时会自动根据左上角坐标或新落白子反推你刚去的地图，也可手动指定"
             >

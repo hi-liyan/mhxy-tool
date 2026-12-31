@@ -26,7 +26,13 @@ import {
   type OcrRegion,
   type ZhuaguiSamplesStats,
 } from "../storage";
-import { ObsWsClient, loadObsConfig } from "./obsClient";
+import {
+  connectSharedObsClient,
+  getSharedObsClient,
+  loadObsConfig,
+  subscribeObsConnection,
+  type ObsWsClient,
+} from "./obsClient";
 import { useUi } from "./ui";
 import {
   GHOST_ARCHETYPES,
@@ -347,6 +353,12 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const [ocrDebug, setOcrDebug] = useState<OcrDebugSnapshot | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [obsConnected, setObsConnected] = useState(false);
+  useEffect(() => {
+    return subscribeObsConnection((connected, client) => {
+      setObsConnected(connected);
+      obsClientRef.current = client;
+    });
+  }, []);
   const [hasPanelEvidence, setHasPanelEvidence] = useState(false);
   const [hasSavedPanel, setHasSavedPanel] = useState(false);
   const [panelLocked, setPanelLocked] = useState(false);
@@ -2869,9 +2881,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       let customScheduled = false;
       try {
         const obsScene = activeObsSceneRef.current;
-        const obsClient = obsClientRef.current;
-        if (obsScene && obsClient) {
-          if (!obsClient.isOpen) {
+        if (obsScene) {
+          let activeClient = getSharedObsClient();
+          if (!activeClient) {
             const attempt = obsReconnectAttemptsRef.current + 1;
             const delays = [1000, 2000, 5000, 10000, 10000];
             if (attempt <= delays.length) {
@@ -2880,12 +2892,12 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
               setStatusText(`OBS 连接断开，正在第 ${attempt}/${delays.length} 次重连…`);
               const cfg = loadObsConfig();
               try {
-                const nextClient = await ObsWsClient.connect(cfg.url, cfg.password, 3500);
+                const nextClient = await connectSharedObsClient(cfg.url, cfg.password, 3500, true);
                 if (epoch !== captureSession.current) {
-                  nextClient.close();
                   return;
                 }
                 obsClientRef.current = nextClient;
+                activeClient = nextClient;
                 obsReconnectAttemptsRef.current = 0;
                 setObsConnected(true);
                 setStatusText(`OBS 已重连：${obsScene}`);
@@ -2902,12 +2914,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
               setObsConnected(false);
               setStatusText("OBS WebSocket 重连失败，请检查 OBS 后重新连接。");
               toast("OBS WebSocket 已断开", "err");
+              customScheduled = true;
               return;
             }
           } else {
+            obsClientRef.current = activeClient;
             obsReconnectAttemptsRef.current = 0;
           }
-          const activeClient = obsClientRef.current;
           if (!activeClient?.isOpen) return;
           const dataUrl = await activeClient.getSourceScreenshot(obsScene);
           if (epoch !== captureSession.current || session !== tracker.current) return;
@@ -3014,7 +3027,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     const unToggle = listen(ZHUAGUI_EV.toggleCapture, () => {
       if (sharingRef.current) {
         stopShare();
-      } else if (lastCaptureKindRef.current === "obs" && lastObsSceneRef.current && obsClientRef.current?.isOpen) {
+      } else if (lastCaptureKindRef.current === "obs" && lastObsSceneRef.current && getSharedObsClient()) {
         startObsCapture(lastObsSceneRef.current);
       } else if (lastCaptureKindRef.current === "window" && lastSourceRef.current) {
         startNativeCapture(lastSourceRef.current);
@@ -3056,8 +3069,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       if (mediaStreamRef.current) {
         for (const track of mediaStreamRef.current.getTracks()) track.stop();
       }
-      obsClientRef.current?.close();
-      obsClientRef.current = null;
+      // 卸载时不关闭全局共享 OBS 连接，避免影响慈心渡鬼
       flushCombatOnExit();
       void zhuagui.unloadModels().catch(() => {});
     };

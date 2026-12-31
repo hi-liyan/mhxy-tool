@@ -12,6 +12,10 @@ export interface BoardRect {
 export interface RecognizeBoardOptions {
   /** 归一化手动框选区域；传入后仅在该区域内定位棋盘，HUD 坐标仍从原图反推裁剪 */
   boardRect?: BoardCropRect | null;
+  /** 可选传入已绘制好原图的 Canvas，避免重复 putImageData 拷贝 */
+  sourceCanvas?: HTMLCanvasElement | null;
+  /** 为 true 时跳过 3× HUD 裁剪 PNG 生成（调用方可在盘面变化后再按需调用 extractHudCropBase64） */
+  skipHudCrop?: boolean;
 }
 
 export interface HudLocation {
@@ -419,9 +423,9 @@ export function parseHudOcrText(rawText: string): HudLocation | null {
 }
 
 /**
- * 裁剪截图左上角游戏 HUD 区域（`地图名[X, Y]`），放大 3 倍输出 PNG Base64 供 Windows 原生 OCR 识别。
+ * 裁剪截图左上角游戏 HUD 区域（`地图名[X, Y]`），放大 3 倍输出 PNG Base64 供 OCR 识别。
  */
-function extractHudCropBase64(
+export function extractHudCropBase64(
   srcCanvas: HTMLCanvasElement,
   imgW: number,
   imgH: number,
@@ -463,20 +467,59 @@ export function recognizeBoardFromImageData(
     return { found: false, board: null, rect: null, confidence: 0, reason: "图片尺寸过小" };
   }
 
-  const srcCanvas = document.createElement("canvas");
-  srcCanvas.width = imgW;
-  srcCanvas.height = imgH;
-  const srcCtx = srcCanvas.getContext("2d");
-  if (!srcCtx) {
-    return { found: false, board: null, rect: null, confidence: 0, reason: "Canvas 初始化失败" };
+  let srcCanvas = opts?.sourceCanvas ?? null;
+  if (!srcCanvas || srcCanvas.width !== imgW || srcCanvas.height !== imgH) {
+    srcCanvas = document.createElement("canvas");
+    srcCanvas.width = imgW;
+    srcCanvas.height = imgH;
+    const srcCtx = srcCanvas.getContext("2d");
+    if (!srcCtx) {
+      return { found: false, board: null, rect: null, confidence: 0, reason: "Canvas 初始化失败" };
+    }
+    srcCtx.putImageData(imgData, 0, 0);
   }
-  srcCtx.putImageData(imgData, 0, 0);
 
   const lockedCrop = isValidBoardCropRect(opts?.boardRect) ? opts.boardRect : null;
   const roiX = lockedCrop ? Math.max(0, Math.floor(imgW * lockedCrop.x)) : 0;
   const roiY = lockedCrop ? Math.max(0, Math.floor(imgH * lockedCrop.y)) : 0;
   const roiW = lockedCrop ? Math.max(80, Math.min(imgW - roiX, Math.round(imgW * lockedCrop.w))) : imgW;
   const roiH = lockedCrop ? Math.max(80, Math.min(imgH - roiY, Math.round(imgH * lockedCrop.h))) : imgH;
+
+  const buildResult = (usedRect: BoardRect, board: BoardState, confidence: number): VisionResult => {
+    const legal = getLegalMoves(board, 1);
+    const hasEmpty = board.some((c) => c === 0);
+    const hudCropBase64 = opts?.skipHudCrop ? null : extractHudCropBase64(srcCanvas!, imgW, imgH, usedRect);
+    return {
+      found: true,
+      board,
+      rect: usedRect,
+      confidence,
+      hudCropBase64,
+      reason: hasEmpty && legal.length === 0 ? "当前白子暂无合法落点（可能轮到黑子或局部被遮挡，可点击棋盘修正）" : undefined,
+    };
+  };
+
+  if (lockedCrop) {
+    // 1) 紧框优先：直接在框选矩形居中正方形内精定位 9×9 网格线，避免无用滑窗扫描与 90% maxS 限制
+    const side = Math.min(roiW, roiH);
+    const directRect: BoardRect = {
+      x: roiX + Math.round((roiW - side) / 2),
+      y: roiY + Math.round((roiH - side) / 2),
+      w: side,
+      h: side,
+    };
+    const refinedDirect = refineGridRect(data, imgW, imgH, directRect);
+    if (refinedDirect) {
+      const board = classify64Cells(data, imgW, refinedDirect);
+      if (isValidBoard(board)) {
+        return buildResult(refinedDirect, board, 0.92);
+      }
+    }
+    const rawBoard = classify64Cells(data, imgW, { x: roiX, y: roiY, w: roiW, h: roiH });
+    if (isValidBoard(rawBoard)) {
+      return buildResult({ x: roiX, y: roiY, w: roiW, h: roiH }, rawBoard, 0.85);
+    }
+  }
 
   // 下采样到宽约 480px 做快速粗定位（仅处理 ROI）
   const targetW = Math.min(roiW, 480);
@@ -492,21 +535,7 @@ export function recognizeBoardFromImageData(
   downCtx.drawImage(srcCanvas, roiX, roiY, roiW, roiH, 0, 0, targetW, targetH);
   const downData = downCtx.getImageData(0, 0, targetW, targetH).data;
 
-  const buildResult = (usedRect: BoardRect, board: BoardState, confidence: number): VisionResult => {
-    const legal = getLegalMoves(board, 1);
-    const hasEmpty = board.some((c) => c === 0);
-    const hudCropBase64 = extractHudCropBase64(srcCanvas, imgW, imgH, usedRect);
-    return {
-      found: true,
-      board,
-      rect: usedRect,
-      confidence,
-      hudCropBase64,
-      reason: hasEmpty && legal.length === 0 ? "当前白子暂无合法落点（可能轮到黑子或局部被遮挡，可点击棋盘修正）" : undefined,
-    };
-  };
-
-  const tryMatch = (candidates: CandidateBox[]): VisionResult | null => {
+  const tryMatch = (candidates: CandidateBox[], isLocked: boolean): VisionResult | null => {
     for (const cand of candidates) {
       const roughRect: BoardRect = {
         x: roiX + Math.round(cand.x * scale),
@@ -525,36 +554,17 @@ export function recognizeBoardFromImageData(
         }
       }
       if (!isValidBoard(board)) continue;
-      return buildResult(usedRect, board, Math.min(1, cand.score / 120));
+      // 锁定框选区时已通过用户约束，避免小窗口无左面板打分偏低被实时过滤误丢
+      const conf = isLocked ? Math.max(0.8, Math.min(1, cand.score / 120)) : Math.min(1, cand.score / 120);
+      return buildResult(usedRect, board, conf);
     }
     return null;
   };
 
   if (lockedCrop) {
-    // 锁定框选区时：允许不含左侧深藏青面板，提高紧框棋盘时的命中率与速度
     const roiCandidates = locateBoardCandidates(downData, targetW, targetH, true);
-    const hitRoi = tryMatch(roiCandidates);
+    const hitRoi = tryMatch(roiCandidates, true);
     if (hitRoi) return hitRoi;
-
-    // 兜底：若用户几乎紧贴 8×8 棋盘边框拖拽，直接尝试在框选矩形内精定位或按 8×8 切格
-    const side = Math.min(roiW, roiH);
-    const directRect: BoardRect = {
-      x: roiX + Math.round((roiW - side) / 2),
-      y: roiY + Math.round((roiH - side) / 2),
-      w: side,
-      h: side,
-    };
-    const refinedDirect = refineGridRect(data, imgW, imgH, directRect);
-    if (refinedDirect) {
-      const board = classify64Cells(data, imgW, refinedDirect);
-      if (isValidBoard(board)) {
-        return buildResult(refinedDirect, board, 0.9);
-      }
-    }
-    const rawBoard = classify64Cells(data, imgW, { x: roiX, y: roiY, w: roiW, h: roiH });
-    if (isValidBoard(rawBoard)) {
-      return buildResult({ x: roiX, y: roiY, w: roiW, h: roiH }, rawBoard, 0.8);
-    }
     return {
       found: false,
       board: null,
@@ -566,11 +576,11 @@ export function recognizeBoardFromImageData(
 
   // 未锁定时：第一优先带左侧深藏青面板约束；若未命中，启用无左面板兜底
   const primary = locateBoardCandidates(downData, targetW, targetH, false);
-  const hitPrimary = tryMatch(primary);
+  const hitPrimary = tryMatch(primary, false);
   if (hitPrimary) return hitPrimary;
 
   const fallback = locateBoardCandidates(downData, targetW, targetH, true);
-  const hitFallback = tryMatch(fallback);
+  const hitFallback = tryMatch(fallback, false);
   if (hitFallback) return hitFallback;
 
   return {

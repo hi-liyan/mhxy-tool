@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cixin, zhuagui, type CixinCaptureSource } from "../storage";
 import {
-  ObsWsClient,
+  connectSharedObsClient,
   loadObsConfig,
   saveObsConfig,
   type ObsCaptureTarget,
@@ -153,10 +153,10 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
   }, [boxSelectOpen, boxSnapshot, dragRect, dragStart]);
 
   async function handleConnectObs() {
+    if (obsConnecting) return;
     setObsConnecting(true);
     try {
-      zg.obsClientRef.current?.close();
-      const client = await ObsWsClient.connect(obsConfig.url, obsConfig.password);
+      const client = await connectSharedObsClient(obsConfig.url, obsConfig.password);
       zg.obsClientRef.current = client;
       saveObsConfig(obsConfig);
       zg.setObsConnected(true);
@@ -1569,7 +1569,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                       setPickerOpen(false);
                     }}
                   >
-                    <img src={`data:image/jpeg;base64,${src.thumbBase64}`} alt={src.title} />
+                    <img src={`data:image/bmp;base64,${src.thumbBase64}`} alt={src.title} />
                     <span>{src.title}</span>
                   </button>
                 ))}

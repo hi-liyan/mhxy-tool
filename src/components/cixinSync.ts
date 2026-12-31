@@ -70,7 +70,7 @@ function readAllBoardCrops(): Record<string, BoardCropRect> {
 export function loadBoardCropRect(sourceKey?: string | null): BoardCropRect | null {
   const all = readAllBoardCrops();
   const key = normalizeBoardSourceKey(sourceKey);
-  return all[key] ?? all[DEFAULT_CROP_SOURCE_KEY] ?? null;
+  return all[key] ?? null;
 }
 
 export function saveBoardCropRect(sourceKey: string | null | undefined, rect: BoardCropRect): void {
@@ -85,9 +85,6 @@ export function saveBoardCropRect(sourceKey: string | null | undefined, rect: Bo
       h: Math.max(0, Math.min(1 - rect.y, rect.h)),
     };
     all[key] = clean;
-    if (key !== DEFAULT_CROP_SOURCE_KEY && !all[DEFAULT_CROP_SOURCE_KEY]) {
-      all[DEFAULT_CROP_SOURCE_KEY] = clean;
-    }
     localStorage.setItem(BOARD_CROPS_KEY, JSON.stringify(all));
   } catch {
     // 忽略浏览器存储限制

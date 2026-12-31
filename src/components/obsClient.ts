@@ -381,20 +381,32 @@ export class ObsWsClient {
       currentSceneSourceNames,
     });
 
-    const result: ObsCaptureTarget[] = [];
-    for (const target of targets.slice(0, 24)) {
-      let thumbDataUrl = "";
-      try {
-        thumbDataUrl = await this.getSourceScreenshot(target.name, 320, 180);
-      } catch {
-        // 单个源无缩略图时仍允许选中
-      }
-      result.push({ ...target, thumbDataUrl });
+    const sliced = targets.slice(0, 24);
+    const result: ObsCaptureTarget[] = new Array(sliced.length);
+    const concurrency = 4;
+    for (let i = 0; i < sliced.length; i += concurrency) {
+      const batch = sliced.slice(i, i + concurrency);
+      await Promise.all(
+        batch.map(async (target, offset) => {
+          let thumbDataUrl = "";
+          try {
+            thumbDataUrl = await this.getSourceScreenshot(target.name, 320, 180, 1500);
+          } catch {
+            // 单个源无缩略图时仍允许选中
+          }
+          result[i + offset] = { ...target, thumbDataUrl };
+        }),
+      );
     }
     return result;
   }
 
-  async getSourceScreenshot(sourceName: string, width?: number, height?: number): Promise<string> {
+  async getSourceScreenshot(
+    sourceName: string,
+    width?: number,
+    height?: number,
+    timeoutMs = 4000,
+  ): Promise<string> {
     const req: Record<string, unknown> = {
       sourceName,
       imageFormat: "jpg",
@@ -402,7 +414,7 @@ export class ObsWsClient {
     };
     if (width) req.imageWidth = width;
     if (height) req.imageHeight = height;
-    const res = await this.request("GetSourceScreenshot", req);
+    const res = await this.request("GetSourceScreenshot", req, timeoutMs);
     const imgData = typeof res.imageData === "string" ? res.imageData : "";
     if (!imgData) throw new Error("OBS 未返回画面数据");
     return imgData.startsWith("data:") ? imgData : `data:image/jpeg;base64,${imgData}`;
@@ -421,4 +433,89 @@ export class ObsWsClient {
       // 忽略关闭异常
     }
   }
+}
+
+type ObsConnListener = (connected: boolean, client: ObsWsClient | null) => void;
+
+let sharedClient: ObsWsClient | null = null;
+let sharedUrl = "";
+let sharedConnectSeq = 0;
+let sharedConnectPromise: Promise<ObsWsClient> | null = null;
+const obsConnListeners = new Set<ObsConnListener>();
+
+function notifyObsConnListeners(): void {
+  const open = Boolean(sharedClient?.isOpen);
+  const current = open ? sharedClient : null;
+  for (const fn of obsConnListeners) {
+    try {
+      fn(open, current);
+    } catch {
+      // 忽略单个订阅方异常
+    }
+  }
+}
+
+export function getSharedObsClient(): ObsWsClient | null {
+  return sharedClient?.isOpen ? sharedClient : null;
+}
+
+export function subscribeObsConnection(listener: ObsConnListener): () => void {
+  obsConnListeners.add(listener);
+  const open = Boolean(sharedClient?.isOpen);
+  listener(open, open ? sharedClient : null);
+  return () => {
+    obsConnListeners.delete(listener);
+  };
+}
+
+/**
+ * 复用应用级共享 OBS WebSocket 连接（抓鬼与慈心共用同一条连接，避免重复建连与并发泄漏）。
+ */
+export async function connectSharedObsClient(
+  url: string,
+  password: string,
+  timeoutMs = 5000,
+  forceReconnect = false,
+): Promise<ObsWsClient> {
+  const normalizedUrl = url.trim();
+  if (!forceReconnect && sharedClient?.isOpen && sharedUrl === normalizedUrl) {
+    return sharedClient;
+  }
+  if (!forceReconnect && sharedConnectPromise && sharedUrl === normalizedUrl) {
+    return sharedConnectPromise;
+  }
+  const seq = ++sharedConnectSeq;
+  sharedUrl = normalizedUrl;
+  const promise = (async () => {
+    const next = await ObsWsClient.connect(normalizedUrl, password, timeoutMs);
+    if (seq !== sharedConnectSeq) {
+      next.close();
+      throw new Error("OBS 连接已被新请求替代");
+    }
+    if (sharedClient && sharedClient !== next) {
+      sharedClient.close();
+    }
+    sharedClient = next;
+    notifyObsConnListeners();
+    return next;
+  })();
+  sharedConnectPromise = promise;
+  try {
+    return await promise;
+  } finally {
+    if (sharedConnectPromise === promise) {
+      sharedConnectPromise = null;
+    }
+  }
+}
+
+export function closeSharedObsClient(): void {
+  sharedConnectSeq += 1;
+  sharedConnectPromise = null;
+  if (sharedClient) {
+    const old = sharedClient;
+    sharedClient = null;
+    old.close();
+  }
+  notifyObsConnListeners();
 }
