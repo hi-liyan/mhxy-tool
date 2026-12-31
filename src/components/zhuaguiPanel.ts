@@ -44,9 +44,9 @@ export function validPanel(r: PanelRect | undefined): r is PanelRect {
     [r.x, r.y, r.w, r.h].every(Number.isFinite) &&
     r.x >= 0 &&
     r.y >= 0 &&
-    r.w >= 0.08 &&
+    r.w >= 0.04 &&
     r.w <= 0.65 &&
-    r.h >= 0.08 &&
+    r.h >= 0.04 &&
     r.h <= 0.85 &&
     r.x + r.w <= 1.000001 &&
     r.y + r.h <= 1.000001 &&
@@ -348,6 +348,8 @@ export class PanelSession {
   key = "";
   rect?: PanelRect;
   verified = false;
+  /** 用户手动框选锁定的区域：禁用自动扩框与全图重扫 */
+  locked = false;
   misses = 0;
   nextScan = 0;
   nextReview = 0;
@@ -360,6 +362,7 @@ export class PanelSession {
     this.key = key;
     this.rect = useCache ? readPanel(key) : undefined;
     this.verified = !!this.rect;
+    this.locked = false;
     this.evidence = undefined;
     this.nextScan = 0;
     this.rescan = false;

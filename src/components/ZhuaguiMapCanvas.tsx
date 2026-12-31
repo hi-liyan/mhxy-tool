@@ -105,12 +105,55 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false, maxHeight }
       const maxInnerW = Math.max(80, availW - padL - padR);
       const maxInnerH = maxHeight !== undefined ? Math.max(60, maxHeight - padT - padB) : Infinity;
 
-      // 严格等比 contain：宽优先铺满，仅在超过 maxHeight 时等比缩小
+      // 浮窗模式下对极端长宽比地图（如大唐境外 640×120、碗子山 96×192）启用以点位为中心的等比局部视口裁剪
+      const isElongatedWide = compact && trueRatio < 0.52;
+      const isElongatedTall = compact && trueRatio > 1.75;
+      const useViewportCrop = hasRealMap && (isElongatedWide || isElongatedTall);
+
+      let cropMinX = 0;
+      let cropMaxX = map.width;
+      let cropMinY = 0;
+      let cropMaxY = map.height;
+
+      if (useViewportCrop) {
+        // 目标视口保持接近 4:3（宽图）或 3:4（竖图），确保点位和周围地形清晰放大且比例严格不变
+        const targetViewportRatio = isElongatedWide ? 0.62 : 1.15;
+        let viewW = map.width;
+        let viewH = map.height;
+        if (isElongatedWide) {
+          // 高度占满，按目标比例裁宽，但至少覆盖 ±55 以便看清周围地标和范围框
+          viewH = map.height;
+          const unitPerPixelY = viewH / img.naturalHeight;
+          const unitPerPixelX = map.width / img.naturalWidth;
+          const desiredPxW = Math.min(img.naturalWidth, Math.round(img.naturalHeight / targetViewportRatio));
+          viewW = Math.max(Math.min(map.width, 130), Math.min(map.width, desiredPxW * unitPerPixelX));
+          // 确保以 (x,y) 为中心，边缘自动贴边
+          cropMinX = Math.max(0, Math.min(map.width - viewW, x - viewW / 2));
+          cropMaxX = cropMinX + viewW;
+          void unitPerPixelY;
+        } else {
+          // 竖图宽度占满，按目标比例裁高
+          viewW = map.width;
+          const unitPerPixelY = map.height / img.naturalHeight;
+          const desiredPxH = Math.min(img.naturalHeight, Math.round(img.naturalWidth * targetViewportRatio));
+          viewH = Math.max(Math.min(map.height, 130), Math.min(map.height, desiredPxH * unitPerPixelY));
+          cropMinY = Math.max(0, Math.min(map.height - viewH, y - viewH / 2));
+          cropMaxY = cropMinY + viewH;
+        }
+      }
+
+      // 基于当前视口真实像素比例计算 innerW/innerH，严格等比绝不拉伸或压扁
+      const srcFracW = (cropMaxX - cropMinX) / map.width;
+      const srcFracH = (cropMaxY - cropMinY) / map.height;
+      const viewRatio = hasRealMap
+        ? (img.naturalHeight * srcFracH) / Math.max(1, img.naturalWidth * srcFracW)
+        : (map.height * srcFracH) / Math.max(1, map.width * srcFracW);
+
       let innerW = maxInnerW;
-      let innerH = innerW * trueRatio;
+      let innerH = innerW * viewRatio;
       if (innerH > maxInnerH) {
         innerH = maxInnerH;
-        innerW = innerH / trueRatio;
+        innerW = innerH / viewRatio;
       }
       innerW = Math.round(innerW);
       innerH = Math.round(innerH);
@@ -131,10 +174,15 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false, maxHeight }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, cssW, cssH);
 
+      const spanX = Math.max(1, cropMaxX - cropMinX);
+      const spanY = Math.max(1, cropMaxY - cropMinY);
       const toCanvas = (mx: number, my: number): [number, number] => {
         const cx = Math.max(0, Math.min(map.width, mx));
         const cy = Math.max(0, Math.min(map.height, my));
-        return [offsetX + (cx / map.width) * innerW, offsetY + (1 - cy / map.height) * innerH];
+        return [
+          offsetX + ((cx - cropMinX) / spanX) * innerW,
+          offsetY + (1 - (cy - cropMinY) / spanY) * innerH,
+        ];
       };
 
       ctx.fillStyle = hasRealMap ? PALETTE.bgReal : PALETTE.bgGrid;
@@ -146,7 +194,11 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false, maxHeight }
       ctx.clip();
 
       if (hasRealMap) {
-        ctx.drawImage(img, offsetX, offsetY, innerW, innerH);
+        const sx = (cropMinX / map.width) * img.naturalWidth;
+        const sy = ((map.height - cropMaxY) / map.height) * img.naturalHeight;
+        const sw = srcFracW * img.naturalWidth;
+        const sh = srcFracH * img.naturalHeight;
+        ctx.drawImage(img, sx, sy, sw, sh, offsetX, offsetY, innerW, innerH);
       }
 
       // 网格线
@@ -266,7 +318,7 @@ export function ZhuaguiMapCanvas({ map, x, y, mode, compact = false, maxHeight }
 
       // compact 模式下用画布内角微水印替代外围坐标轴，腾出 100% 宽度
       if (compact) {
-        const sizeLabel = `${map.width}×${map.height}`;
+        const sizeLabel = useViewportCrop ? `局部 · ${map.width}×${map.height}` : `${map.width}×${map.height}`;
         ctx.font = "9px sans-serif";
         const sw = ctx.measureText(sizeLabel).width + 6;
         ctx.fillStyle = PALETTE.watermarkBg;

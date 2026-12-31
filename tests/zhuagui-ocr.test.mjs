@@ -9,6 +9,7 @@ registerHooks({
 });
 const {
   normalizeOcrProfile,
+  matchCanonicalGhostName,
   parseGhostCompletionMessage,
   parseGhostOcrTasks,
   parseAiCalibrationResponse,
@@ -16,7 +17,7 @@ const {
   learnFromCorrection,
 } = await import("../src/components/zhuaguiOcr.ts");
 const { mergeGhostTaskUpdate, ZHUAGUI_MAPS } = await import("../src/components/zhuaguiData.ts");
-const { computeZhuaguiStats, sanitizeZhuaguiLogEntries } = await import("../src/components/zhuaguiSync.ts");
+const { computeZhuaguiStats, formatDuration, sanitizeZhuaguiLogEntries } = await import("../src/components/zhuaguiSync.ts");
 const { complete, isConfirmedAutoReplace, isTaskPanelVisible } = await import("../src/components/zhuaguiPipeline.ts");
 const { buildObsCaptureTargetList } = await import("../src/components/obsClient.ts");
 const profile = normalizeOcrProfile(null);
@@ -369,7 +370,7 @@ test("P2 panels 位置记忆与旧版 profile 兼容性", () => {
   assert.equal(getPanelMemory(p, "src:1920x1080"), undefined);
 });
 
-const { computeNameArchetypeTendency, getGhostLore } = await import("../src/components/zhuaguiData.ts");
+const { computeNameArchetypeTendency } = await import("../src/components/zhuaguiData.ts");
 const { AutoSettleTracker, shouldSettleOnReplace } = await import("../src/components/zhuaguiPipeline.ts");
 const {
   EMPTY_MONSTER_TEMPLATES,
@@ -397,7 +398,6 @@ test("实机任务名号提取、典故简介与同图不同名号防误合并",
   assert.equal(b1.round, 8);
   assert.equal(b1.ghostName, "毒鬼王");
   assert.equal(b1.ghostTitle, "亥时二刻毒鬼王");
-  assert.ok(getGhostLore(b1.ghostName, "big")?.origin.includes("地藏经"));
 
   // 同图同邻近坐标但名号改变时必须判定为新任务
   const first = mergeGhostTaskUpdate(null, {
@@ -967,4 +967,58 @@ test("进战斗任务栏变空不触发自动结算、方案 5C 三路径结算�
   assert.ok(mapped);
   assert.ok(Math.abs(mapped.x - (0.68 + 0.1 * 0.32)) < 1e-6);
   assert.ok(Math.abs(mapped.y - (0.06 + 0.2 * 0.72)) < 1e-6);
+});
+
+test("本次优化：女娲神迹容错、鬼名漏字匹配/残缺隐藏、海底迷宫校准、不补零计时与锁定框结算", () => {
+  // 1. 女娲神迹形近/音近错字与双字近似容错
+  for (const line of [
+    "鬼王 女娲神迹(80,60)",
+    "鬼王 女蜗神逐(80,60)",
+    "鬼王 女蛙神经(80,60)",
+    "黑无常 女祸神迹(45,36)",
+  ]) {
+    const [t] = parse(line);
+    assert.equal(t.mapId, "nwsj", `应识别为女娲神迹: ${line}`);
+    assert.equal(complete(t), true);
+  }
+
+  // 2. 鬼名漏字相似匹配，极度残缺找不到唯一匹配时直接隐藏（返回 undefined）
+  assert.equal(matchCanonicalGhostName("浇鬼", "small"), "浇虚鬼");
+  assert.equal(matchCanonicalGhostName("胎鬼王", "big"), "胎卵鬼王");
+  assert.equal(matchCanonicalGhostName("鬼", "small"), undefined);
+  assert.equal(matchCanonicalGhostName("xyz鬼", "small"), undefined);
+
+  // 3. 海底迷宫一层坐标校准为 64×48
+  assert.equal(ZHUAGUI_MAPS.hd1.width, 64);
+  assert.equal(ZHUAGUI_MAPS.hd1.height, 48);
+
+  // 4. 计时格式不补零
+  assert.equal(formatDuration(0), "0s");
+  assert.equal(formatDuration(45), "45s");
+  assert.equal(formatDuration(65), "1m 5s");
+  assert.equal(formatDuration(605), "10m 5s");
+
+  // 5. 手动锁定框下，非战斗态任务栏读空连续 3 帧且 >=2.5s 自动结算为 confirmed
+  const settle = new AutoSettleTracker();
+  const active = mergeGhostTaskUpdate(null, {
+    kind: "small",
+    mapId: "al",
+    x: 100,
+    y: 80,
+    round: 2,
+    archetype: "unknown",
+    source: "ocr",
+  }, 0);
+  assert.deepEqual(
+    settle.observeDetailed({ activeSmall: active, activeBig: null, parsedTasks: [], panelVisible: false, manualLocked: true, fromLive: true, now: 10_000, sawCombat: false }),
+    [],
+  );
+  assert.deepEqual(
+    settle.observeDetailed({ activeSmall: active, activeBig: null, parsedTasks: [], panelVisible: false, manualLocked: true, fromLive: true, now: 11_500, sawCombat: false }),
+    [],
+  );
+  assert.deepEqual(
+    settle.observeDetailed({ activeSmall: active, activeBig: null, parsedTasks: [], panelVisible: false, manualLocked: true, fromLive: true, now: 13_000, sawCombat: false }),
+    [{ kind: "small", confirmed: true }],
+  );
 });

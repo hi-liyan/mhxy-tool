@@ -14,11 +14,7 @@ import {
   SMALL_GHOST_MAPS,
   ZHUAGUI_MAPS,
   ZHUAGUI_MAP_LIST,
-  computeNameArchetypeTendency,
-  getArchetypesForKind,
   getCoordAdvice,
-  getGhostLore,
-  getQuickPickArchetypes,
   type GhostArchetypeId,
   type GhostKind,
   type ZhuaguiMapId,
@@ -59,6 +55,13 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
   const [boxSnapshot, setBoxSnapshot] = useState<string | null>(null);
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
   const [dragRect, setDragRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [boxCropPreview, setBoxCropPreview] = useState<string | null>(null);
+  const [boxTestResult, setBoxTestResult] = useState<{
+    busy: boolean;
+    text?: string;
+    summary?: string;
+    error?: string;
+  } | null>(null);
   const boxImgRef = useRef<HTMLImageElement | null>(null);
   const [logFilter, setLogFilter] = useState<"all" | "small" | "big">("all");
 
@@ -77,7 +80,6 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
   const [formX, setFormX] = useState("38");
   const [formY, setFormY] = useState("122");
   const [formRound, setFormRound] = useState("1");
-  const [formArch, setFormArch] = useState<GhostArchetypeId>("unknown");
 
   // 仅在抓鬼页挂载时监听 Ctrl+V 粘贴图片，避免误拦截笔记/AI 粘贴
   useEffect(() => {
@@ -136,10 +138,34 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
       setBoxSnapshot(snap);
       setDragRect(null);
       setDragStart(null);
+      setBoxCropPreview(null);
+      setBoxTestResult(null);
       setBoxSelectOpen(true);
     },
     [toast, zg],
   );
+
+  // 松开鼠标拖拽后实时生成裁剪小图预览，方便确认是否框得精确
+  useEffect(() => {
+    if (!boxSelectOpen || !boxSnapshot || dragStart || !dragRect || dragRect.w < 0.02 || dragRect.h < 0.02) {
+      if (!dragStart && !dragRect) setBoxCropPreview(null);
+      return;
+    }
+    const img = boxImgRef.current;
+    if (!img || !img.complete || img.naturalWidth === 0) return;
+    const sx = Math.max(0, Math.floor(img.naturalWidth * dragRect.x));
+    const sy = Math.max(0, Math.floor(img.naturalHeight * dragRect.y));
+    const sw = Math.max(12, Math.min(img.naturalWidth - sx, Math.floor(img.naturalWidth * dragRect.w)));
+    const sh = Math.max(12, Math.min(img.naturalHeight - sy, Math.floor(img.naturalHeight * dragRect.h)));
+    const canvas = document.createElement("canvas");
+    canvas.width = sw;
+    canvas.height = sh;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+    setBoxCropPreview(canvas.toDataURL("image/png"));
+    setBoxTestResult(null);
+  }, [boxSelectOpen, boxSnapshot, dragRect, dragStart]);
 
   async function handleConnectObs() {
     setObsConnecting(true);
@@ -177,7 +203,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
       x: Math.max(0, Math.min(map.width, Math.round(parsedX))),
       y: Math.max(0, Math.min(map.height, Math.round(parsedY))),
       round: Number.isFinite(parsedRound) ? Math.max(1, Math.min(10, Math.round(parsedRound))) : 1,
-      archetype: formArch,
+      archetype: "unknown" as GhostArchetypeId,
     });
   }
 
@@ -204,7 +230,6 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
   );
 
   const formMapOptions = formKind === "small" ? SMALL_GHOST_MAPS : BIG_GHOST_MAPS;
-  const formArchOptions = useMemo(() => getArchetypesForKind(formKind, true), [formKind]);
 
   return (
     <div className="zg-root" data-tauri-drag-region="false">
@@ -232,7 +257,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
               : "请先开启实时共享或粘贴截图后再框选"
           }
         >
-          框选区域{zg.prefs.chatRect ? " · 已含消息栏" : ""}
+          框选区域{zg.panelLocked ? " · 已锁定" : zg.prefs.chatRect ? " · 已含消息栏" : ""}
         </button>
         <button type="button" className="btn" onClick={() => setMoonOpen(true)}>
           旗/月光
@@ -377,10 +402,6 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                 <div className="zg-task-stack">
                   {zg.ranked.map(({ task, rank, reason }) => {
                     const map = ZHUAGUI_MAPS[task.mapId];
-                    const arch = GHOST_ARCHETYPES[task.archetype];
-                    const lore = getGhostLore(task.ghostName, task.kind);
-                    const tendency =
-                      task.archetype === "unknown" ? computeNameArchetypeTendency(zg.logEntries, task.ghostName) : null;
                     return (
                       <div key={task.kind} className={`zg-task-card ${rank === 1 ? "is-top" : ""}`}>
                         <div className="zg-task-head">
@@ -390,12 +411,8 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                               {task.round !== null ? ` · 第${task.round}环` : ""}
                             </b>{" "}
                             {map.name} ({task.x}, {task.y})
-                            {task.ghostTitle ? (
+                            {task.ghostTitle && (
                               <span className="zg-ghost-title-pill">{task.ghostTitle}</span>
-                            ) : (
-                              <span className="zg-ghost-title-pill muted" title="任务栏暂未识别到具体名号">
-                                名号未识别
-                              </span>
                             )}
                           </span>
                           <span className="zg-badge range">±50 范围</span>
@@ -409,57 +426,11 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                           maxHeight={340}
                         />
 
-                        <div className="zg-chip-group">
-                          {getQuickPickArchetypes(task.kind).map((g) => (
-                            <button
-                              key={g.id}
-                              type="button"
-                              className={`zg-chip ${task.archetype === g.id ? "on" : ""}`}
-                              onClick={() => zg.setGhostArchetype(task.kind, g.id)}
-                            >
-                              {g.name}
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="zg-task-meta">
-                          <span className={`zg-arch-tag tone-${arch.tone}`}>{arch.short}</span>
-                          <span>
-                            {task.archetype !== "unknown"
-                              ? arch.strategy
-                              : lore
-                                ? `${lore.origin}：${lore.summary}`
-                                : arch.strategy}
-                          </span>
-                        </div>
-                        {lore && task.archetype !== "unknown" && (
-                          <div className="muted small">
-                            目标名号：<b className="zg-ghost-title-inline">{task.ghostTitle ?? lore.name}</b>（{lore.origin}）
-                          </div>
-                        )}
-                        {tendency && (
-                          <div className="muted small">
-                            历史经验倾向：「{task.ghostName}」近 {tendency.samples} 次中 {tendency.pct}% 为{" "}
-                            <b>{GHOST_ARCHETYPES[tendency.archetype].name}</b>
-                          </div>
-                        )}
-
                         <div className="zg-task-foot">
                           <span className="muted">
                             {getCoordAdvice(task)} · {reason}
                           </span>
                           <div className="zg-task-btns">
-                            {zhuagui.available && (
-                              <button
-                                type="button"
-                                className="btn sm"
-                                disabled={zg.combatBusy || !zg.hasLastFullFrame}
-                                onClick={() => void zg.recognizeCombatBossManual()}
-                                title="从当前战斗画面辨认主怪造型（本地 ONNX + AI 学习）"
-                              >
-                                {zg.combatBusy ? "识怪中…" : "识主怪"}
-                              </button>
-                            )}
                             <button type="button" className="btn sm primary" onClick={() => zg.markDone(task.kind)}>
                               ✓ 已抓
                             </button>
@@ -491,7 +462,6 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                           setFormKind(nextKind);
                           const opts = nextKind === "small" ? SMALL_GHOST_MAPS : BIG_GHOST_MAPS;
                           if (!opts.some((m) => m.id === formMapId)) setFormMapId(opts[0].id);
-                          setFormArch("unknown");
                         }}
                       >
                         <option value="small">小鬼（钟馗）</option>
@@ -536,16 +506,6 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                     <label>
                       环数
                       <input type="number" min={1} max={10} value={formRound} onChange={(e) => setFormRound(e.target.value)} />
-                    </label>
-                    <label>
-                      主怪
-                      <select value={formArch} onChange={(e) => setFormArch(e.target.value as GhostArchetypeId)}>
-                        {formArchOptions.map((g) => (
-                          <option key={g.id} value={g.id}>
-                            {g.name}（{g.trait}）
-                          </option>
-                        ))}
-                      </select>
                     </label>
                   </div>
                   <div className="zg-form-actions">
@@ -1614,6 +1574,60 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                 />
               )}
             </div>
+            {boxCropPreview && (
+              <div className="card zg-panel" style={{ padding: 10 }}>
+                <div className="zg-panel-head" style={{ marginBottom: 6 }}>
+                  <span className="small">
+                    <b>裁剪预览</b>（保存后将严格锁定只在此区域内识别）
+                  </span>
+                  {boxTarget === "panel" && zhuagui.available && dragRect && validPanel(dragRect) && (
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={boxTestResult?.busy}
+                      onClick={() => {
+                        setBoxTestResult({ busy: true });
+                        void zg.previewCropOcr(dragRect).then((res) => {
+                          if (res.error) {
+                            setBoxTestResult({ busy: false, error: res.error });
+                          } else {
+                            const summary = res.mapName
+                              ? `${res.kind === "big" ? "大鬼" : res.kind === "small" ? "小鬼" : "待定"} · ${res.mapName}(${res.x ?? "?"},${res.y ?? "?"})${res.ghostTitle ? ` · ${res.ghostTitle}` : ""}`
+                              : "未解析出有效抓鬼任务";
+                            setBoxTestResult({ busy: false, text: res.rawText, summary });
+                          }
+                        });
+                      }}
+                    >
+                      {boxTestResult?.busy ? "试识中…" : "试识此区域"}
+                    </button>
+                  )}
+                </div>
+                <img
+                  src={boxCropPreview}
+                  alt="裁剪预览"
+                  style={{ display: "block", maxWidth: "100%", maxHeight: 160, border: "1px solid var(--line)" }}
+                />
+                {boxTestResult && !boxTestResult.busy && (
+                  <div className="small" style={{ marginTop: 6 }}>
+                    {boxTestResult.error ? (
+                      <span style={{ color: "var(--red-dark)" }}>试识失败：{boxTestResult.error}</span>
+                    ) : (
+                      <>
+                        <div>
+                          解析结果：<b>{boxTestResult.summary}</b>
+                        </div>
+                        {boxTestResult.text && (
+                          <div className="muted" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+                            原文：{boxTestResult.text}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="zg-form-actions">
               <span className="muted small">
                 {(() => {
@@ -1628,7 +1642,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                     return `X ${Math.round(r.x * 100)}% · Y ${Math.round(r.y * 100)}% · 宽 ${Math.round(r.w * 100)}% · 高 ${Math.round(r.h * 100)}%`;
                   }
                   return boxTarget === "panel"
-                    ? `范围超出限制（面积 ${Math.round(dragRect.w * dragRect.h * 100)}%，需 ≤ 45% 且宽高均在合理范围内）`
+                    ? `范围超出限制（面积 ${Math.round(dragRect.w * dragRect.h * 100)}%，需 ≤ 45% 且宽高均 ≥ 4%）`
                     : "消息栏范围过小或过大（宽 5%~85%、高 4%~65%）";
                 })()}
               </span>

@@ -581,15 +581,20 @@ export const ZHUAGUI_MAPS: Record<ZhuaguiMapId, ZhuaguiMapDef> = {
   hd1: {
     id: "hd1",
     name: "海底迷宫一层",
-    width: 128,
-    height: 96,
+    width: 64,
+    height: 48,
     ghostKinds: ["big"],
     hasFlag: false,
     moonRecommended: false,
     complexity: 3,
     baseTravelCost: 4,
     routeHint: "迷宫不可飞行，地形绕路。",
-    landmarks: [{ name: "入口", x: 18, y: 18, kind: "exit" }],
+    landmarks: [
+      { name: "东海龙宫", x: 10, y: 6, kind: "exit" },
+      { name: "海誓阁", x: 52, y: 12, kind: "exit" },
+      { name: "二层", x: 52, y: 42, kind: "exit" },
+      { name: "三层", x: 10, y: 42, kind: "exit" },
+    ],
     aliases: ["海底迷宫", "海迷一层", "海底一层"],
   },
   dm3: {
@@ -661,61 +666,86 @@ export const DEFAULT_MOON_MAPS: ZhuaguiMapId[] = ["dm3", "tg", "jw"];
 export interface GhostLoreEntry {
   name: string;
   kind: GhostKind;
-  origin: string;
-  summary: string;
 }
 
 /**
- * 任务栏常见鬼怪名号知识库（出处典故与说明；名号不直接绑定战斗造型，进战后按造型切打法）。
+ * 任务栏常见鬼怪规范名号库（仅用于 OCR 漏字相似匹配，不展示出处与简介）。
  */
 export const GHOST_LORE_CATALOG: Record<string, GhostLoreEntry> = {
-  浇虚鬼: { name: "浇虚鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "好说虚话、做作吹嘘之鬼；捉鬼随机 5 种造型之一，进战后看造型切打法。" },
-  恶赖鬼: { name: "恶赖鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "撒泼耍赖、纠缠不休之鬼；进战后看造型切换物理/法术/固伤。" },
-  急赖鬼: { name: "急赖鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "性急赖皮之鬼；进战后按实际造型应对。" },
-  幽冥鬼: { name: "幽冥鬼", kind: "small", origin: "地府幽冥称谓", summary: "游荡阴间之幽魂；进战后按实际主怪造型点杀。" },
-  温斯鬼: { name: "温斯鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "性情拖沓磨蹭之鬼；民间常与血厚僵尸联系，仍以进场造型为准。" },
-  冒失鬼: { name: "冒失鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "鲁莽冲撞之鬼；与温斯鬼在原著中成对出现，进场看造型应对。" },
-  丢谎鬼: { name: "丢谎鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "满口谎言之鬼；常被调侃身形滑溜，进战后看造型切换必中或法术。" },
-  诓骗鬼: { name: "诓骗鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "惯于欺瞒狡诈之鬼；进战后按主怪造型应对。" },
-  抠掏鬼: { name: "抠掏鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "小气算计、爱占便宜之鬼；进战后看造型切打法。" },
-  撩桥鬼: { name: "撩桥鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "生事挑拨之鬼；进战后按主怪造型应对。" },
-  邋遢鬼: { name: "邋遢鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "邋遢不修边幅之鬼；进战后看造型切打法。" },
-  讨吃鬼: { name: "讨吃鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "乞讨贪食之鬼；进战后按主怪造型应对。" },
-  叫街鬼: { name: "叫街鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "沿街喧闹之鬼；进战后按主怪造型应对。" },
-  黑眼鬼: { name: "黑眼鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "贪婪眼红之鬼；进战后按主怪造型应对。" },
-  醉死鬼: { name: "醉死鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "嗜酒醉亡之鬼；进战后按主怪造型应对。" },
-  心病鬼: { name: "心病鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "心怀执念郁结之鬼；进战后按主怪造型应对。" },
-  捣大鬼: { name: "捣大鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "虚张声势之鬼；进战后按主怪造型应对。" },
-  寒碜鬼: { name: "寒碜鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "窘迫寒酸之鬼；进战后按主怪造型应对。" },
-  轻薄鬼: { name: "轻薄鬼", kind: "small", origin: "《斩鬼传》鬼簿", summary: "浮躁轻佻之鬼；进战后按主怪造型应对。" },
-  急急鬼: { name: "急急鬼", kind: "small", origin: "民间捉鬼称谓", summary: "急促催命之鬼；进战后按主怪造型应对。" },
-  毒鬼王: { name: "毒鬼王", kind: "big", origin: "《地藏经》摄毒鬼王", summary: "出自《地藏菩萨本愿经》，司掌毒瘴；大鬼共吸血鬼/夜罗刹/幽灵/鬼将/炎魔神 5 种造型，进战后辨认。" },
-  摄毒鬼王: { name: "摄毒鬼王", kind: "big", origin: "《地藏经》诸大鬼王", summary: "出自《地藏菩萨本愿经》，大鬼随机 5 种造型之一，进战后按实际造型应对。" },
-  胎卵鬼王: { name: "胎卵鬼王", kind: "big", origin: "《地藏经》啖胎卵鬼王", summary: "出自《地藏菩萨本愿经》；大鬼共 5 种战斗造型，进战后看造型或自动识怪切换打法。" },
-  血鬼王: { name: "血鬼王", kind: "big", origin: "《地藏经》啖血鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，注意吸血鬼带高鬼魂需驱鬼。" },
-  行病鬼王: { name: "行病鬼王", kind: "big", origin: "《地藏经》诸大鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，进战后辨认。" },
-  恶目鬼王: { name: "恶目鬼王", kind: "big", origin: "《地藏经》诸大鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，进战后辨认。" },
-  精气鬼王: { name: "精气鬼王", kind: "big", origin: "《地藏经》啖精气鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，进战后辨认。" },
-  主命鬼王: { name: "主命鬼王", kind: "big", origin: "《地藏经》诸大鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，进战后辨认。" },
-  慈心鬼王: { name: "慈心鬼王", kind: "big", origin: "《地藏经》诸大鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，进战后辨认。" },
-  福利鬼王: { name: "福利鬼王", kind: "big", origin: "《地藏经》诸大鬼王", summary: "出自《地藏菩萨本愿经》；大鬼随机 5 种造型之一，进战后辨认。" },
+  浇虚鬼: { name: "浇虚鬼", kind: "small" },
+  恶赖鬼: { name: "恶赖鬼", kind: "small" },
+  急赖鬼: { name: "急赖鬼", kind: "small" },
+  幽冥鬼: { name: "幽冥鬼", kind: "small" },
+  温斯鬼: { name: "温斯鬼", kind: "small" },
+  冒失鬼: { name: "冒失鬼", kind: "small" },
+  丢谎鬼: { name: "丢谎鬼", kind: "small" },
+  诓骗鬼: { name: "诓骗鬼", kind: "small" },
+  抠掏鬼: { name: "抠掏鬼", kind: "small" },
+  撩桥鬼: { name: "撩桥鬼", kind: "small" },
+  邋遢鬼: { name: "邋遢鬼", kind: "small" },
+  讨吃鬼: { name: "讨吃鬼", kind: "small" },
+  叫街鬼: { name: "叫街鬼", kind: "small" },
+  黑眼鬼: { name: "黑眼鬼", kind: "small" },
+  醉死鬼: { name: "醉死鬼", kind: "small" },
+  心病鬼: { name: "心病鬼", kind: "small" },
+  捣大鬼: { name: "捣大鬼", kind: "small" },
+  寒碜鬼: { name: "寒碜鬼", kind: "small" },
+  轻薄鬼: { name: "轻薄鬼", kind: "small" },
+  急急鬼: { name: "急急鬼", kind: "small" },
+  吊死鬼: { name: "吊死鬼", kind: "small" },
+  淹死鬼: { name: "淹死鬼", kind: "small" },
+  饿死鬼: { name: "饿死鬼", kind: "small" },
+  短命鬼: { name: "短命鬼", kind: "small" },
+  冤死鬼: { name: "冤死鬼", kind: "small" },
+  屈死鬼: { name: "屈死鬼", kind: "small" },
+  赌鬼: { name: "赌鬼", kind: "small" },
+  酒鬼: { name: "酒鬼", kind: "small" },
+  色鬼: { name: "色鬼", kind: "small" },
+  烟鬼: { name: "烟鬼", kind: "small" },
+  吝啬鬼: { name: "吝啬鬼", kind: "small" },
+  小气鬼: { name: "小气鬼", kind: "small" },
+  胆小鬼: { name: "胆小鬼", kind: "small" },
+  糊涂鬼: { name: "糊涂鬼", kind: "small" },
+  伶俐鬼: { name: "伶俐鬼", kind: "small" },
+  机灵鬼: { name: "机灵鬼", kind: "small" },
+  捣蛋鬼: { name: "捣蛋鬼", kind: "small" },
+  爱哭鬼: { name: "爱哭鬼", kind: "small" },
+  开心鬼: { name: "开心鬼", kind: "small" },
+  讨厌鬼: { name: "讨厌鬼", kind: "small" },
+  倒霉鬼: { name: "倒霉鬼", kind: "small" },
+  替死鬼: { name: "替死鬼", kind: "small" },
+  野孤鬼: { name: "野孤鬼", kind: "small" },
+  孤魂鬼: { name: "孤魂鬼", kind: "small" },
+  无头鬼: { name: "无头鬼", kind: "small" },
+  长舌鬼: { name: "长舌鬼", kind: "small" },
+  毒鬼王: { name: "毒鬼王", kind: "big" },
+  摄毒鬼王: { name: "摄毒鬼王", kind: "big" },
+  胎卵鬼王: { name: "胎卵鬼王", kind: "big" },
+  血鬼王: { name: "血鬼王", kind: "big" },
+  行病鬼王: { name: "行病鬼王", kind: "big" },
+  恶目鬼王: { name: "恶目鬼王", kind: "big" },
+  精气鬼王: { name: "精气鬼王", kind: "big" },
+  主命鬼王: { name: "主命鬼王", kind: "big" },
+  慈心鬼王: { name: "慈心鬼王", kind: "big" },
+  福利鬼王: { name: "福利鬼王", kind: "big" },
+  大爱鬼王: { name: "大爱鬼王", kind: "big" },
+  主耗鬼王: { name: "主耗鬼王", kind: "big" },
+  主财鬼王: { name: "主财鬼王", kind: "big" },
+  主食鬼王: { name: "主食鬼王", kind: "big" },
+  主福鬼王: { name: "主福鬼王", kind: "big" },
+  大狰鬼王: { name: "大狰鬼王", kind: "big" },
+  白虎鬼王: { name: "白虎鬼王", kind: "big" },
+  狼牙鬼王: { name: "狼牙鬼王", kind: "big" },
+  担山鬼王: { name: "担山鬼王", kind: "big" },
+  飞天鬼王: { name: "飞天鬼王", kind: "big" },
+  啖血鬼王: { name: "啖血鬼王", kind: "big" },
+  啖精气鬼王: { name: "啖精气鬼王", kind: "big" },
+  啖胎卵鬼王: { name: "啖胎卵鬼王", kind: "big" },
+  主疾鬼王: { name: "主疾鬼王", kind: "big" },
+  主险鬼王: { name: "主险鬼王", kind: "big" },
+  千眼鬼王: { name: "千眼鬼王", kind: "big" },
+  无边鬼王: { name: "无边鬼王", kind: "big" },
 };
-
-export function getGhostLore(ghostName: string | undefined, kind: GhostKind): GhostLoreEntry | null {
-  if (!ghostName) return null;
-  const clean = ghostName.trim();
-  if (!clean) return null;
-  if (GHOST_LORE_CATALOG[clean]) return GHOST_LORE_CATALOG[clean];
-  return {
-    name: clean,
-    kind,
-    origin: kind === "big" ? "黑无常 · 千年厉鬼" : "钟馗 · 捉鬼名号",
-    summary:
-      kind === "big"
-        ? "大鬼名号不固定绑定造型（吸血鬼/夜罗刹/幽灵/鬼将/炎魔神），进战后识别造型切打法。"
-        : "小鬼名号不固定绑定造型（马面/牛头/僵尸/野鬼/骷髅），进战后识别造型切打法。",
-  };
-}
 
 export function computeNameArchetypeTendency(
   entries: readonly { ghostName?: string; archetype: GhostArchetypeId }[],

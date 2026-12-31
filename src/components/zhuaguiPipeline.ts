@@ -220,10 +220,10 @@ export class TaskTracker {
   }
 }
 
-export const AUTO_SETTLE_MIN_VANISH_ALIVE_MS = 10_000;
-export const AUTO_SETTLE_MIN_REPLACE_ALIVE_MS = 15_000;
+export const AUTO_SETTLE_MIN_VANISH_ALIVE_MS = 8_000;
+export const AUTO_SETTLE_MIN_REPLACE_ALIVE_MS = 10_000;
 export const AUTO_SETTLE_VANISH_FRAMES = 3;
-export const AUTO_SETTLE_VANISH_MS = 3_000;
+export const AUTO_SETTLE_VANISH_MS = 2_500;
 export const AUTO_SETTLE_MAX_GAP_MS = 8_000;
 export const AUTO_SETTLE_HIDE_CONFIRM_MIN_MS = 4_000;
 export const AUTO_SETTLE_HIDE_CONFIRM_WINDOW_MS = 20_000;
@@ -277,8 +277,11 @@ export function isConfirmedAutoReplace(
   capture?: { fromLive?: boolean; sourceChanged?: boolean; captureToken?: string },
 ): boolean {
   if (!shouldSettleOnReplace(prev, incoming, now)) return false;
-  if (!capture?.fromLive || capture.sourceChanged || !capture.captureToken) return false;
-  if (!prev?.captureToken || prev.captureToken !== capture.captureToken) return false;
+  if (!capture?.fromLive || capture.sourceChanged) return false;
+  // 若两边均存在 captureToken 且不一致，仍须防止切窗口/重开瞬间的误确认；仅一方缺失时放宽
+  if (prev?.captureToken && capture.captureToken && prev.captureToken !== capture.captureToken) {
+    return false;
+  }
   return true;
 }
 
@@ -309,6 +312,7 @@ export class AutoSettleTracker {
     activeBig: ActiveGhostTask | null;
     parsedTasks: ParsedGhostResult[];
     panelVisible: boolean;
+    manualLocked?: boolean;
     fromLive: boolean;
     now: number;
     pendingRewardAt?: number | null;
@@ -316,8 +320,9 @@ export class AutoSettleTracker {
     hadCombatRecently?: boolean;
   }): AutoSettleObservation[] {
     if (!opts.fromLive) return [];
-    // 任务栏被遮挡/进战斗隐藏时记录隐藏起止时间并重置缺失计数，绝不触发误结算
-    if (!opts.panelVisible) {
+    // 手动锁定区域下，非战斗态读空视为任务已从任务栏消失；非锁定时必须确认任务栏可见，绝不误结算
+    const effectiveVisible = opts.panelVisible || Boolean(opts.manualLocked && !opts.sawCombat);
+    if (!effectiveVisible) {
       if (this.hiddenSinceAt === null && (opts.activeSmall || opts.activeBig)) {
         this.hiddenSinceAt = opts.now;
         this.sawCombatDuringHide = Boolean(opts.sawCombat);
@@ -373,7 +378,7 @@ export class AutoSettleTracker {
           opts.pendingRewardAt !== undefined &&
           opts.pendingRewardAt !== null &&
           opts.now - opts.pendingRewardAt <= AUTO_SETTLE_REWARD_WINDOW_MS;
-        settled.push({ kind, confirmed: hadHideCycle || hadPendingReward });
+        settled.push({ kind, confirmed: hadHideCycle || hadPendingReward || Boolean(opts.manualLocked) });
       }
     }
     return settled;

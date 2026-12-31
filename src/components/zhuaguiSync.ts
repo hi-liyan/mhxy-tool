@@ -25,6 +25,8 @@ export const ZHUAGUI_EV = {
   toggleCapture: "zhuagui-toggle-capture",
   /** zhuagui-pad → 主窗口：抓拍当前诊断现场 */
   captureDiag: "zhuagui-capture-diag",
+  /** zhuagui-pad → 主窗口：手动 -1 撤销最近 1 只计数 */
+  decrementCount: "zhuagui-decrement-count",
   /** zhuagui-pad → 主窗口：悬浮窗关闭 */
   overlayClosed: "zhuagui-overlay-closed",
 } as const;
@@ -45,6 +47,10 @@ export interface ZhuaguiLogEntry {
   ghostTitle?: string;
   ghostName?: string;
   durationSec?: number;
+  /** 闭环总周期：接任务 → 做任务 → 接到下一只任务 */
+  cycleSec?: number;
+  /** 接任务间隙：上一只完成 → 接到本次任务 */
+  gapSec?: number;
   /** 本只鬼战斗实际经过的回合数（1=一回合结束，>=2=多回合） */
   battleRounds?: number;
   /** 关联 zhuagui_combat_sessions 中的战斗 ID */
@@ -123,6 +129,7 @@ export interface ZhuaguiOverlayPayload {
   sharing: boolean;
   canToggleCapture: boolean;
   hourCount: number;
+  avgDurationSec?: number;
   lastEntry: ZhuaguiLogEntry | null;
   statusText: string;
   combatStats?: OverlayCombatStatsSummary;
@@ -209,13 +216,13 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
       typeof cr.y === "number" &&
       typeof cr.w === "number" &&
       typeof cr.h === "number" &&
-      cr.w > 0.05 &&
-      cr.h > 0.05
+      cr.w > 0.04 &&
+      cr.h > 0.04
     ) {
-      const x = Math.max(0, Math.min(0.95, cr.x));
-      const y = Math.max(0, Math.min(0.95, cr.y));
-      const w = Math.max(0.05, Math.min(1 - x, cr.w));
-      const h = Math.max(0.05, Math.min(1 - y, cr.h));
+      const x = Math.max(0, Math.min(0.96, cr.x));
+      const y = Math.max(0, Math.min(0.96, cr.y));
+      const w = Math.max(0.04, Math.min(1 - x, cr.w));
+      const h = Math.max(0.04, Math.min(1 - y, cr.h));
       cropRect = { x, y, w, h };
     }
     const chatRect = validChatRect(p.chatRect)
@@ -257,12 +264,12 @@ export function saveZhuaguiPrefs(prefs: ZhuaguiPrefs): void {
 }
 
 export function formatDuration(sec?: number): string {
-  if (!sec || !Number.isFinite(sec) || sec <= 0) return "--";
+  if (sec === undefined || sec === null || !Number.isFinite(sec) || sec < 0) return "--";
   const s = Math.round(sec);
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
   const rem = s % 60;
-  return `${m}m${String(rem).padStart(2, "0")}s`;
+  return `${m}m ${rem}s`;
 }
 
 export interface ZhuaguiStats {

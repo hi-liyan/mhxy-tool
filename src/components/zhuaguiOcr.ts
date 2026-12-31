@@ -2,6 +2,7 @@
 import { pinyin } from "pinyin-pro";
 import {
   GHOST_ARCHETYPE_LIST,
+  GHOST_LORE_CATALOG,
   ZHUAGUI_MAPS,
   ZHUAGUI_MAP_LIST,
   isGhostArchetypeId,
@@ -66,7 +67,23 @@ export const MAP_OCR_TYPOS: Record<string, ZhuaguiMapId> = {
   北惧芦洲: "bjlz",
   北俱卢洲: "bjlz",
   女蛙神迹: "nwsj",
+  女蜗神迹: "nwsj",
+  女祸神迹: "nwsj",
+  女娃神迹: "nwsj",
+  女呙神迹: "nwsj",
+  女娿神迹: "nwsj",
+  女娲神逐: "nwsj",
+  女娲神还: "nwsj",
+  女娲神选: "nwsj",
+  女娲神经: "nwsj",
+  女娲神迷: "nwsj",
+  女蜗神逐: "nwsj",
+  女蛙神经: "nwsj",
+  海底迷言一层: "hd1",
+  海底迷宫一屋: "hd1",
+  海底迷言一屋: "hd1",
   地狱迷言三层: "dm3",
+  地狱迷宫三屋: "dm3",
   烷子山: "wzs",
   婉子山: "wzs",
   波月东: "byd",
@@ -211,9 +228,9 @@ export function normalizeOcrProfile(raw: unknown): ZhuaguiOcrProfile {
         ![r.x, r.y, r.w, r.h].every(Number.isFinite) ||
         r.x < 0 ||
         r.y < 0 ||
-        r.w < 0.08 ||
+        r.w < 0.04 ||
         r.w > 0.65 ||
-        r.h < 0.08 ||
+        r.h < 0.04 ||
         r.h > 0.85 ||
         r.x + r.w > 1.000001 ||
         r.y + r.h > 1.000001 ||
@@ -386,6 +403,27 @@ function detectMap(
         return { mapId: m.id, rawToken: slice, score: 0.78 };
       }
     }
+    // 4 字及以上地图允许最多 2 字编辑距离或拼音近似（如“女蜗神逐”→“女娲神迹”），须唯一最优
+    const scoredLong: { mapId: ZhuaguiMapId; score: number }[] = [];
+    for (const m of candidates) {
+      if (m.name.length < 4 || token.length < m.name.length - 1) continue;
+      const slice = token.slice(-m.name.length);
+      const d = editDistance(slice, m.name);
+      if (d <= 2) {
+        const pyDist = editDistance(toPinyinKey(slice), getMapPinyin(m.id, m.name));
+        const maxPy = Math.max(1, getMapPinyin(m.id, m.name).length);
+        const pySim = 1 - pyDist / maxPy;
+        if (d <= 1 || pySim >= 0.65) {
+          scoredLong.push({ mapId: m.id, score: (1 - d / m.name.length) * 0.6 + pySim * 0.4 });
+        }
+      }
+    }
+    if (scoredLong.length > 0) {
+      scoredLong.sort((a, b) => b.score - a.score);
+      if (scoredLong.length === 1 || scoredLong[0].score - scoredLong[1].score >= 0.12) {
+        return { mapId: scoredLong[0].mapId, rawToken: token, score: 0.72 };
+      }
+    }
     const cleanToken = token.replace(/^(?:黑无常|黑无党|抓鬼王|捉鬼王|鬼王任务|鬼王|鬼玉|鬼主|免王|大鬼|轮回司|千年厉鬼|钟馗|捉鬼|抓鬼|小鬼|任务|前往|去|在)+/, "");
     return { mapId: null, rawToken: cleanToken || token, score: 0 };
   }
@@ -476,7 +514,81 @@ function detectKind(text: string, mapId: ZhuaguiMapId | null): GhostKind | null 
 
 const INVALID_GHOST_NAMES = new Set(["捉鬼", "抓鬼", "抓鬼王", "捉鬼王", "鬼王任务", "小鬼", "大鬼", "鬼王", "千年厉鬼", "一对鬼"]);
 
-export function extractGhostTitle(text: string): {
+const GHOST_NAME_PINYIN_CACHE = new Map<string, string>();
+function getGhostNamePinyin(name: string): string {
+  const cached = GHOST_NAME_PINYIN_CACHE.get(name);
+  if (cached !== undefined) return cached;
+  const key = toPinyinKey(name);
+  GHOST_NAME_PINYIN_CACHE.set(name, key);
+  return key;
+}
+
+function isOrderedSubsequence(sub: string, full: string): boolean {
+  if (!sub || sub.length > full.length) return false;
+  let i = 0;
+  for (let j = 0; j < full.length && i < sub.length; j++) {
+    if (sub[i] === full[j]) i++;
+  }
+  return i === sub.length;
+}
+
+/**
+ * 与真实鬼名库做相似匹配（精确 -> 有序子序列防漏字 -> 编辑距离+拼音）。
+ * 找不到唯一高相似匹配时返回 undefined，直接隐藏残缺鬼名。
+ */
+export function matchCanonicalGhostName(rawGhostName: string | undefined, kind: GhostKind | null = null): string | undefined {
+  if (!rawGhostName) return undefined;
+  const clean = rawGhostName.trim().replace(/[·.，,、\s]/g, "");
+  if (clean.length < 2 || INVALID_GHOST_NAMES.has(clean)) return undefined;
+
+  const catalog = Object.values(GHOST_LORE_CATALOG);
+  const pool = kind ? catalog.filter((g) => g.kind === kind) : catalog;
+  const searchPool = pool.length > 0 ? pool : catalog;
+
+  // 1. 精确命中
+  const exact = searchPool.find((g) => g.name === clean) ?? catalog.find((g) => g.name === clean);
+  if (exact) return exact.name;
+
+  // 2. 相似度评分：专治漏字（真子序列）与错字（编辑距离 + 拼音）
+  const cleanPy = toPinyinKey(clean);
+  const scored: { name: string; score: number }[] = [];
+  for (const item of searchPool) {
+    const target = item.name;
+    const isSub = isOrderedSubsequence(clean, target);
+    const coverage = isSub ? clean.length / target.length : 0;
+    const dist = editDistance(clean, target);
+    const maxLen = Math.max(clean.length, target.length);
+    const charSim = 1 - dist / maxLen;
+    const targetPy = getGhostNamePinyin(target);
+    const pySim = cleanPy && targetPy ? 1 - editDistance(cleanPy, targetPy) / Math.max(cleanPy.length, targetPy.length) : 0;
+
+    let score = 0;
+    if (isSub && coverage >= 2 / 3) {
+      // 漏字子序列高优先（例如：浇鬼 ⊆ 浇虚鬼、胎鬼王 ⊆ 胎卵鬼王）
+      score = 0.78 + 0.2 * coverage;
+    } else if (dist <= 1 && maxLen >= 3) {
+      score = Math.max(charSim * 0.7 + pySim * 0.3, 0.75);
+    } else if (dist <= 2 && maxLen >= 4 && pySim >= 0.65) {
+      score = charSim * 0.55 + pySim * 0.45;
+    } else if (pySim >= 0.85 && maxLen >= 3) {
+      score = pySim * 0.9;
+    }
+
+    if (score >= 0.74) {
+      scored.push({ name: item.name, score });
+    }
+  }
+
+  if (scored.length === 0) return undefined;
+  scored.sort((a, b) => b.score - a.score);
+  // 必须唯一最优（领先次高分 >= 0.06），避免歧义乱猜
+  if (scored.length >= 2 && scored[0].score - scored[1].score < 0.06) {
+    return undefined;
+  }
+  return scored[0].name;
+}
+
+export function extractGhostTitle(text: string, kind: GhostKind | null = null): {
   ghostTitle?: string;
   ghostName?: string;
   timePrefix?: string;
@@ -484,23 +596,26 @@ export function extractGhostTitle(text: string): {
   const normalized = compactOcrText(text).replace(/[·.，,、]/g, "");
   // 1. 优先匹配带「子丑寅卯...时(一二三四刻)」锚点的完整名号（兼容「已/己」误识为「巳」）
   const timed = normalized.match(
-    /(?:抓回?|捉回?|降服|打败)?([子丑寅卯辰巳已己午未申酉戌亥]时(?:[一二三四]刻)?)([\u4e00-\u9fa5]{1,5}(?:鬼王|鬼|马面|牛头|僵尸|骷髅怪?|吸血鬼|夜罗刹|幽灵|鬼将|炎魔神))/,
+    /(?:抓回?|捉回?|降服|打败)?([子丑寅卯辰巳已己午未申酉戌亥]时(?:[一二三四—]刻)?)([\u4e00-\u9fa5]{1,5}(?:鬼王|鬼|马面|牛头|僵尸|骷髅怪?|吸血鬼|夜罗刹|幽灵|鬼将|炎魔神))/,
   );
   if (timed) {
-    const timePrefix = timed[1].replace(/^[已己]时/, "巳时");
-    const ghostName = timed[2];
-    if (!INVALID_GHOST_NAMES.has(ghostName)) {
-      return { timePrefix, ghostName, ghostTitle: `${timePrefix}${ghostName}` };
+    const timePrefix = timed[1].replace(/^[已己]时/, "巳时").replace(/—刻$/, "一刻");
+    const rawName = timed[2];
+    const matchedName = matchCanonicalGhostName(rawName, kind);
+    if (matchedName) {
+      return { timePrefix, ghostName: matchedName, ghostTitle: `${timePrefix}${matchedName}` };
     }
+    return {};
   }
   // 2. 无时辰前缀时，仅在「抓 / 捉 / 降服」动词后提取（剥离残余时辰前缀）
   const untimed = normalized.match(
     /(?:抓回?(?:一对)?|捉回?(?:一对)?|降服)([\u4e00-\u9fa5]{2,8}(?:鬼王|鬼|马面|牛头|僵尸|骷髅怪?|吸血鬼|夜罗刹|幽灵|鬼将|炎魔神))/,
   );
   if (untimed) {
-    const ghostName = untimed[1].replace(/^[子丑寅卯辰巳已己午未申酉戌亥]时(?:[一二三四]刻)?/, "");
-    if (ghostName.length >= 2 && !INVALID_GHOST_NAMES.has(ghostName)) {
-      return { ghostName, ghostTitle: ghostName };
+    const rawName = untimed[1].replace(/^[子丑寅卯辰巳已己午未申酉戌亥]时(?:[一二三四—]刻)?/, "");
+    const matchedName = matchCanonicalGhostName(rawName, kind);
+    if (matchedName) {
+      return { ghostName: matchedName, ghostTitle: matchedName };
     }
   }
   return {};
@@ -561,7 +676,7 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
   }
 
   const kind = detectKind(cleaned, mapRes.mapId);
-  const { ghostTitle, ghostName, timePrefix } = extractGhostTitle(cleaned);
+  const { ghostTitle, ghostName, timePrefix } = extractGhostTitle(cleaned, kind);
   const archetype = detectArchetype(cleaned, profile, kind);
   const roundMatch = cleaned.match(/第?\s*(\d{1,2})\s*[环/个]/);
   const round = roundMatch ? Math.max(1, Math.min(10, Number(roundMatch[1]))) : null;

@@ -5,12 +5,8 @@ import { ZhuaguiDamageChart } from "./ZhuaguiDamageChart";
 import {
   DEFAULT_FLAG_MAPS,
   DEFAULT_MOON_MAPS,
-  GHOST_ARCHETYPES,
   ZHUAGUI_MAPS,
-  getGhostLore,
-  getQuickPickArchetypes,
   rankGhostTasks,
-  type GhostArchetypeId,
   type GhostKind,
 } from "./zhuaguiData";
 import { ZhuaguiMapCanvas } from "./ZhuaguiMapCanvas";
@@ -46,11 +42,10 @@ type UnitFilter = "all" | "char" | "pet";
 export function ZhuaguiOverlay() {
   const [payload, setPayload] = useState<ZhuaguiOverlayPayload>(EMPTY_PAYLOAD);
   const [viewportH, setViewportH] = useState(() => window.innerHeight || 368);
-  const [viewportW, setViewportW] = useState(() => window.innerWidth || 320);
-  const [pickOpenKind, setPickOpenKind] = useState<GhostKind | null>(null);
   const [unitFilter, setUnitFilter] = useState<UnitFilter>("all");
   const [expandedUnitId, setExpandedUnitId] = useState<string | null>(null);
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const isExpandedRef = useRef(false);
   const lastSizeKeyRef = useRef("");
@@ -79,7 +74,15 @@ export function ZhuaguiOverlay() {
   isExpandedRef.current = isExpanded;
   const isActive = payload.sharing;
   const showToggleBtn = isActive || payload.canToggleCapture;
-  const showFoot = hasTasks && payload.lastEntry !== null;
+  const showFoot = hasTasks && (payload.lastEntry !== null || Boolean(payload.avgDurationSec));
+
+  // 有活跃任务时每秒刷新实时计时
+  useEffect(() => {
+    if (!hasTasks) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [hasTasks]);
 
   const filteredUnits = useMemo(() => {
     const units = combatStats?.units ?? [];
@@ -139,7 +142,6 @@ export function ZhuaguiOverlay() {
     let timer: number | null = null;
     const onResize = () => {
       setViewportH(window.innerHeight || 368);
-      setViewportW(window.innerWidth || 320);
       if (!isExpandedRef.current || Date.now() < suppressSaveUntilRef.current) return;
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
@@ -157,39 +159,26 @@ export function ZhuaguiOverlay() {
 
   const mapMaxHeight = useMemo(() => {
     if (!hasTasks) return 0;
-    const charsPerLine = Math.max(16, Math.floor((viewportW - 32) / 11));
     const headH = 38;
     const bodyPad = 14;
     const footH = showFoot ? 20 : 0;
     const dockReserve = hasDamageDock ? estimatedDockHeight + 6 : 0;
-    const panesChrome = ranked.reduce((sum, item, idx) => {
-      const hasLore = item.task.archetype === "unknown" && Boolean(item.task.ghostName);
-      const infoText =
-        item.task.archetype !== "unknown"
-          ? GHOST_ARCHETYPES[item.task.archetype].strategy +
-            (item.task.ghostTitle ? ` · ${item.task.ghostTitle}` : "")
-          : hasLore
-            ? `${item.task.ghostTitle ?? item.task.ghostName} · ${getGhostLore(item.task.ghostName, item.task.kind)?.summary ?? ""}`
-            : "";
-      const stratH = infoText ? Math.ceil(infoText.length / charsPerLine) * 15 + 12 : 0;
-      const pickerH = pickOpenKind === item.task.kind ? (item.task.kind === "small" ? 56 : 34) : 0;
-      return sum + 32 + pickerH + stratH + (idx > 0 ? 8 : 0);
-    }, 0);
-    const usable = Math.max(88, viewportH - headH - bodyPad - footH - dockReserve - panesChrome);
-    return ranked.length === 2 ? Math.floor(usable / 2) : usable;
-  }, [estimatedDockHeight, hasDamageDock, hasTasks, pickOpenKind, ranked, showFoot, viewportH, viewportW]);
+    const panesChrome = ranked.length * 32 + (ranked.length === 2 ? 8 : 0);
+    const usable = Math.max(128, viewportH - headH - bodyPad - footH - dockReserve - panesChrome);
+    const perMap = ranked.length === 2 ? Math.floor(usable / 2) : usable;
+    // 固定合理上下界，保持地图在浮窗中视觉大小统一稳定
+    return Math.min(260, Math.max(128, perMap));
+  }, [estimatedDockHeight, hasDamageDock, hasTasks, ranked.length, showFoot, viewportH]);
 
   function handleMarkDone(kind: GhostKind) {
-    setPickOpenKind(null);
     if (zhuagui.available) {
       void emitTo("main", ZHUAGUI_EV.markDone, kind);
     }
   }
 
-  function handlePickArchetype(kind: GhostKind, archetype: GhostArchetypeId) {
-    setPickOpenKind(null);
+  function handleDecrementCount() {
     if (zhuagui.available) {
-      void emitTo("main", ZHUAGUI_EV.setArchetype, { kind, archetype });
+      void emitTo("main", ZHUAGUI_EV.decrementCount, null);
     }
   }
 
@@ -243,7 +232,18 @@ export function ZhuaguiOverlay() {
             </button>
           )}
           <span className="zg-pad-sep" aria-hidden="true" />
-          <span className="zg-pad-metric">本时 {payload.hourCount} 只</span>
+          <span className="zg-pad-metric" data-tauri-drag-region="false" title="悬停可手动 -1 调整计数">
+            <span>本时 {payload.hourCount} 只</span>
+            <button
+              type="button"
+              className="zg-pad-dec-btn"
+              onClick={handleDecrementCount}
+              title="扣除 1 只（任务中断等误计）"
+              aria-label="减少 1 只计数"
+            >
+              -1
+            </button>
+          </span>
           <button
             type="button"
             className="zg-dark-btn"
@@ -266,39 +266,30 @@ export function ZhuaguiOverlay() {
             {ranked.map((item) => {
               const { task, rank } = item;
               const map = ZHUAGUI_MAPS[task.mapId];
-              const arch = GHOST_ARCHETYPES[task.archetype];
-              const lore = getGhostLore(task.ghostName, task.kind);
               const kindText = task.kind === "small" ? "小鬼" : "大鬼";
-              const showPicker = pickOpenKind === task.kind;
+              const elapsedSec = Math.max(0, Math.floor((nowMs - task.acceptedAt) / 1000));
               return (
                 <section
                   key={task.kind}
-                  className={`zg-pad-map-pane ${rank === 1 && ranked.length === 2 ? "is-top" : ""} ${arch.isVariant ? "is-variant" : ""}`}
+                  className={`zg-pad-map-pane ${rank === 1 && ranked.length === 2 ? "is-top" : ""}`}
                 >
                   <div className="zg-pad-pane-bar">
                     <span className="zg-pad-pane-title">
                       {ranked.length === 2 ? (rank === 1 ? "① " : "② ") : ""}
                       <b>{map.name}</b> ({task.x},{task.y})
-                      {task.ghostTitle ? (
+                      {task.ghostTitle && (
                         <b className="zg-pad-ghost-title" title={task.ghostTitle}>
                           {task.ghostTitle}
                         </b>
-                      ) : (
-                        <span className="zg-pad-pane-meta"> · 名号未识</span>
                       )}
                       <span className="zg-pad-pane-meta">
                         {kindText}
                         {task.round !== null ? `·${task.round}环` : ""}
                       </span>
                     </span>
-                    <button
-                      type="button"
-                      className={`zg-dark-arch tone-${arch.tone}`}
-                      onClick={() => setPickOpenKind(showPicker ? null : task.kind)}
-                      title="点击切换主怪造型"
-                    >
-                      {arch.name}
-                    </button>
+                    <span className="zg-pad-timer" title="当前任务已用时">
+                      {formatDuration(elapsedSec)}
+                    </span>
                     <button
                       type="button"
                       className="zg-dark-btn done"
@@ -308,21 +299,6 @@ export function ZhuaguiOverlay() {
                       ✓
                     </button>
                   </div>
-
-                  {showPicker && (
-                    <div className="zg-pad-arch-picker">
-                      {getQuickPickArchetypes(task.kind).map((g) => (
-                        <button
-                          key={g.id}
-                          type="button"
-                          className={`zg-dark-pill ${task.archetype === g.id ? "on" : ""}`}
-                          onClick={() => handlePickArchetype(task.kind, g.id)}
-                        >
-                          {g.name}
-                        </button>
-                      ))}
-                    </div>
-                  )}
 
                   <div className="zg-pad-map-frame">
                     <ZhuaguiMapCanvas
@@ -334,30 +310,23 @@ export function ZhuaguiOverlay() {
                       maxHeight={mapMaxHeight}
                     />
                   </div>
-
-                  {task.archetype !== "unknown" ? (
-                    <div className="zg-pad-strat">
-                      {arch.strategy}
-                      {task.ghostTitle && <span className="zg-pad-strat-name"> · {task.ghostTitle}</span>}
-                    </div>
-                  ) : (
-                    lore && (
-                      <div className="zg-pad-strat">
-                        <b className="zg-pad-ghost-title-inline">{task.ghostTitle ?? lore.name}</b> · {lore.summary}
-                      </div>
-                    )
-                  )}
                 </section>
               );
             })}
           </main>
         )}
 
-        {showFoot && payload.lastEntry && (
+        {showFoot && (
           <footer className="zg-pad-foot" data-tauri-drag-region="false">
-            最近：{payload.lastEntry.kind === "small" ? "小鬼" : "大鬼"} ·{" "}
-            {ZHUAGUI_MAPS[payload.lastEntry.mapId]?.name ?? payload.lastEntry.mapId} ·{" "}
-            {GHOST_ARCHETYPES[payload.lastEntry.archetype]?.name ?? "未识别"}（{formatDuration(payload.lastEntry.durationSec)}）
+            {payload.lastEntry && (
+              <>
+                上只：{ZHUAGUI_MAPS[payload.lastEntry.mapId]?.name ?? payload.lastEntry.mapId}{" "}
+                {formatDuration(payload.lastEntry.durationSec)}
+              </>
+            )}
+            {payload.avgDurationSec && payload.avgDurationSec > 0 ? (
+              <> · 均 {formatDuration(payload.avgDurationSec)}</>
+            ) : null}
           </footer>
         )}
       </div>

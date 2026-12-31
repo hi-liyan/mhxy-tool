@@ -9286,13 +9286,65 @@ html.is-zg-glass #root {
 }
 .zg-pad-metric {
   margin-right: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
   font-size: 11.5px;
   color: var(--zg-ink-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   min-width: 0;
+}
+.zg-pad-dec-btn {
+  max-width: 0;
+  opacity: 0;
+  padding: 0;
+  margin-left: 0;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: rgba(184, 50, 42, 0.28);
+  color: var(--zg-ink-light);
+  font-size: 10px;
+  line-height: 1.25;
+  cursor: pointer;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-4px);
+  transition:
+    max-width var(--t-fast) var(--ease-out),
+    opacity var(--t-fast) var(--ease-out),
+    padding var(--t-fast) var(--ease-out),
+    margin-left var(--t-fast) var(--ease-out),
+    border-color var(--t-fast) var(--ease-out),
+    transform var(--t-fast) var(--ease-out),
+    background var(--t-fast) var(--ease-out);
+}
+.zg-pad-metric:hover .zg-pad-dec-btn,
+.zg-pad-metric:focus-within .zg-pad-dec-btn {
+  max-width: 32px;
+  opacity: 1;
+  padding: 1px 6px;
+  margin-left: 5px;
+  border-color: rgba(255, 160, 150, 0.42);
+  pointer-events: auto;
+  transform: translateX(0);
+}
+.zg-pad-dec-btn:hover {
+  background: rgba(184, 50, 42, 0.52);
+}
+.zg-pad-timer {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--zg-amber);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .zg-dark-btn {
   border: 1px solid rgba(255, 255, 255, 0.14);

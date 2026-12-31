@@ -222,9 +222,19 @@ export interface ZhuaguiContextValue {
   aiBusy: boolean;
   hasPanelEvidence: boolean;
   hasSavedPanel: boolean;
+  panelLocked: boolean;
   hasLastFullFrame: boolean;
   getLastFullFrame: () => string | null;
   captureDiagnosticSnapshot: () => Promise<void>;
+  previewCropOcr: (rect: PanelRect) => Promise<{
+    rawText: string;
+    mapName?: string;
+    x?: number | null;
+    y?: number | null;
+    ghostTitle?: string;
+    kind?: GhostKind | null;
+    error?: string;
+  }>;
   pendingAliases: PendingAliasCandidate[];
   obsConnected: boolean;
   obsClientRef: React.MutableRefObject<ObsWsClient | null>;
@@ -235,6 +245,7 @@ export interface ZhuaguiContextValue {
   startBrowserCapture: () => Promise<void>;
   stopShare: (silent?: boolean) => void;
   markDone: (kind: GhostKind) => void;
+  decrementCount: () => void;
   undoAutoSettle: () => void;
   setGhostArchetype: (kind: GhostKind, archetype: GhostArchetypeId) => void;
   applyManualTask: (input: {
@@ -336,6 +347,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const [obsConnected, setObsConnected] = useState(false);
   const [hasPanelEvidence, setHasPanelEvidence] = useState(false);
   const [hasSavedPanel, setHasSavedPanel] = useState(false);
+  const [panelLocked, setPanelLocked] = useState(false);
   const [hasLastFullFrame, setHasLastFullFrame] = useState(false);
 
   const shareTimerRef = useRef<number | null>(null);
@@ -436,6 +448,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     panelRef.current = new PanelSession();
     setHasPanelEvidence(false);
     setHasSavedPanel(false);
+    setPanelLocked(false);
     setPanelStatus("等待游戏画面");
     queuedImage.current = null;
     if (clearPreview) setOcrDebug(null);
@@ -1214,6 +1227,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             mediaStreamRef.current,
         ),
         hourCount: stats.hourCount,
+        avgDurationSec: stats.avgDurationSec,
         lastEntry: logEntries[0] ?? null,
         statusText,
         combatStats: combatStatsSummary,
@@ -1228,6 +1242,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       prefs.moonMaps,
       sharing,
       stats.hourCount,
+      stats.avgDurationSec,
       logEntries,
       statusText,
       combatStatsSummary,
@@ -1362,6 +1377,10 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             ? matchedBattle.archetype
             : current.archetype;
       const durationSec = Math.max(1, Math.round((now - current.acceptedAt) / 1000));
+      const prevSameKind = logEntriesRef.current.find((e) => e.kind === current.kind && e.outcome !== "unverified");
+      const rawGapSec = prevSameKind ? Math.round((current.acceptedAt - prevSameKind.ts) / 1000) : undefined;
+      const gapSec = rawGapSec !== undefined && rawGapSec >= 0 && rawGapSec < 600 ? rawGapSec : undefined;
+      const cycleSec = mode === "auto_replaced" ? durationSec : undefined;
       const entry: ZhuaguiLogEntry = {
         id: makeEntryId(),
         ts: now,
@@ -1374,6 +1393,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         ghostTitle: current.ghostTitle,
         ghostName: current.ghostName,
         durationSec,
+        ...(cycleSec !== undefined ? { cycleSec } : {}),
+        ...(gapSec !== undefined ? { gapSec } : {}),
         ...(matchedBattle
           ? {
               battleRounds: matchedBattle.totalRounds,
@@ -1441,6 +1462,25 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     },
     [settleTask],
   );
+
+  const decrementCount = useCallback(() => {
+    const oneHourAgo = Date.now() - 3600 * 1000;
+    const targetIdx = logEntriesRef.current.findIndex(
+      (e) => e && e.ts >= oneHourAgo && !isLogEntryUnverified(e),
+    );
+    if (targetIdx < 0) {
+      toast("近 1 小时没有可扣除的抓鬼记录", "err");
+      return;
+    }
+    const target = logEntriesRef.current[targetIdx];
+    const next = logEntriesRef.current.filter((_, i) => i !== targetIdx);
+    void persistLog(next).then((ok) => {
+      if (ok) {
+        const mapName = ZHUAGUI_MAPS[target.mapId]?.name ?? target.mapId;
+        toast(`已 -1：撤销 ${mapName}${target.ghostTitle ? ` · ${target.ghostTitle}` : ""}`);
+      }
+    });
+  }, [persistLog, toast]);
 
   const syncBattleAcrossSessions = useCallback(
     async (
@@ -2412,25 +2452,49 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           tracker.current.clearPending();
           panel.begin(key, curPrefs.autoLocate);
           // 优先读取统一落盘在 zhuagui_ocr_profile.json 中的位置记忆
-          const mem = curPrefs.autoLocate ? getPanelMemory(ocrProfileRef.current, key) : undefined;
+          const mem = getPanelMemory(ocrProfileRef.current, key);
           if (mem && validPanel(mem.rect)) {
             panel.rect = mem.rect;
             panel.verified = mem.origin === "manual" || mem.origin === "ai_verified";
+            panel.locked = mem.origin === "manual";
+          } else {
+            panel.locked = false;
           }
+          setPanelLocked(panel.locked);
           setHasPanelEvidence(false);
           setHasSavedPanel(Boolean(mem) || readPanel(key) !== undefined);
-          setPanelStatus(!curPrefs.autoLocate ? "手动裁剪" : panel.verified ? "正在复查已保存的位置" : "本地搜索任务栏");
+          setPanelStatus(
+            panel.locked
+              ? "已锁定手动框选"
+              : !curPrefs.autoLocate
+                ? "手动裁剪"
+                : panel.verified
+                  ? "正在复查已保存的位置"
+                  : "本地搜索任务栏",
+          );
         }
-        // Tier 2: 已保存/已定位框连续 2~3 次失败时先自动扩框，避免立刻触发全图扫描
+        // Tier 2: 仅在未手动锁定时才允许自动扩框
         let expandedTemp: PanelRect | null = null;
-        if (curPrefs.autoLocate && panel.rect && (panel.misses === 2 || panel.misses === 3) && !panel.rescan) {
+        if (
+          !panel.locked &&
+          curPrefs.autoLocate &&
+          panel.rect &&
+          (panel.misses === 2 || panel.misses === 3) &&
+          !panel.rescan
+        ) {
           expandedTemp = expandPanel(panel.rect);
           setPanelStatus("未读全任务，自动扩框重试（Tier 2）");
         }
         let locateMs = 0;
         let locateAttempts = 0;
         let locateHit = false;
-        if (curPrefs.autoLocate && (!panel.rect || panel.misses >= 4 || panel.rescan) && (!fromLive || started >= panel.nextScan)) {
+        // 仅在未手动锁定时才允许全图扫描重定位
+        if (
+          !panel.locked &&
+          curPrefs.autoLocate &&
+          (!panel.rect || panel.misses >= 4 || panel.rescan) &&
+          (!fromLive || started >= panel.nextScan)
+        ) {
           panel.nextScan = started + 2000;
           const ocrOpts = getOcrOpts();
           const locateStart = Date.now();
@@ -2464,17 +2528,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             }
           }
         }
-        const rect = expandedTemp ?? panel.rect ?? curPrefs.cropRect;
+        const rect = panel.locked ? (panel.rect ?? curPrefs.cropRect) : (expandedTemp ?? panel.rect ?? curPrefs.cropRect);
         const preprocessStart = Date.now();
         const { signature, getOriginal, buildEnhancedPreview } = preprocessCropForOcr(img, rect, profile.preprocess);
         const preprocessMs = Date.now() - preprocessStart;
         if (stale()) return;
         const hasOpenBattle = Boolean(roundTrackerRef.current.getActiveBattle());
-        const needUnknownBoss =
-          curPrefs.combatAutoRecognize &&
-          ((smallRef.current && smallRef.current.archetype === "unknown") ||
-            (bigRef.current && bigRef.current.archetype === "unknown"));
-        const needCombatTrack = curPrefs.combatStatsEnabled || hasOpenBattle || needUnknownBoss;
+        const needCombatTrack = curPrefs.combatStatsEnabled || hasOpenBattle;
         if (fromLive && panel.evidence && session.skip(signature, started)) {
           nextCaptureDelayRef.current = 350;
           // 任务栏仍有稳定任务时玩家必定不在战斗中，跳过多余战斗 HUD OCR；仅当有未关闭的进行中战斗或无任务时检测
@@ -2482,12 +2542,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             panel.evidence.tasks.some(complete) && !hasOpenBattle;
           if (needCombatTrack && !skipCombatInSkipFrame) {
             const liveHud = await observeCombatHudFromFrame(img, true);
-            let bossEnemyText: string | undefined;
-            if (liveHud?.outcome.inCombat && needUnknownBoss) {
-              bossEnemyText = await runCombatBossDetection(img, false, liveHud.hudText);
-            }
             if (liveHud?.outcome.inCombat && curPrefs.combatStatsEnabled) {
-              await observeCombatDamageFromFrame(img, true, liveHud, bossEnemyText);
+              await observeCombatDamageFromFrame(img, true, liveHud, undefined);
             }
           }
           await observeChatCompletionFromFrame(img, true, started);
@@ -2577,18 +2633,20 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         setHasPanelEvidence(true);
         if (panel.rect && ocrProfileRef.current.panels[key]) {
           const healthy = multiTasks.some(complete);
-          if (healthy && expandedTemp) {
+          if (!panel.locked && healthy && expandedTemp) {
             panel.rect = expandedTemp;
             panel.misses = 0;
           }
           const updatedProf = recordPanelHealth(ocrProfileRef.current, key, healthy);
           const entry = updatedProf.panels[key];
-          if (entry && entry.fails >= 5 && curPrefs.autoLocate) {
+          if (!panel.locked && entry && entry.fails >= 5 && curPrefs.autoLocate) {
             panel.rescan = true;
           }
           ocrProfileRef.current = updatedProf;
         }
-        if (panel.misses >= 4 && curPrefs.autoLocate) {
+        if (panel.locked) {
+          setPanelStatus("已锁定手动框选");
+        } else if (panel.misses >= 4 && curPrefs.autoLocate) {
           setPanelStatus("未读到完整任务，将重新定位");
         } else if (stable && panel.verified) {
           setPanelStatus("已复用核对过的任务栏位置");
@@ -2645,6 +2703,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             activeBig: bigRef.current,
             parsedTasks: multiTasks,
             panelVisible: panelVisible && !inCombatNow,
+            manualLocked: panel.locked,
             fromLive,
             now: nowAfterHud,
             pendingRewardAt: pendingRewardAtRef.current,
@@ -2655,20 +2714,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             settleTask(item.kind, "auto_vanished", undefined, item.confirmed);
           }
         }
-        // 战斗态自动识怪（方案 B）：仅在确认处于战斗态时检测主怪，串行避免争夺 ocr::BUSY
-        let bossEnemyText: string | undefined;
-        if (
-          fromLive &&
-          !waiting &&
-          liveHud?.outcome.inCombat &&
-          curPrefs.combatAutoRecognize &&
-          ((smallRef.current && smallRef.current.archetype === "unknown") ||
-            (bigRef.current && bigRef.current.archetype === "unknown"))
-        ) {
-          bossEnemyText = await runCombatBossDetection(img, false, liveHud.hudText);
-        }
+        // 已移除鬼造型识别，不再在战斗态执行主怪视觉识别
         if (fromLive && !waiting && liveHud?.outcome.inCombat && curPrefs.combatStatsEnabled) {
-          await observeCombatDamageFromFrame(img, true, liveHud, bossEnemyText);
+          await observeCombatDamageFromFrame(img, true, liveHud, undefined);
         }
         // 慢线云 AI 战斗阵容冷启动建档（仅在开启授权且尚未建立槽位档案时异步旁路执行，绝不阻塞快线）
         if (
@@ -2949,6 +2997,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     if (!zhuagui.available) return;
     const unReady = listen(ZHUAGUI_EV.overlayReady, () => pushOverlay());
     const unDone = listen<GhostKind>(ZHUAGUI_EV.markDone, (ev) => markDone(ev.payload));
+    const unDec = listen(ZHUAGUI_EV.decrementCount, () => decrementCount());
     const unArch = listen<{ kind: GhostKind; archetype: GhostArchetypeId }>(ZHUAGUI_EV.setArchetype, (ev) =>
       setGhostArchetype(ev.payload.kind, ev.payload.archetype),
     );
@@ -2968,12 +3017,13 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     return () => {
       void unReady.then((fn) => fn());
       void unDone.then((fn) => fn());
+      void unDec.then((fn) => fn());
       void unArch.then((fn) => fn());
       void unToggle.then((fn) => fn());
       void unClosed.then((fn) => fn());
       void unCaptureDiag.then((fn) => fn());
     };
-  }, [markDone, pushOverlay, setGhostArchetype, startNativeCapture, startObsCapture, stopShare]);
+  }, [decrementCount, markDone, pushOverlay, setGhostArchetype, startNativeCapture, startObsCapture, stopShare]);
 
   // 仅在整个应用真正退出卸载时清理资源、落盘战斗阶段并释放推理模型
   useEffect(() => {
@@ -3107,30 +3157,60 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     setPanelStatus("下一帧重新定位");
   }, [resetRecognitionState]);
 
+  const previewCropOcr = useCallback(
+    async (rect: PanelRect) => {
+      const frame = lastFullFrameRef.current;
+      if (!frame) return { rawText: "", error: "暂无可用画面" };
+      if (!zhuagui.available) return { rawText: "", error: "OCR 试识仅桌面端可用" };
+      try {
+        const img = await decodeFrame(frame);
+        const { getOriginal } = preprocessCropForOcr(img, rect, ocrProfileRef.current.preprocess);
+        const png = getOriginal();
+        const regions = await zhuagui.recognize(png.slice(png.indexOf(",") + 1), getOcrOpts());
+        const rawText = readRows(regions.filter((r) => r.confidence >= 0.45));
+        const tasks = parseGhostOcrTasks(rawText, ocrProfileRef.current);
+        const first = tasks[0];
+        return {
+          rawText,
+          mapName: first?.mapId ? ZHUAGUI_MAPS[first.mapId].name : undefined,
+          x: first?.x ?? null,
+          y: first?.y ?? null,
+          ghostTitle: first?.ghostTitle,
+          kind: first?.kind ?? null,
+        };
+      } catch (e) {
+        return { rawText: "", error: String(e) };
+      }
+    },
+    [getOcrOpts],
+  );
+
   const saveManualPanelRect = useCallback(
     (rect: PanelRect) => {
       if (!validPanel(rect)) {
-        toast("框选范围无效（面积需不超过画面 45%，且宽高在合理范围内）", "err");
+        toast("框选范围无效（面积需不超过画面 45%，且宽高均需 ≥ 4%）", "err");
         return;
       }
       const panel = panelRef.current;
+      // 同步更新默认 cropRect，防止同源分辨率微变时退回默认大框
+      setPrefs((p) => ({ ...p, cropRect: rect }));
       if (panel.key) {
         writePanel(panel.key, rect);
         const nextProf = upsertPanelMemory(ocrProfileRef.current, panel.key, rect, "manual");
         void persistProfile(nextProf);
         panel.rect = rect;
         panel.verified = true;
+        panel.locked = true;
         panel.misses = 0;
         panel.rescan = false;
         panel.generation++;
         panel.evidence = undefined;
+        setPanelLocked(true);
         setHasSavedPanel(true);
         setHasPanelEvidence(false);
-        setPanelStatus("已保存手动框选位置");
-      } else {
-        setPrefs((p) => ({ ...p, cropRect: rect }));
+        setPanelStatus("已锁定手动框选");
       }
-      toast("已保存任务栏框选位置");
+      toast("已锁定手动框选区域（禁用自动扩框与重扫）");
       if (lastFullFrameRef.current) {
         void runOcrOnDataUrl(lastFullFrameRef.current, false, "手动框选复核");
       }
@@ -3400,9 +3480,11 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       aiBusy,
       hasPanelEvidence,
       hasSavedPanel,
+      panelLocked,
       hasLastFullFrame,
       getLastFullFrame,
       captureDiagnosticSnapshot,
+      previewCropOcr,
       pendingAliases,
       obsConnected,
       obsClientRef,
@@ -3413,6 +3495,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       startBrowserCapture,
       stopShare,
       markDone,
+      decrementCount,
       undoAutoSettle,
       setGhostArchetype,
       applyManualTask,
@@ -3499,9 +3582,11 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       aiBusy,
       hasPanelEvidence,
       hasSavedPanel,
+      panelLocked,
       hasLastFullFrame,
       getLastFullFrame,
       captureDiagnosticSnapshot,
+      previewCropOcr,
       pendingAliases,
       obsConnected,
       toggleOverlay,
@@ -3510,6 +3595,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       startBrowserCapture,
       stopShare,
       markDone,
+      decrementCount,
       undoAutoSettle,
       setGhostArchetype,
       applyManualTask,
