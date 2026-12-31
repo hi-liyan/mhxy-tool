@@ -625,6 +625,8 @@ function compactOcrText(rawText: string): string {
   return rawText
     .normalize("NFKC")
     .replace(/\r/g, "")
+    // 换行切分坐标（如“女娲神迹，87\n95”且下衣行首逗号漏识）时补回逗号，避免拼接成 8795
+    .replace(/([,，]\s*[0-9OoIlSsB]{1,3})\s*\n\s*([0-9OoIlSsB]{1,3})(?![0-9])/g, "$1,$2")
     .replace(/\s+/g, " ")
     .replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, "$1")
     .replace(/([\u4e00-\u9fa5])\s+(?=[0-9()（）【】[\],，.·:：])/g, "$1")
@@ -1194,7 +1196,7 @@ export function preprocessCropForOcr(
       const b = d[i + 2];
       if (cfg.mode === "yellow_text") {
         const isBrightText = r > th * 0.72 && g > th * 0.7 && (r + g - b > 50 || b > th * 0.78);
-        const isRedText = r > th * 0.72 && r - g > 35 && r - b > 35;
+        const isRedText = r > th * 0.62 && r - g > 30 && r - b > 30;
         const isGreenText = g > th * 0.7 && g - r > 30 && g - b > 30;
         const v = isBrightText || isRedText || isGreenText ? 20 : 245;
         d[i] = v;

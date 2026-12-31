@@ -2635,6 +2635,23 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             if (!text || more.filter(complete).length > multiTasks.filter(complete).length) text = enhanced;
             multiTasks = mergePasses(multiTasks, more);
           }
+          // 若对比度增强仍未能完整识别（例如绿叶背景遮挡红字地图/坐标），补跑一次亮色/红字提取
+          if (profile.preprocess.mode === "contrast" && !(multiTasks.length > 0 && multiTasks.every(complete))) {
+            const colorPreview = preprocessCropForOcr(img, rect, {
+              ...profile.preprocess,
+              mode: "yellow_text",
+            }).buildEnhancedPreview();
+            if (colorPreview !== original && colorPreview !== enhancedPreview) {
+              const colorText = await pass(colorPreview);
+              if (stale()) return;
+              const colorMore = parseGhostOcrTasks(colorText, profile);
+              if (colorMore.filter(complete).length > multiTasks.filter(complete).length) {
+                text = colorText;
+                enhancedPreview = colorPreview;
+              }
+              multiTasks = mergePasses(multiTasks, colorMore);
+            }
+          }
         }
         // P1: 若已识别出地图但缺失坐标，对地图行局部放大 3x 并做亮字提取精读
         if (usedLocalOcr && originalRegions.length > 0 && multiTasks.some((t) => t.mapId && (t.x === null || t.y === null))) {
