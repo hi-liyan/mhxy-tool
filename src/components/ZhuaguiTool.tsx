@@ -24,7 +24,7 @@ import { ZhuaguiDamageChart } from "./ZhuaguiDamageChart";
 import { summarizeBattleRounds, summarizeSessionUnits } from "./zhuaguiCombatSession";
 import type { OcrPreprocessConfig } from "./zhuaguiOcr";
 import { validPanel } from "./zhuaguiPanel";
-import { formatDuration, isLogEntryUnverified, validChatRect } from "./zhuaguiSync";
+import { formatDuration, isLogEntryUnverified } from "./zhuaguiSync";
 import { useZhuagui } from "./ZhuaguiProvider";
 
 const FLAG_OPTIONS: ZhuaguiMapId[] = ["al", "cs"];
@@ -36,12 +36,6 @@ const VIEW_TAB_OPTIONS: SegOption<ZhuaguiViewTab>[] = [
   { key: "analytics", label: "数据分析" },
 ];
 
-type BoxSelectTarget = "panel" | "chat";
-const BOX_TARGET_OPTIONS: SegOption<BoxSelectTarget>[] = [
-  { key: "panel", label: "任务追踪栏（必选/自动）" },
-  { key: "chat", label: "系统消息栏（可选·精准结算）" },
-];
-
 export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: () => void }) {
   const { toast } = useUi();
   const zg = useZhuagui();
@@ -51,7 +45,6 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
   const [diagOpen, setDiagOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [boxSelectOpen, setBoxSelectOpen] = useState(false);
-  const [boxTarget, setBoxTarget] = useState<BoxSelectTarget>("panel");
   const [boxSnapshot, setBoxSnapshot] = useState<string | null>(null);
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
   const [dragRect, setDragRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -127,23 +120,19 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
     }
   }, [toast, zg]);
 
-  const openBoxSelector = useCallback(
-    (target: BoxSelectTarget = "panel") => {
-      const snap = zg.getLastFullFrame();
-      if (!snap) {
-        toast("请先开启实时共享或 Ctrl+V 粘贴一帧游戏画面，再框选区域", "err");
-        return;
-      }
-      setBoxTarget(target);
-      setBoxSnapshot(snap);
-      setDragRect(null);
-      setDragStart(null);
-      setBoxCropPreview(null);
-      setBoxTestResult(null);
-      setBoxSelectOpen(true);
-    },
-    [toast, zg],
-  );
+  const openBoxSelector = useCallback(() => {
+    const snap = zg.getLastFullFrame();
+    if (!snap) {
+      toast("请先开启实时共享或 Ctrl+V 粘贴一帧游戏画面，再框选区域", "err");
+      return;
+    }
+    setBoxSnapshot(snap);
+    setDragRect(null);
+    setDragStart(null);
+    setBoxCropPreview(null);
+    setBoxTestResult(null);
+    setBoxSelectOpen(true);
+  }, [toast, zg]);
 
   // 松开鼠标拖拽后实时生成裁剪小图预览，方便确认是否框得精确
   useEffect(() => {
@@ -250,14 +239,14 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
         <button
           type="button"
           className="btn"
-          onClick={() => openBoxSelector("panel")}
+          onClick={openBoxSelector}
           title={
             zg.hasLastFullFrame
-              ? "快速框选「任务追踪栏」或「系统消息栏」"
+              ? "框选抓鬼任务追踪栏（保存后严格锁定该区域）"
               : "请先开启实时共享或粘贴截图后再框选"
           }
         >
-          框选区域{zg.panelLocked ? " · 已锁定" : zg.prefs.chatRect ? " · 已含消息栏" : ""}
+          框选区域{zg.panelLocked ? " · 已锁定" : ""}
         </button>
         <button type="button" className="btn" onClick={() => setMoonOpen(true)}>
           旗/月光
@@ -1183,8 +1172,8 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                 <label className="zg-check">
                   <input
                     type="checkbox"
-                    checked={zg.prefs.autoLocate}
-                    onChange={(e) => zg.updatePrefs((p) => ({ ...p, autoLocate: e.target.checked }))}
+                    checked={!zg.panelLocked && zg.prefs.autoLocate}
+                    onChange={(e) => zg.unlockPanelAutoLocate(e.target.checked)}
                   />
                   自动定位任务栏
                 </label>
@@ -1202,23 +1191,10 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                   type="button"
                   className="btn sm"
                   disabled={!zg.hasLastFullFrame}
-                  onClick={() => openBoxSelector("panel")}
+                  onClick={openBoxSelector}
                 >
                   框选任务追踪栏
                 </button>
-                <button
-                  type="button"
-                  className="btn sm"
-                  disabled={!zg.hasLastFullFrame}
-                  onClick={() => openBoxSelector("chat")}
-                >
-                  框选系统消息栏{zg.prefs.chatRect ? "（已设）" : "（可选）"}
-                </button>
-                {zg.prefs.chatRect && (
-                  <button type="button" className="btn sm" onClick={() => zg.saveChatRect(null)}>
-                    清除消息栏框选
-                  </button>
-                )}
                 <button
                   type="button"
                   className="btn sm"
@@ -1243,7 +1219,7 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
 
             <section className="zg-diag-sec">
               <div className="zg-panel-head">
-                <h4>自动结算与战斗识怪</h4>
+                <h4>自动结算</h4>
                 {onOpenVisionSettings && (
                   <button
                     type="button"
@@ -1266,37 +1242,6 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
                   />
                   任务完成或接新鬼时自动结算
                 </label>
-                <label className="zg-check">
-                  <input
-                    type="checkbox"
-                    checked={zg.prefs.combatAutoRecognize}
-                    onChange={(e) => zg.updatePrefs((p) => ({ ...p, combatAutoRecognize: e.target.checked }))}
-                  />
-                  进战斗后自动识别主怪造型
-                </label>
-              </div>
-              <div className="zg-inline-controls">
-                <span className="muted small">已沉淀主怪视觉模板：{zg.templateCount} 条</span>
-                {zhuagui.available && (
-                  <>
-                    <button
-                      type="button"
-                      className="btn sm"
-                      disabled={zg.combatBusy || !zg.hasLastFullFrame}
-                      onClick={() => void zg.recognizeCombatBossManual()}
-                    >
-                      {zg.combatBusy ? "识怪中…" : "测试识主怪"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn sm"
-                      disabled={zg.templateCount === 0}
-                      onClick={() => void zg.clearTemplates()}
-                    >
-                      清空模板
-                    </button>
-                  </>
-                )}
               </div>
             </section>
 
@@ -1473,202 +1418,173 @@ export function ZhuaguiTool({ onOpenVisionSettings }: { onOpenVisionSettings?: (
         </Modal>
       )}
 
-      {/* 一次性拖拽框选任务栏 / 系统消息栏弹窗 */}
-      {boxSelectOpen && boxSnapshot && (
-        <Modal
-          title={boxTarget === "panel" ? "拖拽框选抓鬼任务栏（保存后自动复用）" : "拖拽框选系统消息栏（可选·精准结算）"}
-          onClose={() => {
-            setBoxSelectOpen(false);
-            setBoxSnapshot(null);
-          }}
-        >
-          <div className="zg-diag-body">
-            <div className="zg-inline-controls">
-              <SegmentedControl
-                layoutId="zhuagui-box-target"
-                value={boxTarget}
-                onChange={(next) => {
-                  setBoxTarget(next);
-                  setDragRect(null);
-                  setDragStart(null);
+      {/* 拖拽框选抓鬼任务栏弹窗（虚线回显上次区域，重新拖拽即替换，点保存才生效） */}
+      {boxSelectOpen && boxSnapshot && (() => {
+        const savedRect = zg.activePanelRect ?? (zg.panelLocked ? zg.prefs.cropRect : null);
+        return (
+          <Modal
+            title="拖拽框选抓鬼任务栏（保存后自动锁定复用）"
+            onClose={() => {
+              setBoxSelectOpen(false);
+              setBoxSnapshot(null);
+            }}
+          >
+            <div className="zg-diag-body">
+              <div className="muted small">
+                在下方游戏画面上按住鼠标左键拖出包含「任务标题、地图和坐标」的矩形；点击「保存任务栏位置」后生效，关闭弹窗不会覆盖原框选。
+              </div>
+              <div
+                data-tauri-drag-region="false"
+                style={{ position: "relative", userSelect: "none", cursor: "crosshair", maxWidth: "100%", overflow: "hidden" }}
+                onMouseDown={(e) => {
+                  const el = boxImgRef.current;
+                  if (!el) return;
+                  const r = el.getBoundingClientRect();
+                  const x = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+                  const y = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+                  setDragStart({ x, y });
+                  setDragRect({ x, y, w: 0, h: 0 });
+                  setBoxCropPreview(null);
+                  setBoxTestResult(null);
                 }}
-                options={BOX_TARGET_OPTIONS}
-              />
-              {boxTarget === "chat" && zg.prefs.chatRect && (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => zg.saveChatRect(null)}
-                >
-                  清除消息栏框选
-                </button>
-              )}
-            </div>
-            <div className="muted small">
-              {boxTarget === "panel"
-                ? "在下方游戏画面上按住鼠标左键拖出包含「任务标题、地图和坐标」的矩形。"
-                : "在下方游戏画面左下角按住鼠标左键拖出包含「系统/当前消息（完成捉鬼、获得经验银子提示）」的矩形。"}
-            </div>
-            <div
-              data-tauri-drag-region="false"
-              style={{ position: "relative", userSelect: "none", cursor: "crosshair", maxWidth: "100%", overflow: "hidden" }}
-              onMouseDown={(e) => {
-                const el = boxImgRef.current;
-                if (!el) return;
-                const r = el.getBoundingClientRect();
-                const x = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-                const y = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
-                setDragStart({ x, y });
-                setDragRect({ x, y, w: 0, h: 0 });
-              }}
-              onMouseMove={(e) => {
-                if (!dragStart) return;
-                const el = boxImgRef.current;
-                if (!el) return;
-                const r = el.getBoundingClientRect();
-                const cx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-                const cy = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
-                setDragRect({
-                  x: Math.min(dragStart.x, cx),
-                  y: Math.min(dragStart.y, cy),
-                  w: Math.abs(cx - dragStart.x),
-                  h: Math.abs(cy - dragStart.y),
-                });
-              }}
-              onMouseUp={() => setDragStart(null)}
-              onMouseLeave={() => setDragStart(null)}
-            >
-              <img
-                ref={boxImgRef}
-                src={boxSnapshot}
-                alt="游戏全图"
-                draggable={false}
-                style={{ display: "block", width: "100%", height: "auto" }}
-              />
-              {boxTarget === "chat" && zg.prefs.chatRect && !dragRect && (
-                <div
-                  style={{
-                    position: "absolute",
-                    left: `${zg.prefs.chatRect.x * 100}%`,
-                    top: `${zg.prefs.chatRect.y * 100}%`,
-                    width: `${zg.prefs.chatRect.w * 100}%`,
-                    height: `${zg.prefs.chatRect.h * 100}%`,
-                    border: "2px dashed var(--gold)",
-                    background: "color-mix(in srgb, var(--gold) 15%, transparent)",
-                    pointerEvents: "none",
-                  }}
-                />
-              )}
-              {dragRect && dragRect.w > 0.01 && dragRect.h > 0.01 && (
-                <div
-                  style={{
-                    position: "absolute",
-                    left: `${dragRect.x * 100}%`,
-                    top: `${dragRect.y * 100}%`,
-                    width: `${dragRect.w * 100}%`,
-                    height: `${dragRect.h * 100}%`,
-                    border: "2px solid var(--red)",
-                    background: "color-mix(in srgb, var(--red) 15%, transparent)",
-                    pointerEvents: "none",
-                  }}
-                />
-              )}
-            </div>
-            {boxCropPreview && (
-              <div className="card zg-panel" style={{ padding: 10 }}>
-                <div className="zg-panel-head" style={{ marginBottom: 6 }}>
-                  <span className="small">
-                    <b>裁剪预览</b>（保存后将严格锁定只在此区域内识别）
-                  </span>
-                  {boxTarget === "panel" && zhuagui.available && dragRect && validPanel(dragRect) && (
-                    <button
-                      type="button"
-                      className="btn sm"
-                      disabled={boxTestResult?.busy}
-                      onClick={() => {
-                        setBoxTestResult({ busy: true });
-                        void zg.previewCropOcr(dragRect).then((res) => {
-                          if (res.error) {
-                            setBoxTestResult({ busy: false, error: res.error });
-                          } else {
-                            const summary = res.mapName
-                              ? `${res.kind === "big" ? "大鬼" : res.kind === "small" ? "小鬼" : "待定"} · ${res.mapName}(${res.x ?? "?"},${res.y ?? "?"})${res.ghostTitle ? ` · ${res.ghostTitle}` : ""}`
-                              : "未解析出有效抓鬼任务";
-                            setBoxTestResult({ busy: false, text: res.rawText, summary });
-                          }
-                        });
-                      }}
-                    >
-                      {boxTestResult?.busy ? "试识中…" : "试识此区域"}
-                    </button>
-                  )}
-                </div>
+                onMouseMove={(e) => {
+                  if (!dragStart) return;
+                  const el = boxImgRef.current;
+                  if (!el) return;
+                  const r = el.getBoundingClientRect();
+                  const cx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+                  const cy = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+                  setDragRect({
+                    x: Math.min(dragStart.x, cx),
+                    y: Math.min(dragStart.y, cy),
+                    w: Math.abs(cx - dragStart.x),
+                    h: Math.abs(cy - dragStart.y),
+                  });
+                }}
+                onMouseUp={() => setDragStart(null)}
+                onMouseLeave={() => setDragStart(null)}
+              >
                 <img
-                  src={boxCropPreview}
-                  alt="裁剪预览"
-                  style={{ display: "block", maxWidth: "100%", maxHeight: 160, border: "1px solid var(--line)" }}
+                  ref={boxImgRef}
+                  src={boxSnapshot}
+                  alt="游戏全图"
+                  draggable={false}
+                  style={{ display: "block", width: "100%", height: "auto" }}
                 />
-                {boxTestResult && !boxTestResult.busy && (
-                  <div className="small" style={{ marginTop: 6 }}>
-                    {boxTestResult.error ? (
-                      <span style={{ color: "var(--red-dark)" }}>试识失败：{boxTestResult.error}</span>
-                    ) : (
-                      <>
-                        <div>
-                          解析结果：<b>{boxTestResult.summary}</b>
-                        </div>
-                        {boxTestResult.text && (
-                          <div className="muted" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
-                            原文：{boxTestResult.text}
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
+                {savedRect && !dragRect && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: `${savedRect.x * 100}%`,
+                      top: `${savedRect.y * 100}%`,
+                      width: `${savedRect.w * 100}%`,
+                      height: `${savedRect.h * 100}%`,
+                      border: "2px dashed var(--gold)",
+                      background: "color-mix(in srgb, var(--gold) 14%, transparent)",
+                      pointerEvents: "none",
+                    }}
+                  />
+                )}
+                {dragRect && dragRect.w > 0.01 && dragRect.h > 0.01 && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: `${dragRect.x * 100}%`,
+                      top: `${dragRect.y * 100}%`,
+                      width: `${dragRect.w * 100}%`,
+                      height: `${dragRect.h * 100}%`,
+                      border: "2px solid var(--red)",
+                      background: "color-mix(in srgb, var(--red) 15%, transparent)",
+                      pointerEvents: "none",
+                    }}
+                  />
                 )}
               </div>
-            )}
-            <div className="zg-form-actions">
-              <span className="muted small">
-                {(() => {
-                  if (!dragRect) {
-                    return boxTarget === "chat" && zg.prefs.chatRect
-                      ? "已展示当前消息栏区域（虚线框），拖拽可重新框选"
-                      : "尚未框选";
-                  }
-                  const r = dragRect;
-                  const ok = boxTarget === "panel" ? validPanel(r) : validChatRect(r);
-                  if (ok) {
-                    return `X ${Math.round(r.x * 100)}% · Y ${Math.round(r.y * 100)}% · 宽 ${Math.round(r.w * 100)}% · 高 ${Math.round(r.h * 100)}%`;
-                  }
-                  return boxTarget === "panel"
-                    ? `范围超出限制（面积 ${Math.round(dragRect.w * dragRect.h * 100)}%，需 ≤ 45% 且宽高均 ≥ 4%）`
-                    : "消息栏范围过小或过大（宽 5%~85%、高 4%~65%）";
-                })()}
-              </span>
-              <button
-                type="button"
-                className="btn primary"
-                disabled={!dragRect || !(boxTarget === "panel" ? validPanel(dragRect) : validChatRect(dragRect))}
-                onClick={() => {
-                  if (!dragRect) return;
-                  if (boxTarget === "panel") {
-                    if (!validPanel(dragRect)) return;
+              {boxCropPreview && (
+                <div className="card zg-panel" style={{ padding: 10 }}>
+                  <div className="zg-panel-head" style={{ marginBottom: 6 }}>
+                    <span className="small">
+                      <b>裁剪预览</b>（保存后将严格锁定只在此区域内识别）
+                    </span>
+                    {zhuagui.available && dragRect && validPanel(dragRect) && (
+                      <button
+                        type="button"
+                        className="btn sm"
+                        disabled={boxTestResult?.busy}
+                        onClick={() => {
+                          setBoxTestResult({ busy: true });
+                          void zg.previewCropOcr(dragRect).then((res) => {
+                            if (res.error) {
+                              setBoxTestResult({ busy: false, error: res.error });
+                            } else {
+                              const summary = res.mapName
+                                ? `${res.kind === "big" ? "大鬼" : res.kind === "small" ? "小鬼" : "待定"} · ${res.mapName}(${res.x ?? "?"},${res.y ?? "?"})${res.ghostTitle ? ` · ${res.ghostTitle}` : ""}`
+                                : "未解析出有效抓鬼任务";
+                              setBoxTestResult({ busy: false, text: res.rawText, summary });
+                            }
+                          });
+                        }}
+                      >
+                        {boxTestResult?.busy ? "试识中…" : "试识此区域"}
+                      </button>
+                    )}
+                  </div>
+                  <img
+                    src={boxCropPreview}
+                    alt="裁剪预览"
+                    style={{ display: "block", maxWidth: "100%", maxHeight: 160, border: "1px solid var(--line)" }}
+                  />
+                  {boxTestResult && !boxTestResult.busy && (
+                    <div className="small" style={{ marginTop: 6 }}>
+                      {boxTestResult.error ? (
+                        <span style={{ color: "var(--red-dark)" }}>试识失败：{boxTestResult.error}</span>
+                      ) : (
+                        <>
+                          <div>
+                            解析结果：<b>{boxTestResult.summary}</b>
+                          </div>
+                          {boxTestResult.text && (
+                            <div className="muted" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+                              原文：{boxTestResult.text}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className="zg-form-actions">
+                <span className="muted small">
+                  {(() => {
+                    if (!dragRect) {
+                      return savedRect ? "已用虚线标出上次框选区域，拖拽可重新框选" : "尚未框选";
+                    }
+                    const { x, y, w, h } = dragRect;
+                    if (validPanel(dragRect)) {
+                      return `X ${Math.round(x * 100)}% · Y ${Math.round(y * 100)}% · 宽 ${Math.round(w * 100)}% · 高 ${Math.round(h * 100)}%`;
+                    }
+                    return `范围超出限制（面积 ${Math.round(w * h * 100)}%，需 ≤ 45% 且宽高均 ≥ 4%）`;
+                  })()}
+                </span>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={!dragRect || !validPanel(dragRect)}
+                  onClick={() => {
+                    if (!dragRect || !validPanel(dragRect)) return;
                     zg.saveManualPanelRect(dragRect);
-                  } else {
-                    if (!validChatRect(dragRect)) return;
-                    zg.saveChatRect(dragRect);
-                  }
-                  setBoxSelectOpen(false);
-                  setBoxSnapshot(null);
-                }}
-              >
-                {boxTarget === "panel" ? "保存任务栏位置" : "保存系统消息栏位置"}
-              </button>
+                    setBoxSelectOpen(false);
+                    setBoxSnapshot(null);
+                  }}
+                >
+                  保存任务栏位置
+                </button>
+              </div>
             </div>
-          </div>
-        </Modal>
-      )}
+          </Modal>
+        );
+      })()}
 
       {/* 桌面端原生共享 / OBS 直连选择器 */}
       {pickerOpen && (

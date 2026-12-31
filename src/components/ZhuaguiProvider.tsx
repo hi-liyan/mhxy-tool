@@ -223,6 +223,7 @@ export interface ZhuaguiContextValue {
   hasPanelEvidence: boolean;
   hasSavedPanel: boolean;
   panelLocked: boolean;
+  activePanelRect: PanelRect | null;
   hasLastFullFrame: boolean;
   getLastFullFrame: () => string | null;
   captureDiagnosticSnapshot: () => Promise<void>;
@@ -246,6 +247,7 @@ export interface ZhuaguiContextValue {
   stopShare: (silent?: boolean) => void;
   markDone: (kind: GhostKind) => void;
   decrementCount: () => void;
+  unlockPanelAutoLocate: (enable: boolean) => void;
   undoAutoSettle: () => void;
   setGhostArchetype: (kind: GhostKind, archetype: GhostArchetypeId) => void;
   applyManualTask: (input: {
@@ -348,6 +350,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const [hasPanelEvidence, setHasPanelEvidence] = useState(false);
   const [hasSavedPanel, setHasSavedPanel] = useState(false);
   const [panelLocked, setPanelLocked] = useState(false);
+  const [activePanelRect, setActivePanelRect] = useState<PanelRect | null>(null);
   const [hasLastFullFrame, setHasLastFullFrame] = useState(false);
 
   const shareTimerRef = useRef<number | null>(null);
@@ -449,6 +452,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     setHasPanelEvidence(false);
     setHasSavedPanel(false);
     setPanelLocked(false);
+    setActivePanelRect(null);
     setPanelStatus("等待游戏画面");
     queuedImage.current = null;
     if (clearPreview) setOcrDebug(null);
@@ -2457,10 +2461,16 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             panel.rect = mem.rect;
             panel.verified = mem.origin === "manual" || mem.origin === "ai_verified";
             panel.locked = mem.origin === "manual";
+            setActivePanelRect(mem.rect);
           } else {
             panel.locked = false;
+            setActivePanelRect(readPanel(key) ?? null);
           }
           setPanelLocked(panel.locked);
+          // 与设置弹窗「自动定位任务栏」勾选状态保持一致
+          if (panel.locked && prefsRef.current.autoLocate) {
+            setPrefs((p) => (p.autoLocate ? { ...p, autoLocate: false } : p));
+          }
           setHasPanelEvidence(false);
           setHasSavedPanel(Boolean(mem) || readPanel(key) !== undefined);
           setPanelStatus(
@@ -3192,8 +3202,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         return;
       }
       const panel = panelRef.current;
-      // 同步更新默认 cropRect，防止同源分辨率微变时退回默认大框
-      setPrefs((p) => ({ ...p, cropRect: rect }));
+      // 同步更新默认 cropRect 并联动关闭「自动定位任务栏」，避免与「已锁定手动框选」语义冲突
+      setPrefs((p) => ({ ...p, cropRect: rect, autoLocate: false }));
+      setActivePanelRect(rect);
       if (panel.key) {
         writePanel(panel.key, rect);
         const nextProf = upsertPanelMemory(ocrProfileRef.current, panel.key, rect, "manual");
@@ -3210,13 +3221,24 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         setHasPanelEvidence(false);
         setPanelStatus("已锁定手动框选");
       }
-      toast("已锁定手动框选区域（禁用自动扩框与重扫）");
+      toast("已锁定手动框选区域（已自动关闭自动定位）");
       if (lastFullFrameRef.current) {
         void runOcrOnDataUrl(lastFullFrameRef.current, false, "手动框选复核");
       }
     },
     [persistProfile, runOcrOnDataUrl, toast],
   );
+
+  const unlockPanelAutoLocate = useCallback((enable: boolean) => {
+    setPrefs((p) => ({ ...p, autoLocate: enable }));
+    if (enable && panelRef.current.locked) {
+      panelRef.current.locked = false;
+      panelRef.current.rescan = true;
+      panelRef.current.misses = 0;
+      setPanelLocked(false);
+      setPanelStatus("已恢复自动定位任务栏");
+    }
+  }, []);
 
   const saveChatRect = useCallback(
     (rect: PanelRect | null) => {
@@ -3481,6 +3503,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       hasPanelEvidence,
       hasSavedPanel,
       panelLocked,
+      activePanelRect,
       hasLastFullFrame,
       getLastFullFrame,
       captureDiagnosticSnapshot,
@@ -3496,6 +3519,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       stopShare,
       markDone,
       decrementCount,
+      unlockPanelAutoLocate,
       undoAutoSettle,
       setGhostArchetype,
       applyManualTask,
@@ -3583,6 +3607,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       hasPanelEvidence,
       hasSavedPanel,
       panelLocked,
+      activePanelRect,
       hasLastFullFrame,
       getLastFullFrame,
       captureDiagnosticSnapshot,
@@ -3596,6 +3621,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       stopShare,
       markDone,
       decrementCount,
+      unlockPanelAutoLocate,
       undoAutoSettle,
       setGhostArchetype,
       applyManualTask,
