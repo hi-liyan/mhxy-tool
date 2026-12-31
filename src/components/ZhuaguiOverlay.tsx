@@ -233,13 +233,13 @@ export function ZhuaguiOverlay() {
           )}
           <span className="zg-pad-sep" aria-hidden="true" />
           <span className="zg-pad-metric" data-tauri-drag-region="false" title="悬停可手动 -1 调整计数">
-            <span>本时 {payload.hourCount} 只</span>
+            <span>本时 {payload.hourCount} 环</span>
             <button
               type="button"
               className="zg-pad-dec-btn"
               onClick={handleDecrementCount}
-              title="扣除 1 只（任务中断等误计）"
-              aria-label="减少 1 只计数"
+              title="扣除 1 环（任务中断等误计）"
+              aria-label="减少 1 环计数"
             >
               -1
             </button>
@@ -320,7 +320,7 @@ export function ZhuaguiOverlay() {
           <footer className="zg-pad-foot" data-tauri-drag-region="false">
             {payload.lastEntry && (
               <>
-                上只：{ZHUAGUI_MAPS[payload.lastEntry.mapId]?.name ?? payload.lastEntry.mapId}{" "}
+                上环：{ZHUAGUI_MAPS[payload.lastEntry.mapId]?.name ?? payload.lastEntry.mapId}{" "}
                 {formatDuration(payload.lastEntry.durationSec)}
               </>
             )}

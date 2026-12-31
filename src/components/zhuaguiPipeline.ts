@@ -320,8 +320,20 @@ export class AutoSettleTracker {
     hadCombatRecently?: boolean;
   }): AutoSettleObservation[] {
     if (!opts.fromLive) return [];
-    // 手动锁定区域下，非战斗态读空视为任务已从任务栏消失；非锁定时必须确认任务栏可见，绝不误结算
-    const effectiveVisible = opts.panelVisible || Boolean(opts.manualLocked && !opts.sawCombat);
+    const hadPendingReward =
+      opts.pendingRewardAt !== undefined &&
+      opts.pendingRewardAt !== null &&
+      opts.now - opts.pendingRewardAt <= AUTO_SETTLE_REWARD_WINDOW_MS;
+    const hasPostCombatOrRewardEvidence =
+      !opts.sawCombat &&
+      (hadPendingReward ||
+        Boolean(opts.hadCombatRecently) ||
+        (this.hiddenSinceAt !== null &&
+          this.sawCombatDuringHide &&
+          opts.now - this.hiddenSinceAt >= AUTO_SETTLE_HIDE_CONFIRM_MIN_MS));
+    // 手动锁定区域下，仅在非战斗且刚经历战斗隐藏或命中奖励提示时，才将读空视为任务栏已清空
+    const effectiveVisible =
+      opts.panelVisible || Boolean(opts.manualLocked && hasPostCombatOrRewardEvidence);
     if (!effectiveVisible) {
       if (this.hiddenSinceAt === null && (opts.activeSmall || opts.activeBig)) {
         this.hiddenSinceAt = opts.now;
@@ -374,11 +386,10 @@ export class AutoSettleTracker {
         const hadHideCycle =
           this.recentHideRecoveredAt !== null &&
           opts.now - this.recentHideRecoveredAt <= AUTO_SETTLE_HIDE_CONFIRM_WINDOW_MS;
-        const hadPendingReward =
-          opts.pendingRewardAt !== undefined &&
-          opts.pendingRewardAt !== null &&
-          opts.now - opts.pendingRewardAt <= AUTO_SETTLE_REWARD_WINDOW_MS;
-        settled.push({ kind, confirmed: hadHideCycle || hadPendingReward || Boolean(opts.manualLocked) });
+        settled.push({
+          kind,
+          confirmed: hadHideCycle || hadPendingReward || Boolean(opts.manualLocked && opts.hadCombatRecently),
+        });
       }
     }
     return settled;

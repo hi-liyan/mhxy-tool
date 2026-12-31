@@ -392,6 +392,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   roundTrackerRef.current.setSessionId(combatSession.sessionId);
   const combatHitDeduplicatorRef = useRef(new CombatHitDeduplicator());
   const lastHudObserveAtRef = useRef(0);
+  const lastHudInCombatRef = useRef<{ at: number; inCombat: boolean }>({ at: 0, inCombat: false });
   const lastCombatDamageAtRef = useRef(0);
   const pendingRewardAtRef = useRef<number | null>(null);
   const lastCombatSeenAtRef = useRef<number>(0);
@@ -454,6 +455,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     autoSettleTracker.current.reset();
     combatHitDeduplicatorRef.current.reset();
     pendingRewardAtRef.current = null;
+    lastHudObserveAtRef.current = 0;
+    lastHudInCombatRef.current = { at: 0, inCombat: false };
     lastCombatSeenAtRef.current = 0;
     lastChatSigRef.current = "";
     lastChatOcrAtRef.current = 0;
@@ -1912,12 +1915,29 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const hudRegions = await zhuagui.recognize(hudPng.slice(hudPng.indexOf(",") + 1), getOcrOpts());
         if (ctxStale()) return null;
         const hudText = readRows(hudRegions.filter((r) => r.confidence >= 0.4));
-        const activeTasks = [smallRef.current, bigRef.current].filter((t): t is ActiveGhostTask => t !== null);
-        const outcome = roundTrackerRef.current.observeHud({ hudText, activeTasks, now: Date.now() });
-        if (outcome.journalEntries.length > 0 || outcome.settledBattle || outcome.activeBattle) {
-          applyRoundOutcome(outcome);
+        const shouldTrackRounds =
+          prefsRef.current.combatStatsEnabled || Boolean(roundTrackerRef.current.getActiveBattle());
+        if (shouldTrackRounds) {
+          const activeTasks = [smallRef.current, bigRef.current].filter((t): t is ActiveGhostTask => t !== null);
+          const outcome = roundTrackerRef.current.observeHud({ hudText, activeTasks, now: Date.now() });
+          if (outcome.journalEntries.length > 0 || outcome.settledBattle || outcome.activeBattle) {
+            applyRoundOutcome(outcome);
+          }
+          lastHudInCombatRef.current = { at: Date.now(), inCombat: outcome.inCombat };
+          return { hudText, outcome };
         }
-        return { hudText, outcome };
+        const inCombat = isCombatHudText(hudText);
+        lastHudInCombatRef.current = { at: Date.now(), inCombat };
+        return {
+          hudText,
+          outcome: {
+            inCombat,
+            battleChanged: false,
+            activeBattle: null,
+            settledBattle: null,
+            journalEntries: [],
+          },
+        };
       } catch {
         return null;
       }
@@ -2556,7 +2576,9 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         const preprocessMs = Date.now() - preprocessStart;
         if (stale()) return;
         const hasOpenBattle = Boolean(roundTrackerRef.current.getActiveBattle());
-        const needCombatTrack = curPrefs.combatStatsEnabled || hasOpenBattle;
+        const hasActiveTask = Boolean(smallRef.current || bigRef.current);
+        const needCombatTrack =
+          curPrefs.combatStatsEnabled || hasOpenBattle || (curPrefs.autoSettle && hasActiveTask);
         if (fromLive && panel.evidence && session.skip(signature, started)) {
           nextCaptureDelayRef.current = 350;
           // 任务栏仍有稳定任务时玩家必定不在战斗中，跳过多余战斗 HUD OCR；仅当有未关闭的进行中战斗或无任务时检测
@@ -2707,11 +2729,19 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         // 2. 若已开启可选消息栏框选，优先用轻量差分监听结算/奖励文案（路径 1）
         await observeChatCompletionFromFrame(img, fromLive, Date.now());
         // 3. 任务栏当前可见说明玩家不在战斗中，跳过战斗 HUD OCR（仅当尚有未收口战斗时核对退战）
-        const shouldObserveHud =
-          needCombatTrack && !waiting && (!panelVisible || hasOpenBattle);
+        const shouldObserveHud = needCombatTrack && (!panelVisible || hasOpenBattle);
         const liveHud = shouldObserveHud ? await observeCombatHudFromFrame(img, fromLive) : null;
-        const inCombatNow = Boolean(liveHud?.outcome.inCombat || roundTrackerRef.current.getActiveBattle());
         const nowAfterHud = Date.now();
+        const cachedHudInCombat =
+          shouldObserveHud && liveHud === null && nowAfterHud - lastHudInCombatRef.current.at <= 1_500
+            ? lastHudInCombatRef.current.inCombat
+            : false;
+        if (panelVisible && !hasOpenBattle) {
+          lastHudInCombatRef.current = { at: nowAfterHud, inCombat: false };
+        }
+        const inCombatNow = Boolean(
+          liveHud?.outcome.inCombat || cachedHudInCombat || roundTrackerRef.current.getActiveBattle(),
+        );
         if (inCombatNow) lastCombatSeenAtRef.current = nowAfterHud;
         const hadCombatRecently =
           lastCombatSeenAtRef.current > 0 && nowAfterHud - lastCombatSeenAtRef.current <= 15_000;

@@ -998,7 +998,7 @@ test("本次优化：女娲神迹容错、鬼名漏字匹配/残缺隐藏、海�
   assert.equal(formatDuration(65), "1m 5s");
   assert.equal(formatDuration(605), "10m 5s");
 
-  // 5. 手动锁定框下，非战斗态任务栏读空连续 3 帧且 >=2.5s 自动结算为 confirmed
+  // 5. 手动锁定框下，未进战斗仅读空/遮挡不得误结算；经历战斗或奖励后退战读空才确认结算
   const settle = new AutoSettleTracker();
   const active = mergeGhostTaskUpdate(null, {
     kind: "small",
@@ -1009,6 +1009,7 @@ test("本次优化：女娲神迹容错、鬼名漏字匹配/残缺隐藏、海�
     archetype: "unknown",
     source: "ocr",
   }, 0);
+  // 未进战、无奖励时，即使连续读空 >= 2.5s 也不得误结算
   assert.deepEqual(
     settle.observeDetailed({ activeSmall: active, activeBig: null, parsedTasks: [], panelVisible: false, manualLocked: true, fromLive: true, now: 10_000, sawCombat: false }),
     [],
@@ -1019,6 +1020,28 @@ test("本次优化：女娲神迹容错、鬼名漏字匹配/残缺隐藏、海�
   );
   assert.deepEqual(
     settle.observeDetailed({ activeSmall: active, activeBig: null, parsedTasks: [], panelVisible: false, manualLocked: true, fromLive: true, now: 13_000, sawCombat: false }),
+    [],
+  );
+  // 进战斗期间绝不结算
+  assert.deepEqual(
+    settle.observeDetailed({ activeSmall: active, activeBig: null, parsedTasks: [], panelVisible: false, manualLocked: true, fromLive: true, now: 14_000, sawCombat: true }),
+    [],
+  );
+  assert.deepEqual(
+    settle.observeDetailed({ activeSmall: active, activeBig: null, parsedTasks: [], panelVisible: false, manualLocked: true, fromLive: true, now: 18_500, sawCombat: true }),
+    [],
+  );
+  // 退战后非战斗读空（框内无其他任务，panelVisible=false，但 hadCombatRecently=true）连续 3 帧且 >=2.5s 自动结算为 confirmed
+  assert.deepEqual(
+    settle.observeDetailed({ activeSmall: active, activeBig: null, parsedTasks: [], panelVisible: false, manualLocked: true, fromLive: true, now: 20_000, sawCombat: false, hadCombatRecently: true }),
+    [],
+  );
+  assert.deepEqual(
+    settle.observeDetailed({ activeSmall: active, activeBig: null, parsedTasks: [], panelVisible: false, manualLocked: true, fromLive: true, now: 21_500, sawCombat: false, hadCombatRecently: true }),
+    [],
+  );
+  assert.deepEqual(
+    settle.observeDetailed({ activeSmall: active, activeBig: null, parsedTasks: [], panelVisible: false, manualLocked: true, fromLive: true, now: 23_000, sawCombat: false, hadCombatRecently: true }),
     [{ kind: "small", confirmed: true }],
   );
 });
