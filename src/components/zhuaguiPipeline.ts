@@ -70,6 +70,12 @@ export function taskKey(t: Pick<ParsedGhostResult, "kind" | "mapId" | "x" | "y">
   return [t.kind, t.mapId, t.x, t.y].join("|");
 }
 
+function candidateRank(t: ParsedGhostResult | undefined): number {
+  if (!t) return -1;
+  if (complete(t)) return 100 + t.confidence;
+  return (t.mapId ? 20 : 0) + (t.x !== null && t.y !== null ? 10 : 0) + t.confidence;
+}
+
 // 同一截图的不同预处理结果只能作为一次观察，不能互相确认。
 export function mergePasses(first: ParsedGhostResult[], second: ParsedGhostResult[]) {
   const result: ParsedGhostResult[] = [];
@@ -79,7 +85,7 @@ export function mergePasses(first: ParsedGhostResult[], second: ParsedGhostResul
     if (a && b && complete(a) && complete(b) && taskKey(a) !== taskKey(b)) {
       result.push({ ...a, confidence: 0 });
     } else {
-      const best = a && complete(a) ? a : b ?? a;
+      const best = candidateRank(a) >= candidateRank(b) ? a : b;
       if (best) result.push(best);
     }
   }

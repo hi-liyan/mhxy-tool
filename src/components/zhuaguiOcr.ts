@@ -625,8 +625,8 @@ function compactOcrText(rawText: string): string {
   return rawText
     .normalize("NFKC")
     .replace(/\r/g, "")
-    // 换行切分坐标（如“女娲神迹，87\n95”且下衣行首逗号漏识）时补回逗号，避免拼接成 8795
-    .replace(/([,，]\s*[0-9OoIlSsB]{1,3})\s*\n\s*([0-9OoIlSsB]{1,3})(?![0-9])/g, "$1,$2")
+    // 换行切分坐标（如“女娲神迹，87\n95”或“女娲神迹的7\n16”）时补回逗号，避免拼接成 8795/716
+    .replace(/([,，的之]\s*[0-9OoIlSsB]{1,3})\s*\n\s*([0-9OoIlSsB]{1,3})(?![0-9])/g, "$1,$2")
     .replace(/\s+/g, " ")
     .replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, "$1")
     .replace(/([\u4e00-\u9fa5])\s+(?=[0-9()（）【】[\],，.·:：])/g, "$1")
@@ -652,7 +652,13 @@ export function parseGhostOcrText(rawText: string, profile: ZhuaguiOcrProfile): 
   const mapRes = detectMap(cleaned, profile);
   const mapAt = mapRes.rawToken ? cleaned.indexOf(mapRes.rawToken) : -1;
   const nearMap = mapAt >= 0 ? cleaned.slice(mapAt + (mapRes.rawToken?.length ?? 0)) : cleaned;
-  const coordMatch = nearMap.match(COORD_PAIR_RE);
+  const coordMatch =
+    nearMap.match(COORD_PAIR_RE) ??
+    (mapRes.mapId
+      ? nearMap.match(
+          /^(?:[,，的之]|\s)*([0-9OoIlSsB]{1,3})\s*[,，.·\s]\s*([0-9OoIlSsB]{1,3})(?![0-9])(?=\s*(?:附近|一带|处|降服|抓|捉|的|$))/,
+        )
+      : null);
   let x: number | null = null;
   let y: number | null = null;
   let coordValid = false;
