@@ -253,6 +253,15 @@ export default function AnalysisPage() {
 
           <motion.div className="stats" style={{ marginBottom: 8 }} variants={staggerContainer} initial="hidden" animate="show">
             <Kpi
+              label="总收益"
+              numericValue={t.income}
+              format={fmtVal}
+              valueNote={unit === "coin" ? `（≈${fmtYuan(t.income / goldPrice)}）` : `（${fmtCoin(t.income)}）`}
+              tone={t.income < 0 ? "loss" : "gold"}
+              sub={`梦幻币 + 物品`}
+              d={delta(t.income, p?.income ?? null)}
+            />
+            <Kpi
               label="净收益"
               numericValue={t.profit}
               format={fmtVal}
