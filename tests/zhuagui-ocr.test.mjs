@@ -638,10 +638,22 @@ test("取消自动精确点位判定（统一 range 红框）、碗子山/波月
   assert.equal(st.confirmedCount, 2);
   assert.equal(st.unverifiedCount, 2);
   assert.equal(st.hourCount, 2);
+  assert.equal(st.hourRoundCount, 2);
   assert.equal(st.unverifiedHourCount, 2);
   assert.equal(st.smallCount, 2);
   assert.equal(st.bigCount, 0);
   assert.equal(st.mapCounts.length, 2);
+
+  // 大小鬼一起做：1 小 + 1 大在 1 小时内只算 1 环
+  const pairStats = computeZhuaguiStats(
+    [
+      { id: "p1", ts: 1000, kind: "small", round: 1, mapId: "al", x: 10, y: 20, archetype: "mamian", source: "ocr", settleMode: "auto_vanished", outcome: "confirmed" },
+      { id: "p2", ts: 2000, kind: "big", round: 1, mapId: "nwsj", x: 87, y: 95, archetype: "yeluosha", source: "ocr", settleMode: "auto_vanished", outcome: "confirmed" },
+    ],
+    3000,
+  );
+  assert.equal(pairStats.hourCount, 2);
+  assert.equal(pairStats.hourRoundCount, 1);
 });
 
 test("F1/F2/F8：切源第二帧与重连不误确认旧任务、AI 输出统一 range、日志坏元素安全过滤", () => {

@@ -28,6 +28,7 @@ const EMPTY_PAYLOAD: ZhuaguiOverlayPayload = {
   sharing: false,
   canToggleCapture: false,
   hourCount: 0,
+  hourRoundCount: 0,
   lastEntry: null,
   statusText: "待命",
 };
@@ -233,7 +234,7 @@ export function ZhuaguiOverlay() {
           )}
           <span className="zg-pad-sep" aria-hidden="true" />
           <span className="zg-pad-metric" data-tauri-drag-region="false" title="悬停可手动 -1 调整计数">
-            <span>本时 {payload.hourCount} 环</span>
+            <span>本时 {payload.hourRoundCount ?? payload.hourCount} 环</span>
             <button
               type="button"
               className="zg-pad-dec-btn"

@@ -1246,6 +1246,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
             mediaStreamRef.current,
         ),
         hourCount: stats.hourCount,
+        hourRoundCount: stats.hourRoundCount,
         avgDurationSec: stats.avgDurationSec,
         lastEntry: logEntries[0] ?? null,
         statusText,
@@ -1261,6 +1262,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       prefs.moonMaps,
       sharing,
       stats.hourCount,
+      stats.hourRoundCount,
       stats.avgDurationSec,
       logEntries,
       statusText,
@@ -1484,19 +1486,33 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
 
   const decrementCount = useCallback(() => {
     const oneHourAgo = Date.now() - 3600 * 1000;
-    const targetIdx = logEntriesRef.current.findIndex(
-      (e) => e && e.ts >= oneHourAgo && !isLogEntryUnverified(e),
-    );
-    if (targetIdx < 0) {
+    const recentEntries = logEntriesRef.current
+      .map((e, idx) => ({ e, idx }))
+      .filter(({ e }) => e && e.ts >= oneHourAgo && !isLogEntryUnverified(e));
+    if (recentEntries.length === 0) {
       toast("近 1 小时没有可扣除的抓鬼记录", "err");
       return;
     }
-    const target = logEntriesRef.current[targetIdx];
-    const next = logEntriesRef.current.filter((_, i) => i !== targetIdx);
+    const smallRecent = recentEntries.filter(({ e }) => e.kind === "small");
+    const bigRecent = recentEntries.filter(({ e }) => e.kind === "big");
+    const removeIndices = new Set<number>();
+    let target = recentEntries[0].e;
+    if (smallRecent.length > bigRecent.length) {
+      removeIndices.add(smallRecent[0].idx);
+      target = smallRecent[0].e;
+    } else if (bigRecent.length > smallRecent.length) {
+      removeIndices.add(bigRecent[0].idx);
+      target = bigRecent[0].e;
+    } else {
+      removeIndices.add(smallRecent[0].idx);
+      removeIndices.add(bigRecent[0].idx);
+      target = recentEntries[0].e;
+    }
+    const next = logEntriesRef.current.filter((_, i) => !removeIndices.has(i));
     void persistLog(next).then((ok) => {
       if (ok) {
         const mapName = ZHUAGUI_MAPS[target.mapId]?.name ?? target.mapId;
-        toast(`已 -1：撤销 ${mapName}${target.ghostTitle ? ` · ${target.ghostTitle}` : ""}`);
+        toast(`已 -1 环：撤销 ${mapName}${target.ghostTitle ? ` · ${target.ghostTitle}` : ""}`);
       }
     });
   }, [persistLog, toast]);

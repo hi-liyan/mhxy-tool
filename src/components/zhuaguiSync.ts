@@ -129,6 +129,7 @@ export interface ZhuaguiOverlayPayload {
   sharing: boolean;
   canToggleCapture: boolean;
   hourCount: number;
+  hourRoundCount?: number;
   avgDurationSec?: number;
   lastEntry: ZhuaguiLogEntry | null;
   statusText: string;
@@ -280,6 +281,7 @@ export interface ZhuaguiStats {
   smallCount: number;
   bigCount: number;
   hourCount: number;
+  hourRoundCount: number;
   unverifiedHourCount: number;
   avgDurationSec: number;
   validDurationCount: number;
@@ -358,6 +360,8 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
   let smallCount = 0;
   let bigCount = 0;
   let hourCount = 0;
+  let hourSmallCount = 0;
+  let hourBigCount = 0;
   let unverifiedHourCount = 0;
   let durSum = 0;
   let durCnt = 0;
@@ -383,7 +387,11 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
     confirmedCount += 1;
     if (e.kind === "small") smallCount += 1;
     else bigCount += 1;
-    if (inHour) hourCount += 1;
+    if (inHour) {
+      hourCount += 1;
+      if (e.kind === "small") hourSmallCount += 1;
+      else hourBigCount += 1;
+    }
     if (e.durationSec && e.durationSec > 0) {
       if (e.durationSec < 3600) {
         durSum += e.durationSec;
@@ -436,6 +444,7 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
     smallCount,
     bigCount,
     hourCount,
+    hourRoundCount: Math.max(hourSmallCount, hourBigCount),
     unverifiedHourCount,
     avgDurationSec: durCnt > 0 ? Math.round(durSum / durCnt) : 0,
     validDurationCount: durCnt,
