@@ -77,7 +77,10 @@ export function ZhuaguiOverlay() {
   const showToggleBtn = isActive || payload.canToggleCapture;
   const showFoot =
     hasTasks &&
-    (Boolean(payload.lastCycleSec) || Boolean(payload.avgCycleSec) || payload.lastEntry !== null);
+    (Boolean(payload.lastCycleSec) || Boolean(payload.avgCycleSec));
+  const anchorElapsedSec = payload.timerAnchor
+    ? Math.max(0, Math.floor((nowMs - payload.timerAnchor.acceptedAt) / 1000))
+    : null;
 
   // 有活跃任务时每秒刷新实时计时
   useEffect(() => {
@@ -179,12 +182,6 @@ export function ZhuaguiOverlay() {
     }
   }
 
-  function handleDecrementCount() {
-    if (zhuagui.available) {
-      void emitTo("main", ZHUAGUI_EV.decrementCount, null);
-    }
-  }
-
   function handleToggleCapture() {
     if (zhuagui.available) {
       void emitTo("main", ZHUAGUI_EV.toggleCapture, null);
@@ -235,17 +232,24 @@ export function ZhuaguiOverlay() {
             </button>
           )}
           <span className="zg-pad-sep" aria-hidden="true" />
-          <span className="zg-pad-metric" data-tauri-drag-region="false" title="悬停可手动 -1 调整计数">
-            <span>本时 {payload.hourRoundCount ?? payload.hourCount} 环</span>
-            <button
-              type="button"
-              className="zg-pad-dec-btn"
-              onClick={handleDecrementCount}
-              title="扣除 1 环（任务中断等误计）"
-              aria-label="减少 1 环计数"
-            >
-              -1
-            </button>
+          <span
+            className="zg-pad-metric"
+            data-tauri-drag-region="false"
+            title={
+              anchorElapsedSec !== null
+                ? "距上次接同类任务已用时"
+                : payload.lastCycleSec
+                  ? "上一轮接取间隔"
+                  : "等待接取任务开始计时"
+            }
+          >
+            <span>
+              {anchorElapsedSec !== null
+                ? `耗时 ${formatDuration(anchorElapsedSec)}`
+                : payload.lastCycleSec
+                  ? `上轮 ${formatDuration(payload.lastCycleSec)}`
+                  : "耗时 --"}
+            </span>
           </span>
           <button
             type="button"
@@ -269,11 +273,6 @@ export function ZhuaguiOverlay() {
             {ranked.map((item) => {
               const { task, rank } = item;
               const map = ZHUAGUI_MAPS[task.mapId];
-              const kindText = task.kind === "small" ? "小鬼" : "大鬼";
-              const isTimerAnchor = payload.timerAnchor?.kind === task.kind;
-              const elapsedSec = isTimerAnchor
-                ? Math.max(0, Math.floor((nowMs - payload.timerAnchor!.acceptedAt) / 1000))
-                : 0;
               return (
                 <section
                   key={task.kind}
@@ -288,16 +287,7 @@ export function ZhuaguiOverlay() {
                           {task.ghostTitle}
                         </b>
                       )}
-                      <span className="zg-pad-pane-meta">
-                        {kindText}
-                        {task.round !== null ? `·${task.round}环` : ""}
-                      </span>
                     </span>
-                    {isTimerAnchor && (
-                      <span className="zg-pad-timer" title="距上次接同类任务已用时">
-                        {formatDuration(elapsedSec)}
-                      </span>
-                    )}
                     <button
                       type="button"
                       className="zg-dark-btn done"
@@ -328,11 +318,9 @@ export function ZhuaguiOverlay() {
           <footer className="zg-pad-foot" data-tauri-drag-region="false">
             {payload.lastCycleSec && payload.lastCycleSec > 0 ? (
               <>上轮：{formatDuration(payload.lastCycleSec)}</>
-            ) : payload.lastEntry ? (
-              <>上环：{ZHUAGUI_MAPS[payload.lastEntry.mapId]?.name ?? payload.lastEntry.mapId}</>
             ) : null}
             {payload.avgCycleSec && payload.avgCycleSec > 0 ? (
-              <> · 均 {formatDuration(payload.avgCycleSec)}</>
+              <>{payload.lastCycleSec ? " · " : ""}均 {formatDuration(payload.avgCycleSec)}</>
             ) : null}
           </footer>
         )}
