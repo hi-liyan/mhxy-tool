@@ -95,7 +95,7 @@ function locateBoardCandidates(
     arr[y1 * stride + x1] - arr[y0 * stride + x1] - arr[y1 * stride + x0] + arr[y0 * stride + x0];
 
   const minDim = Math.min(w, h);
-  const minS = Math.max(40, Math.round(minDim * 0.18));
+  const minS = Math.max(32, Math.round(minDim * 0.12));
   const maxS = Math.min(w - 16, h - 16, Math.round(minDim * 0.90));
   const sizeStep = Math.max(4, Math.round(minDim * 0.03));
   const candidates: CandidateBox[] = [];
@@ -111,8 +111,8 @@ function locateBoardCandidates(
         const area = s * s;
         const warmRatio = rectSum(warmIntegral, x, y, x + s, y + s) / area;
         const neutralRatio = rectSum(neutralIntegral, x, y, x + s, y + s) / area;
-        // 残局棋子占满大半棋盘时，暖底色占比约 0.22~0.40；结合中性棋子总占比需足够高
-        if (warmRatio < 0.20 || warmRatio + neutralRatio < 0.55) continue;
+        // 残局棋子占满大半棋盘时，暖底色占比约 0.16~0.40；结合中性棋子总占比需足够高
+        if (warmRatio < 0.16 || warmRatio + neutralRatio < 0.52) continue;
 
         // 四象限与四条外边带暖底色校验：防止框偏到上方标题栏或左侧深蓝面板上
         const hs = Math.floor(s / 2);
@@ -120,14 +120,14 @@ function locateBoardCandidates(
         const edgeT = Math.max(3, Math.round(s * 0.06));
         const edgeArea = s * edgeT;
         if (
-          rectSum(warmIntegral, x, y, x + hs, y + hs) / qArea < 0.08 ||
-          rectSum(warmIntegral, x + hs, y, x + s, y + hs) / qArea < 0.08 ||
-          rectSum(warmIntegral, x, y + hs, x + hs, y + s) / qArea < 0.08 ||
-          rectSum(warmIntegral, x + hs, y + hs, x + s, y + s) / qArea < 0.08 ||
-          rectSum(warmIntegral, x, y, x + s, y + edgeT) / edgeArea < 0.25 ||
-          rectSum(warmIntegral, x, y + s - edgeT, x + s, y + s) / edgeArea < 0.25 ||
-          rectSum(warmIntegral, x, y, x + edgeT, y + s) / edgeArea < 0.25 ||
-          rectSum(warmIntegral, x + s - edgeT, y, x + s, y + s) / edgeArea < 0.25
+          rectSum(warmIntegral, x, y, x + hs, y + hs) / qArea < 0.06 ||
+          rectSum(warmIntegral, x + hs, y, x + s, y + hs) / qArea < 0.06 ||
+          rectSum(warmIntegral, x, y + hs, x + hs, y + s) / qArea < 0.06 ||
+          rectSum(warmIntegral, x + hs, y + hs, x + s, y + s) / qArea < 0.06 ||
+          rectSum(warmIntegral, x, y, x + s, y + edgeT) / edgeArea < 0.20 ||
+          rectSum(warmIntegral, x, y + s - edgeT, x + s, y + s) / edgeArea < 0.20 ||
+          rectSum(warmIntegral, x, y, x + edgeT, y + s) / edgeArea < 0.20 ||
+          rectSum(warmIntegral, x + s - edgeT, y, x + s, y + s) / edgeArea < 0.20
         ) {
           continue;
         }
@@ -175,14 +175,54 @@ function locateBoardCandidates(
   return picked;
 }
 
+function verifyGridAxisQuality(
+  proj: Float32Array,
+  start: number,
+  span: number,
+  sampleCount: number,
+): boolean {
+  if (sampleCount <= 0 || span < 48) return false;
+  let lineSum = 0;
+  let midSum = 0;
+  const linePeaks: number[] = [];
+
+  for (let k = 0; k <= 8; k++) {
+    const p = Math.round(start + (k * span) / 8);
+    const peak = Math.max(proj[p - 1] ?? 0, proj[p] ?? 0, proj[p + 1] ?? 0);
+    linePeaks.push(peak);
+    lineSum += peak;
+  }
+
+  for (let m = 0; m < 8; m++) {
+    const mp = Math.round(start + ((m + 0.5) * span) / 8);
+    // 格子中线处正常应接近 0，取 ±1px 均值作为背景噪声基线
+    const mid = ((proj[mp - 1] ?? 0) + (proj[mp] ?? 0) + (proj[mp + 1] ?? 0)) / 3;
+    midSum += mid;
+  }
+
+  const avgLine = lineSum / 9;
+  const avgMid = midSum / 8;
+  const minLineStrength = sampleCount * 2.2;
+  if (avgLine < minLineStrength) return false;
+  if (avgLine / Math.max(1, avgMid) < 1.45) return false;
+
+  const lineThresh = Math.max(minLineStrength * 0.75, avgMid * 1.28);
+  let activeLines = 0;
+  for (const peak of linePeaks) {
+    if (peak >= lineThresh) activeLines++;
+  }
+  return activeLines >= 6;
+}
+
 /**
- * 在原图分辨率下通过 9×9 网格线暗线投影精确定位 8×8 棋盘内框。
+ * 在原图分辨率下通过 9×9 网格线暗线投影精确定位 8×8 棋盘内框，并校验周期性网格线质量。
  */
 function refineGridRect(
   data: Uint8ClampedArray,
   imgW: number,
   imgH: number,
   cand: BoardRect,
+  tightCrop = false,
 ): BoardRect | null {
   const pad = Math.round(cand.w * 0.08);
   const rx0 = Math.max(0, cand.x - pad);
@@ -202,6 +242,7 @@ function refineGridRect(
   const vert = new Float32Array(rw);
   const sampleYStart = Math.round(rh * 0.08);
   const sampleYEnd = Math.round(rh * 0.92);
+  const vertSamples = Math.max(1, Math.ceil((sampleYEnd - sampleYStart) / 2));
   for (let x = 2; x < rw - 2; x++) {
     let sum = 0;
     for (let y = sampleYStart; y < sampleYEnd; y += 2) {
@@ -217,6 +258,7 @@ function refineGridRect(
   const horiz = new Float32Array(rh);
   const sampleXStart = Math.round(rw * 0.08);
   const sampleXEnd = Math.round(rw * 0.92);
+  const horizSamples = Math.max(1, Math.ceil((sampleXEnd - sampleXStart) / 2));
   for (let y = 2; y < rh - 2; y++) {
     let sum = 0;
     for (let x = sampleXStart; x < sampleXEnd; x += 2) {
@@ -241,7 +283,7 @@ function refineGridRect(
     let bestSpan = minSpan;
 
     for (let span = minSpan; span <= maxSpan; span += 2) {
-      const hiStart = Math.min(maxStart, len - span - 1);
+      const hiStart = Math.min(maxStart, len - span - 2);
       for (let start = minStart; start <= hiStart; start += 2) {
         let s = 0;
         for (let k = 0; k <= 8; k++) {
@@ -259,18 +301,21 @@ function refineGridRect(
     return { start: bestStart, span: bestSpan, score: bestScore };
   };
 
-  // pad = 0.08 * cand.w，木框约 0.04 * cand.w，因此内框起点必在 [0.09, 0.17] * cand.w 区间，防止把木框当成第1行
-  const minStart = Math.max(2, Math.round(cand.w * 0.09));
-  const maxStart = Math.round(cand.w * 0.17);
-  const minBw = Math.round(cand.w * 0.85);
-  const maxBw = Math.min(rw - 4, Math.round(cand.w * 0.95));
+  // tightCrop 时框选区域本身可能贴近内框（起点在 pad ≈ 0.08 * cand.w 附近），放宽到 [0.03, 0.18]
+  const minStart = Math.max(2, Math.round(cand.w * (tightCrop ? 0.03 : 0.09)));
+  const maxStart = Math.round(cand.w * (tightCrop ? 0.18 : 0.17));
+  const minBw = Math.round(cand.w * (tightCrop ? 0.78 : 0.85));
+  const maxBw = Math.min(rw - 4, Math.round(cand.w * (tightCrop ? 1.04 : 0.96)));
   const bestX = findBest9Lines(vert, rw, minStart, maxStart, minBw, maxBw);
 
-  const minBh = Math.round(bestX.span * 0.96);
-  const maxBh = Math.min(rh - 4, Math.round(bestX.span * 1.04));
+  const minBh = Math.round(bestX.span * 0.95);
+  const maxBh = Math.min(rh - 4, Math.round(bestX.span * 1.05));
   const bestY = findBest9Lines(horiz, rh, minStart, maxStart, minBh, maxBh);
 
   if (bestX.score <= 0 || bestY.score <= 0) return null;
+  if (Math.abs(bestX.span - bestY.span) / Math.max(bestX.span, bestY.span) > 0.06) return null;
+  if (!verifyGridAxisQuality(vert, bestX.start, bestX.span, vertSamples)) return null;
+  if (!verifyGridAxisQuality(horiz, bestY.start, bestY.span, horizSamples)) return null;
 
   return {
     x: rx0 + bestX.start,
@@ -280,19 +325,30 @@ function refineGridRect(
   };
 }
 
+interface CellClassificationResult {
+  board: BoardState;
+  visuallyValid: boolean;
+}
+
 /**
- * 抗干扰 64 格分类：内核 + 中环低饱和度像素投票，过滤光亮可落子格、宝箱、粉色图标与「投票 1票」文字。
+ * 抗干扰 64 格分类：内核 + 中环低饱和度像素投票，过滤光亮可落子格、宝箱、粉色图标与「投票 1票」文字，
+ * 并同步校验空格暖沙底色一致性与棋子纯度，防止关闭棋盘后在地图/战斗背景上误识别。
  */
 function classify64Cells(
   data: Uint8ClampedArray,
   imgW: number,
+  imgH: number,
   rect: BoardRect,
-): BoardState {
+): CellClassificationResult {
   const board: BoardState = new Array<CellOwner>(64).fill(0);
   const cellW = rect.w / 8;
   const cellH = rect.h / 8;
   const rad = Math.min(cellW, cellH) * 0.34;
   const innerRad = rad * 0.48;
+
+  let emptyCount = 0;
+  let warmEmptyCount = 0;
+  let boardCoverageSum = 0;
 
   for (let row = 0; row < 8; row++) {
     for (let col = 0; col < 8; col++) {
@@ -301,11 +357,12 @@ function classify64Cells(
       const xStart = Math.max(0, Math.floor(mx - rad));
       const xEnd = Math.min(imgW - 1, Math.ceil(mx + rad));
       const yStart = Math.max(0, Math.floor(my - rad));
-      const yEnd = Math.ceil(my + rad);
+      const yEnd = Math.min(imgH - 1, Math.ceil(my + rad));
 
       let totalPx = 0;
       let blackPx = 0;
       let whitePx = 0;
+      let warmPx = 0;
       let midPx = 0;
       let midBlackPx = 0;
       let midWhitePx = 0;
@@ -343,6 +400,8 @@ function classify64Cells(
           } else if (isWhite) {
             whitePx++;
             if (inMid) midWhitePx++;
+          } else if (isWarmBoardPixel(r, g, b)) {
+            warmPx++;
           }
         }
       }
@@ -350,18 +409,30 @@ function classify64Cells(
       if (totalPx === 0 || midPx === 0) continue;
       const blackRatio = blackPx / totalPx;
       const whiteRatio = whitePx / totalPx;
+      const warmRatio = warmPx / totalPx;
       const midBlackRatio = midBlackPx / midPx;
       const midWhiteRatio = midWhitePx / midPx;
 
-      // 必须中环也有高比例，防止中心「投票 1票」黑色小字误判为黑子
-      if (blackRatio >= 0.38 && midBlackRatio >= 0.32) {
+      boardCoverageSum += blackRatio + whiteRatio + warmRatio;
+
+      // 必须中环也有高比例且无反向杂色，防止文字、人物立绘或地图噪点误判为棋子
+      if (blackRatio >= 0.38 && midBlackRatio >= 0.32 && whiteRatio < 0.14) {
         board[row * 8 + col] = 2;
-      } else if (whiteRatio >= 0.38 && midWhiteRatio >= 0.32) {
+      } else if (whiteRatio >= 0.38 && midWhiteRatio >= 0.32 && blackRatio < 0.14) {
         board[row * 8 + col] = 1;
+      } else {
+        emptyCount++;
+        if (warmRatio >= 0.30) {
+          warmEmptyCount++;
+        }
       }
     }
   }
-  return board;
+
+  const avgCoverage = boardCoverageSum / 64;
+  const emptyWarmOk = emptyCount < 4 || warmEmptyCount / emptyCount >= 0.55;
+  const visuallyValid = emptyWarmOk && avgCoverage >= 0.45;
+  return { board, visuallyValid };
 }
 
 function isValidBoard(board: BoardState): boolean {
@@ -375,7 +446,38 @@ function isValidBoard(board: BoardState): boolean {
     if (v === 1) white++;
     else if (v === 2) black++;
   }
-  return white >= 1 && black >= 1;
+  if (white < 1 || black < 1) return false;
+
+  // 黑白棋连通性不变式：所有棋子必须从中心 4 格 8-连通可达（至多容忍 1 格因光标/图标遮挡断开）
+  const visited = new Uint8Array(64);
+  const queue: number[] = [...centers];
+  for (const idx of centers) visited[idx] = 1;
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    const r = Math.floor(cur / 8);
+    const c = cur % 8;
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= 8 || nc < 0 || nc >= 8) continue;
+        const nIdx = nr * 8 + nc;
+        if (!visited[nIdx] && board[nIdx] !== 0) {
+          visited[nIdx] = 1;
+          queue.push(nIdx);
+        }
+      }
+    }
+  }
+
+  const totalStones = white + black;
+  let disconnected = 0;
+  for (let i = 0; i < 64; i++) {
+    if (board[i] !== 0 && !visited[i]) disconnected++;
+  }
+  return totalStones <= 12 ? disconnected === 0 : disconnected <= 1;
 }
 
 const HUD_MAP_KEYWORDS: readonly [MapId, readonly string[]][] = [
@@ -460,6 +562,34 @@ export function extractHudCropBase64(
   return comma >= 0 ? dataUrl.slice(comma + 1) : null;
 }
 
+function downsampleRoi(
+  data: Uint8ClampedArray,
+  imgW: number,
+  roiX: number,
+  roiY: number,
+  roiW: number,
+  roiH: number,
+  targetW: number,
+  targetH: number,
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(targetW * targetH * 4);
+  const scaleX = roiW / targetW;
+  const scaleY = roiH / targetH;
+  for (let ty = 0; ty < targetH; ty++) {
+    const sy = Math.min(roiY + roiH - 1, roiY + Math.floor((ty + 0.5) * scaleY));
+    for (let tx = 0; tx < targetW; tx++) {
+      const sx = Math.min(roiX + roiW - 1, roiX + Math.floor((tx + 0.5) * scaleX));
+      const srcIdx = (sy * imgW + sx) * 4;
+      const dstIdx = (ty * targetW + tx) * 4;
+      out[dstIdx] = data[srcIdx];
+      out[dstIdx + 1] = data[srcIdx + 1];
+      out[dstIdx + 2] = data[srcIdx + 2];
+      out[dstIdx + 3] = data[srcIdx + 3];
+    }
+  }
+  return out;
+}
+
 /**
  * 从完整 ImageData 中识别善恶棋盘 64 格状态。
  * 若传入有效的 boardRect（手动框选区域），则仅在框选区域内定位与分类，并从完整原图反推左上角 HUD 坐标区域。
@@ -474,15 +604,16 @@ export function recognizeBoardFromImageData(
   }
 
   let srcCanvas = opts?.sourceCanvas ?? null;
-  if (!srcCanvas || srcCanvas.width !== imgW || srcCanvas.height !== imgH) {
+  if (!opts?.skipHudCrop && typeof document !== "undefined" && (!srcCanvas || srcCanvas.width !== imgW || srcCanvas.height !== imgH)) {
     srcCanvas = document.createElement("canvas");
     srcCanvas.width = imgW;
     srcCanvas.height = imgH;
     const srcCtx = srcCanvas.getContext("2d");
-    if (!srcCtx) {
-      return { found: false, board: null, rect: null, confidence: 0, reason: "Canvas 初始化失败" };
+    if (srcCtx) {
+      srcCtx.putImageData(imgData, 0, 0);
+    } else {
+      srcCanvas = null;
     }
-    srcCtx.putImageData(imgData, 0, 0);
   }
 
   const lockedCrop = isValidBoardCropRect(opts?.boardRect) ? opts.boardRect : null;
@@ -494,7 +625,8 @@ export function recognizeBoardFromImageData(
   const buildResult = (usedRect: BoardRect, board: BoardState, confidence: number): VisionResult => {
     const legal = getLegalMoves(board, 1);
     const hasEmpty = board.some((c) => c === 0);
-    const hudCropBase64 = opts?.skipHudCrop ? null : extractHudCropBase64(srcCanvas!, imgW, imgH, usedRect);
+    const hudCropBase64 =
+      opts?.skipHudCrop || !srcCanvas ? null : extractHudCropBase64(srcCanvas, imgW, imgH, usedRect);
     return {
       found: true,
       board,
@@ -506,7 +638,7 @@ export function recognizeBoardFromImageData(
   };
 
   if (lockedCrop) {
-    // 1) 紧框优先：直接在框选矩形居中正方形内精定位 9×9 网格线，避免无用滑窗扫描与 90% maxS 限制
+    // 1) 紧框优先：直接在框选矩形居中正方形内精定位 9×9 网格线，必须通过网格质量与视觉底色双重校验
     const side = Math.min(roiW, roiH);
     const directRect: BoardRect = {
       x: roiX + Math.round((roiW - side) / 2),
@@ -514,16 +646,12 @@ export function recognizeBoardFromImageData(
       w: side,
       h: side,
     };
-    const refinedDirect = refineGridRect(data, imgW, imgH, directRect);
+    const refinedDirect = refineGridRect(data, imgW, imgH, directRect, true);
     if (refinedDirect) {
-      const board = classify64Cells(data, imgW, refinedDirect);
-      if (isValidBoard(board)) {
-        return buildResult(refinedDirect, board, 0.92);
+      const classified = classify64Cells(data, imgW, imgH, refinedDirect);
+      if (classified.visuallyValid && isValidBoard(classified.board)) {
+        return buildResult(refinedDirect, classified.board, 0.92);
       }
-    }
-    const rawBoard = classify64Cells(data, imgW, { x: roiX, y: roiY, w: roiW, h: roiH });
-    if (isValidBoard(rawBoard)) {
-      return buildResult({ x: roiX, y: roiY, w: roiW, h: roiH }, rawBoard, 0.85);
     }
   }
 
@@ -531,15 +659,7 @@ export function recognizeBoardFromImageData(
   const targetW = Math.min(roiW, 480);
   const scale = roiW / targetW;
   const targetH = Math.max(80, Math.round(roiH / scale));
-  const downCanvas = document.createElement("canvas");
-  downCanvas.width = targetW;
-  downCanvas.height = targetH;
-  const downCtx = downCanvas.getContext("2d");
-  if (!downCtx) {
-    return { found: false, board: null, rect: null, confidence: 0, reason: "Canvas 初始化失败" };
-  }
-  downCtx.drawImage(srcCanvas, roiX, roiY, roiW, roiH, 0, 0, targetW, targetH);
-  const downData = downCtx.getImageData(0, 0, targetW, targetH).data;
+  const downData = downsampleRoi(data, imgW, roiX, roiY, roiW, roiH, targetW, targetH);
 
   const tryMatch = (candidates: CandidateBox[], isLocked: boolean): VisionResult | null => {
     for (const cand of candidates) {
@@ -549,20 +669,13 @@ export function recognizeBoardFromImageData(
         w: Math.round(cand.s * scale),
         h: Math.round(cand.s * scale),
       };
-      const refined = refineGridRect(data, imgW, imgH, roughRect);
-      let usedRect = refined ?? roughRect;
-      let board = classify64Cells(data, imgW, usedRect);
-      if (!isValidBoard(board) && refined) {
-        const roughBoard = classify64Cells(data, imgW, roughRect);
-        if (isValidBoard(roughBoard)) {
-          usedRect = roughRect;
-          board = roughBoard;
-        }
-      }
-      if (!isValidBoard(board)) continue;
+      const refined = refineGridRect(data, imgW, imgH, roughRect, false);
+      if (!refined) continue;
+      const classified = classify64Cells(data, imgW, imgH, refined);
+      if (!classified.visuallyValid || !isValidBoard(classified.board)) continue;
       // 锁定框选区时已通过用户约束，避免小窗口无左面板打分偏低被实时过滤误丢
       const conf = isLocked ? Math.max(0.8, Math.min(1, cand.score / 120)) : Math.min(1, cand.score / 120);
-      return buildResult(usedRect, board, conf);
+      return buildResult(refined, classified.board, conf);
     }
     return null;
   };

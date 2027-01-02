@@ -319,6 +319,8 @@ function VisionPanel({ active }: { active: boolean }) {
   const prevBoardRef = useRef<BoardState | null>(null);
   const lastTop1Ref = useRef<string | null>(null);
   const lastFullFrameRef = useRef<string | null>(null);
+  const pendingBoardRef = useRef<{ hash: string; count: number } | null>(null);
+  const boardVisibleRef = useRef<boolean>(false);
   const sourceKeyRef = useRef<string>("__default__");
   const boardCropRef = useRef<BoardCropRect | null>(boardCrop);
   const logEnabledRef = useRef(logEnabled);
@@ -592,6 +594,8 @@ function VisionPanel({ active }: { active: boolean }) {
       shareTimerRef.current = null;
     }
     lastThumbRef.current = null;
+    pendingBoardRef.current = null;
+    boardVisibleRef.current = false;
     obsReconnectAttemptsRef.current = 0;
     sharingRef.current = false;
     setSharing(false);
@@ -669,12 +673,66 @@ function VisionPanel({ active }: { active: boolean }) {
       // 关键修复：仅在确实识别出合法盘面后才提交 lastThumbRef，防止淡入/动画帧锁死导致漏识
       const minConf = crop ? 0.5 : 0.55;
       if (!res.found || !res.board || !res.rect || res.reason || res.confidence < minConf) {
+        pendingBoardRef.current = null;
+        if (boardVisibleRef.current) {
+          boardVisibleRef.current = false;
+          if (lastBoardHashRef.current) {
+            setStatusMsg("棋盘已关闭或遮挡（保留上次推荐，等待重新打开…）");
+          }
+        }
         return false;
       }
+
+      const hash = res.board.join("");
+      if (hash === lastBoardHashRef.current) {
+        pendingBoardRef.current = null;
+        if (!boardVisibleRef.current) {
+          boardVisibleRef.current = true;
+          setStatusMsg("棋盘已重新打开（盘面未变化，已复用当前推荐）");
+        }
+        lastThumbRef.current = new Uint8ClampedArray(tData);
+        return true;
+      }
+
+      // 时序防抖：单回合自然推进（新增 1~2 子且无已占格消失）或标准 4 子开局立即提交；
+      // 其余跳变需连续 2 帧一致才提交，防止动画过渡/半遮挡/瞬间噪点导致浮窗乱跳
+      const prev = prevBoardRef.current;
+      let isNaturalProgression = false;
+      if (!prev) {
+        const total = res.board.reduce<number>((acc, v) => acc + (v !== 0 ? 1 : 0), 0);
+        isNaturalProgression =
+          total === 4 &&
+          res.board[27] === 1 &&
+          res.board[28] === 2 &&
+          res.board[35] === 2 &&
+          res.board[36] === 1;
+      } else {
+        let added = 0;
+        let vanished = 0;
+        for (let i = 0; i < 64; i++) {
+          if (prev[i] === 0 && res.board[i] !== 0) added++;
+          else if (prev[i] !== 0 && res.board[i] === 0) vanished++;
+        }
+        isNaturalProgression = vanished === 0 && added >= 1 && added <= 2;
+      }
+
+      if (!isNaturalProgression) {
+        const pending = pendingBoardRef.current;
+        if (pending && pending.hash === hash) {
+          pending.count += 1;
+        } else {
+          pendingBoardRef.current = { hash, count: 1 };
+        }
+        if ((pendingBoardRef.current?.count ?? 0) < 2) {
+          return false;
+        }
+      }
+
+      pendingBoardRef.current = null;
+      boardVisibleRef.current = true;
       lastThumbRef.current = new Uint8ClampedArray(tData);
 
       // 第 3 层：仅盘面哈希变化时才生成 3× HUD 裁剪图并派发异步 OCR
-      if (res.board.join("") === lastBoardHashRef.current) return true;
       const isSingleWindowSource =
         sourceKeyRef.current.startsWith("win:") || sourceKeyRef.current.startsWith("obs:input:");
       res.hudCropBase64 = cixin.available
@@ -871,6 +929,8 @@ function VisionPanel({ active }: { active: boolean }) {
     lastTop1Ref.current = null;
     lastFullFrameRef.current = null;
     lastRecognizedAtRef.current = 0;
+    pendingBoardRef.current = null;
+    boardVisibleRef.current = false;
   }, []);
 
   const startNativeCapture = useCallback(
