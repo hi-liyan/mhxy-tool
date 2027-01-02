@@ -38,11 +38,10 @@ import {
   GHOST_ARCHETYPES,
   ZHUAGUI_MAPS,
   mergeGhostTaskUpdate,
-  rankGhostTasks,
+  orderGhostTasks,
   type ActiveGhostTask,
   type GhostArchetypeId,
   type GhostKind,
-  type RankedGhostTask,
   type ZhuaguiMapId,
 } from "./zhuaguiData";
 import {
@@ -150,6 +149,7 @@ import {
   ZHUAGUI_EV,
   ZHUAGUI_OVERLAY_PILL_SIZE,
   ZHUAGUI_OVERLAY_PILL_WIDE_SIZE,
+  advanceRingTimer,
   computeZhuaguiStats,
   formatDuration,
   isLogEntryUnverified,
@@ -158,6 +158,7 @@ import {
   sanitizeZhuaguiLogEntries,
   saveZhuaguiPrefs,
   validChatRect,
+  type RingTimerAnchor,
   type ZhuaguiLogEntry,
   type ZhuaguiLogFile,
   type ZhuaguiOverlayPayload,
@@ -187,7 +188,8 @@ export interface ZhuaguiContextValue {
   updatePrefs: (updater: (prev: ZhuaguiPrefs) => ZhuaguiPrefs) => void;
   smallGhost: ActiveGhostTask | null;
   bigGhost: ActiveGhostTask | null;
-  ranked: RankedGhostTask[];
+  tasks: ActiveGhostTask[];
+  ringAnchor: { kind: GhostKind; acceptedAt: number } | null;
   logEntries: ZhuaguiLogEntry[];
   logSaveError: string | null;
   retrySaveLog: () => Promise<boolean>;
@@ -393,13 +395,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const combatHitDeduplicatorRef = useRef(new CombatHitDeduplicator());
   const lastHudObserveAtRef = useRef(0);
   const lastHudInCombatRef = useRef<{ at: number; inCombat: boolean }>({ at: 0, inCombat: false });
-  const acceptTimerAnchorRef = useRef<{ kind: GhostKind; acceptedAt: number; taskKey: string } | null>(null);
-  const acceptCycleHistoryRef = useRef<number[]>([]);
-  const [acceptTiming, setAcceptTiming] = useState<{
-    anchor: { kind: GhostKind; acceptedAt: number } | null;
-    lastCycleSec?: number;
-    avgCycleSec?: number;
-  }>({ anchor: null });
+  const acceptTimerAnchorRef = useRef<RingTimerAnchor | null>(null);
+  const [ringAnchor, setRingAnchor] = useState<{ kind: GhostKind; acceptedAt: number } | null>(null);
   const lastCombatDamageAtRef = useRef(0);
   const pendingRewardAtRef = useRef<number | null>(null);
   const lastCombatSeenAtRef = useRef<number>(0);
@@ -464,8 +461,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     pendingRewardAtRef.current = null;
     lastHudObserveAtRef.current = 0;
     lastHudInCombatRef.current = { at: 0, inCombat: false };
-    acceptTimerAnchorRef.current = null;
-    setAcceptTiming((prev) => (prev.anchor ? { ...prev, anchor: null } : prev));
+    // 暂停/恢复共享不清空环计时锚点，超时 10 分钟后由 advanceRingTimer 自动重置
     lastCombatSeenAtRef.current = 0;
     lastChatSigRef.current = "";
     lastChatOcrAtRef.current = 0;
@@ -977,10 +973,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const stats = useMemo(() => computeZhuaguiStats(logEntries, statsNowMs), [logEntries, statsNowMs]);
-  const ranked = useMemo(
-    () => rankGhostTasks(smallGhost, bigGhost, prefs.moonMaps, prefs.flagMaps),
-    [smallGhost, bigGhost, prefs.moonMaps, prefs.flagMaps],
-  );
+  const tasks = useMemo(() => orderGhostTasks(smallGhost, bigGhost), [smallGhost, bigGhost]);
   const pendingAliases = useMemo(() => getPendingAliasCandidates(ocrProfile), [ocrProfile]);
   const combatStatsSummary = useMemo(
     () => buildOverlayCombatStatsSummary(combatSession, prefs.combatStatsEnabled),
@@ -1256,10 +1249,11 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         ),
         hourCount: stats.hourCount,
         hourRoundCount: stats.hourRoundCount,
+        hourRingCount: stats.hourRingCount,
         avgDurationSec: stats.avgDurationSec,
-        timerAnchor: acceptTiming.anchor,
-        lastCycleSec: acceptTiming.lastCycleSec,
-        avgCycleSec: acceptTiming.avgCycleSec,
+        timerAnchor: ringAnchor,
+        lastRingSec: stats.lastRingSec,
+        avgRingSec: stats.avgRingSec,
         lastEntry: logEntries[0] ?? null,
         statusText,
         combatStats: combatStatsSummary,
@@ -1275,8 +1269,11 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       sharing,
       stats.hourCount,
       stats.hourRoundCount,
+      stats.hourRingCount,
       stats.avgDurationSec,
-      acceptTiming,
+      stats.lastRingSec,
+      stats.avgRingSec,
+      ringAnchor,
       logEntries,
       statusText,
       combatStatsSummary,
@@ -1341,6 +1338,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       mode: "manual" | "auto_vanished" | "auto_replaced" | "auto_message",
       overrideTask?: ActiveGhostTask,
       confirmedReplace = false,
+      closedRingSec?: number,
     ) => {
       const ref = kind === "small" ? smallRef : bigRef;
       const current = overrideTask ?? ref.current;
@@ -1428,6 +1426,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         ghostName: current.ghostName,
         durationSec,
         ...(cycleSec !== undefined ? { cycleSec } : {}),
+        ...(closedRingSec !== undefined ? { ringSec: closedRingSec, ringClosedAt: now } : {}),
         ...(gapSec !== undefined ? { gapSec } : {}),
         ...(matchedBattle
           ? {
@@ -1467,8 +1466,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       if (mode !== "manual") {
         setLastAutoSettled({
           entry,
-          restorableTask: mode === "auto_vanished" || mode === "auto_message" ? current : null,
-          expiresAt: Date.now() + 8000,
+          restorableTask: current,
+          expiresAt: Date.now() + 12_000,
         });
       }
       const nextLogs = [entry, ...logEntriesRef.current].slice(0, 2000);
@@ -1604,7 +1603,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     if (notice.restorableTask) {
       const t = notice.restorableTask;
       const ref = t.kind === "small" ? smallRef : bigRef;
-      if (!ref.current) {
+      if (!ref.current || notice.entry.settleMode === "auto_replaced") {
         tracker.current.undismiss(taskKey(t));
         ref.current = t;
         if (t.kind === "small") setSmallGhost(t);
@@ -1634,6 +1633,31 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     }
   }, [lastAutoSettled, persistLog, syncBattleAcrossSessions, toast]);
 
+  /**
+   * 推进「环」锚点计时器；返回本次是否闭环及环耗时（秒）。
+   * 若 writeBackToLog 为 true（非 auto_replaced 场景），自动把 ringSec 写回最近一条同类型已确认日志。
+   */
+  const recordRingAccept = useCallback(
+    (kind: GhostKind, key: string, now: number, writeBackToLog: boolean): number | undefined => {
+      const step = advanceRingTimer(acceptTimerAnchorRef.current, { kind, taskKey: key, acceptedAt: now });
+      acceptTimerAnchorRef.current = step.nextAnchor;
+      setRingAnchor({ kind: step.nextAnchor.kind, acceptedAt: step.nextAnchor.acceptedAt });
+      if (step.closedRingSec !== undefined && writeBackToLog && step.closedAnchorKind) {
+        const targetIdx = logEntriesRef.current.findIndex(
+          (e) => e.kind === step.closedAnchorKind && !isLogEntryUnverified(e) && e.ringSec === undefined,
+        );
+        if (targetIdx >= 0) {
+          const updated = logEntriesRef.current.map((e, i) =>
+            i === targetIdx ? { ...e, ringSec: step.closedRingSec, ringClosedAt: now } : e,
+          );
+          void persistLog(updated);
+        }
+      }
+      return step.closedRingSec;
+    },
+    [persistLog],
+  );
+
   const applyParsedTask = useCallback(
     (
       parsed: ParsedGhostResult,
@@ -1655,10 +1679,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       }
       const ref = kind === "small" ? smallRef : bigRef;
       const prev = ref.current;
-      if (!manual && prefsRef.current.autoSettle && shouldSettleOnReplace(prev, parsed, now)) {
-        const confirmedReplace = isConfirmedAutoReplace(prev, parsed, now, options);
-        settleTask(kind, "auto_replaced", prev!, confirmedReplace);
-      }
+      const willAutoReplace = !manual && prefsRef.current.autoSettle && shouldSettleOnReplace(prev, parsed, now);
       const next = mergeGhostTaskUpdate(
         prev,
         {
@@ -1679,24 +1700,14 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
         now,
       );
       if (!next) return false;
-      if (!prev || next.acceptedAt !== prev.acceptedAt) {
-        const key = taskKey(next);
-        const curAnchor = acceptTimerAnchorRef.current;
-        if (!curAnchor || now - curAnchor.acceptedAt >= 600_000) {
-          acceptTimerAnchorRef.current = { kind, acceptedAt: now, taskKey: key };
-          setAcceptTiming((prevTiming) => ({ ...prevTiming, anchor: { kind, acceptedAt: now } }));
-        } else if (curAnchor.kind === kind && curAnchor.taskKey !== key) {
-          const cycleSec = Math.max(1, Math.round((now - curAnchor.acceptedAt) / 1000));
-          const hist = [...acceptCycleHistoryRef.current, cycleSec].slice(-30);
-          acceptCycleHistoryRef.current = hist;
-          const avgCycleSec = Math.round(hist.reduce((a, b) => a + b, 0) / hist.length);
-          acceptTimerAnchorRef.current = { kind, acceptedAt: now, taskKey: key };
-          setAcceptTiming({
-            anchor: { kind, acceptedAt: now },
-            lastCycleSec: cycleSec,
-            avgCycleSec,
-          });
-        }
+      const isNewAccept = !prev || next.acceptedAt !== prev.acceptedAt;
+      let closedRingSec: number | undefined;
+      if (isNewAccept) {
+        closedRingSec = recordRingAccept(kind, taskKey(next), now, !willAutoReplace);
+      }
+      if (willAutoReplace) {
+        const confirmedReplace = isConfirmedAutoReplace(prev, parsed, now, options);
+        settleTask(kind, "auto_replaced", prev!, confirmedReplace, closedRingSec);
       }
       ref.current = next;
       if (kind === "small") setSmallGhost(next);
@@ -1704,7 +1715,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       setStatusText(`已更新：${ZHUAGUI_MAPS[mapId].name}（${x}, ${y}）`);
       return true;
     },
-    [settleTask],
+    [recordRingAccept, settleTask],
   );
 
   const runAiCalibration = useCallback(
@@ -3228,17 +3239,26 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       const y = Math.max(0, Math.min(map.height, Math.round(input.y || 0)));
       const round = Math.max(1, Math.min(10, Math.round(input.round || 1)));
       const ref = input.kind === "small" ? smallRef : bigRef;
-      const next = mergeGhostTaskUpdate(ref.current, {
-        kind: input.kind,
-        mapId: input.mapId,
-        x,
-        y,
-        round,
-        archetype: input.archetype,
-        coordRefined: input.coordRefined,
-        source: "manual",
-      });
+      const prev = ref.current;
+      const now = Date.now();
+      const next = mergeGhostTaskUpdate(
+        prev,
+        {
+          kind: input.kind,
+          mapId: input.mapId,
+          x,
+          y,
+          round,
+          archetype: input.archetype,
+          coordRefined: input.coordRefined,
+          source: "manual",
+        },
+        now,
+      );
       if (next) {
+        if (!prev || next.acceptedAt !== prev.acceptedAt) {
+          recordRingAccept(input.kind, taskKey(next), now, true);
+        }
         ref.current = next;
         if (input.kind === "small") setSmallGhost(next);
         else setBigGhost(next);
@@ -3261,7 +3281,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       }
       toast(`已更新${input.kind === "small" ? "小鬼" : "大鬼"}：${map.name}(${x}, ${y})`);
     },
-    [ocrDebug, persistProfile, toast],
+    [ocrDebug, persistProfile, recordRingAccept, toast],
   );
 
   const requestRelocate = useCallback(() => {
@@ -3568,7 +3588,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       updatePrefs,
       smallGhost,
       bigGhost,
-      ranked,
+      tasks,
+      ringAnchor,
       logEntries,
       logSaveError,
       retrySaveLog,
@@ -3673,7 +3694,8 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
       updatePrefs,
       smallGhost,
       bigGhost,
-      ranked,
+      tasks,
+      ringAnchor,
       logEntries,
       logSaveError,
       retrySaveLog,

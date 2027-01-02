@@ -972,110 +972,13 @@ export function getCoordAdvice(task: ActiveGhostTask): string {
   return `当前为 ±50 矩形参考框（约 ${pct}%）。`;
 }
 
-export interface RankedGhostTask {
-  task: ActiveGhostTask;
-  rank: 1 | 2;
-  score: number;
-  reason: string;
-}
-
-const SYNERGY_PAIRS: readonly (readonly [ZhuaguiMapId, ZhuaguiMapId, string])[] = [
-  ["al", "hgs", "顺路去花果山"],
-  ["al", "nec", "顺路去女儿村"],
-  ["cs", "csjw", "顺路去长寿郊外"],
-  ["csjw", "tg", "可顺路天将进天宫"],
-  ["zz", "qls", "顺路去麒麟山"],
-  ["bjlz", "nwsj", "可顺路进女娲神迹"],
-  ["gj", "jw", "可顺路进大唐境外"],
-  ["jw", "wzg", "顺路去五庄观"],
-  ["bx", "wzs", "顺路去碗子山"],
-  ["wzs", "byd", "顺路进波月洞"],
-];
-
-function scoreTask(
-  task: ActiveGhostTask,
-  moonMaps: readonly ZhuaguiMapId[],
-  flagMaps: readonly ZhuaguiMapId[],
-): { score: number; tags: string[] } {
-  const map = ZHUAGUI_MAPS[task.mapId];
-  const hasFlag = flagMaps.includes(task.mapId);
-  const hasMoon = moonMaps.includes(task.mapId);
-  let score = 100;
-  const tags: string[] = [];
-
-  const travelCost = hasFlag || hasMoon ? 1 : map.baseTravelCost;
-  score -= travelCost * 10;
-  if (hasFlag) tags.push("已配导标旗");
-  else if (hasMoon) tags.push("已配月光");
-
-  if (task.coordRefined) {
-    score += 20;
-    tags.push("精确点位");
-  } else {
-    const box = computeSearchBox(map, task.x, task.y);
-    if (box.areaRatio <= 0.65) {
-      score += 12;
-      tags.push("靠边参考框");
-    } else if (map.complexity === 3) {
-      score -= 8;
-    }
-  }
-
-  if (GHOST_ARCHETYPES[task.archetype]?.isVariant) {
-    score += 18;
-    tags.push("变异优先");
-  } else if (task.round !== null && task.round >= 10) {
-    score += 6;
-    tags.push("第10环");
-  }
-
-  return { score, tags };
-}
-
-export function rankGhostTasks(
+/** 固定顺序展示当前进行中的任务（小鬼在上、大鬼在下，不做打分与路线推荐） */
+export function orderGhostTasks(
   small: ActiveGhostTask | null,
   big: ActiveGhostTask | null,
-  moonMaps: readonly ZhuaguiMapId[] = DEFAULT_MOON_MAPS,
-  flagMaps: readonly ZhuaguiMapId[] = DEFAULT_FLAG_MAPS,
-): RankedGhostTask[] {
-  const list = [small, big].filter((t): t is ActiveGhostTask => t !== null);
-  if (list.length === 0) return [];
-  if (list.length === 1) {
-    const only = list[0];
-    const { score, tags } = scoreTask(only, moonMaps, flagMaps);
-    return [{ task: only, rank: 1, score, reason: tags.join(" + ") || "按预设估算" }];
-  }
-
-  const sInfo = scoreTask(list[0], moonMaps, flagMaps);
-  const bInfo = scoreTask(list[1], moonMaps, flagMaps);
-
-  for (const [from, to, label] of SYNERGY_PAIRS) {
-    if (list[0].mapId === from && list[1].mapId === to) {
-      sInfo.score += 16;
-      sInfo.tags.unshift(label);
-    } else if (list[1].mapId === from && list[0].mapId === to) {
-      bInfo.score += 16;
-      bInfo.tags.unshift(label);
-    }
-  }
-
-  const pairs = [
-    { task: list[0], score: sInfo.score, tags: sInfo.tags },
-    { task: list[1], score: bInfo.score, tags: bInfo.tags },
-  ].sort((a, b) => b.score - a.score);
-
-  return [
-    {
-      task: pairs[0].task,
-      rank: 1,
-      score: pairs[0].score,
-      reason: pairs[0].tags.slice(0, 2).join(" + ") || "按配置优先前往",
-    },
-    {
-      task: pairs[1].task,
-      rank: 2,
-      score: pairs[1].score,
-      reason: pairs[1].tags.slice(0, 2).join(" + ") || "按配置其次前往",
-    },
-  ];
+): ActiveGhostTask[] {
+  const list: ActiveGhostTask[] = [];
+  if (small) list.push(small);
+  if (big) list.push(big);
+  return list;
 }

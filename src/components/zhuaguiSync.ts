@@ -49,6 +49,10 @@ export interface ZhuaguiLogEntry {
   durationSec?: number;
   /** 闭环总周期：接任务 → 做任务 → 接到下一只任务 */
   cycleSec?: number;
+  /** 统一环耗时：从上一环锚点任务接取到下一环同类型锚点任务接取的时间（秒） */
+  ringSec?: number;
+  /** 本环闭环时间戳（毫秒） */
+  ringClosedAt?: number;
   /** 接任务间隙：上一只完成 → 接到本次任务 */
   gapSec?: number;
   /** 本只鬼战斗实际经过的回合数（1=一回合结束，>=2=多回合） */
@@ -121,6 +125,47 @@ export const DEFAULT_ZHUAGUI_PREFS: ZhuaguiPrefs = {
   combatStatsEnabled: false,
 };
 
+export const RING_ANCHOR_TIMEOUT_MS = 10 * 60 * 1000;
+
+export interface RingTimerAnchor {
+  kind: GhostKind;
+  acceptedAt: number;
+  taskKey: string;
+}
+
+/**
+ * 统一「环」计时状态机：
+ * - 无论单抓还是双抓，一次往返计为 1 环；
+ * - 以本环最先接到的任务类型为锚点，直到下次接到同类型的新任务才结算 1 环耗时；
+ * - 超过 timeoutMs（默认 10 分钟）视为中断休息，下次接到任意新任务直接重置锚点，不计入异常耗时。
+ */
+export function advanceRingTimer(
+  anchor: RingTimerAnchor | null,
+  incoming: { kind: GhostKind; taskKey: string; acceptedAt: number },
+  timeoutMs = RING_ANCHOR_TIMEOUT_MS,
+): {
+  nextAnchor: RingTimerAnchor;
+  closedRingSec?: number;
+  closedAnchorKind?: GhostKind;
+  timedOut?: boolean;
+} {
+  if (!anchor || incoming.acceptedAt - anchor.acceptedAt >= timeoutMs) {
+    return {
+      nextAnchor: { kind: incoming.kind, acceptedAt: incoming.acceptedAt, taskKey: incoming.taskKey },
+      timedOut: Boolean(anchor),
+    };
+  }
+  if (anchor.kind === incoming.kind && anchor.taskKey !== incoming.taskKey) {
+    const closedRingSec = Math.max(1, Math.round((incoming.acceptedAt - anchor.acceptedAt) / 1000));
+    return {
+      nextAnchor: { kind: incoming.kind, acceptedAt: incoming.acceptedAt, taskKey: incoming.taskKey },
+      closedRingSec,
+      closedAnchorKind: anchor.kind,
+    };
+  }
+  return { nextAnchor: anchor };
+}
+
 export interface ZhuaguiOverlayPayload {
   smallGhost: ActiveGhostTask | null;
   bigGhost: ActiveGhostTask | null;
@@ -130,8 +175,11 @@ export interface ZhuaguiOverlayPayload {
   canToggleCapture: boolean;
   hourCount: number;
   hourRoundCount?: number;
+  hourRingCount?: number;
   avgDurationSec?: number;
   timerAnchor?: { kind: GhostKind; acceptedAt: number } | null;
+  lastRingSec?: number;
+  avgRingSec?: number;
   lastCycleSec?: number;
   avgCycleSec?: number;
   lastEntry: ZhuaguiLogEntry | null;
@@ -285,6 +333,12 @@ export interface ZhuaguiStats {
   bigCount: number;
   hourCount: number;
   hourRoundCount: number;
+  /** 近 1 小时实际触发锚点闭环的环数 */
+  hourRingCount: number;
+  /** 最近一环耗时（秒） */
+  lastRingSec: number;
+  /** 历史有效环平均耗时（秒） */
+  avgRingSec: number;
   unverifiedHourCount: number;
   avgDurationSec: number;
   validDurationCount: number;
@@ -365,6 +419,11 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
   let hourCount = 0;
   let hourSmallCount = 0;
   let hourBigCount = 0;
+  let hourRingCount = 0;
+  let ringSum = 0;
+  let ringCnt = 0;
+  let lastRingSec = 0;
+  let lastRingTs = -1;
   let unverifiedHourCount = 0;
   let durSum = 0;
   let durCnt = 0;
@@ -394,6 +453,16 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
       hourCount += 1;
       if (e.kind === "small") hourSmallCount += 1;
       else hourBigCount += 1;
+    }
+    if (typeof e.ringSec === "number" && Number.isFinite(e.ringSec) && e.ringSec > 0 && e.ringSec < 600) {
+      const rTs = typeof e.ringClosedAt === "number" && Number.isFinite(e.ringClosedAt) ? e.ringClosedAt : e.ts;
+      ringSum += e.ringSec;
+      ringCnt += 1;
+      if (rTs >= oneHourAgo && rTs <= nowMs) hourRingCount += 1;
+      if (rTs >= lastRingTs) {
+        lastRingTs = rTs;
+        lastRingSec = Math.round(e.ringSec);
+      }
     }
     if (e.durationSec && e.durationSec > 0) {
       if (e.durationSec < 3600) {
@@ -448,6 +517,9 @@ export function computeZhuaguiStats(entries: readonly ZhuaguiLogEntry[], nowMs =
     bigCount,
     hourCount,
     hourRoundCount: Math.max(hourSmallCount, hourBigCount),
+    hourRingCount,
+    lastRingSec,
+    avgRingSec: ringCnt > 0 ? Math.round(ringSum / ringCnt) : 0,
     unverifiedHourCount,
     avgDurationSec: durCnt > 0 ? Math.round(durSum / durCnt) : 0,
     validDurationCount: durCnt,
@@ -471,7 +543,7 @@ export function computeEfficiencyTips(
   if (entries.length < 3) {
     tips.push("记录满 3 只鬼后，系统会自动分析你的高频地图与平均耗时。");
     tips.push("大鬼推荐在「地狱迷宫三层」「天宫」「大唐境外」绑定月光宝匣。");
-    tips.push("双任务同时存在时，系统会按直达成本与顺路关系推荐先抓顺序。");
+    tips.push("以本环最先接到的任务类型为锚点，统计下次接同类任务的单环总耗时。");
     return tips;
   }
 

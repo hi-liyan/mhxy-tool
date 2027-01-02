@@ -369,27 +369,22 @@ export function ZhuaguiTool() {
             <div className="card zg-panel">
               <div className="zg-panel-head">
                 <h3>当前任务</h3>
-                {zg.ranked.length === 2 && (
-                  <span className="zg-rec-inline">
-                    推荐先抓：{zg.ranked[0].task.kind === "small" ? "小鬼" : "大鬼"}（{zg.ranked[0].reason}）
-                  </span>
-                )}
               </div>
 
-              {zg.ranked.length === 0 ? (
+              {zg.tasks.length === 0 ? (
                 <div className="zg-empty">
                   暂无进行中的抓鬼任务。可开启实时共享、Ctrl+V 粘贴截图，或在下方手动录入。
                 </div>
               ) : (
                 <div className="zg-task-stack">
-                  {zg.ranked.map(({ task, rank, reason }) => {
+                  {zg.tasks.map((task) => {
                     const map = ZHUAGUI_MAPS[task.mapId];
                     return (
-                      <div key={task.kind} className={`zg-task-card ${rank === 1 ? "is-top" : ""}`}>
+                      <div key={task.kind} className="zg-task-card">
                         <div className="zg-task-head">
                           <span>
                             <b>
-                              {rank === 1 ? "① 推荐先抓" : "② 其次前往"} · {task.kind === "small" ? "小鬼" : "大鬼"}
+                              {task.kind === "small" ? "小鬼" : "大鬼"}
                               {task.round !== null ? ` · 第${task.round}环` : ""}
                             </b>{" "}
                             {map.name} ({task.x}, {task.y})
@@ -409,9 +404,7 @@ export function ZhuaguiTool() {
                         />
 
                         <div className="zg-task-foot">
-                          <span className="muted">
-                            {getCoordAdvice(task)} · {reason}
-                          </span>
+                          <span className="muted">{getCoordAdvice(task)}</span>
                           <div className="zg-task-btns">
                             <button type="button" className="btn sm primary" onClick={() => zg.markDone(task.kind)}>
                               ✓ 已抓
@@ -504,8 +497,8 @@ export function ZhuaguiTool() {
             <div className="zg-stats-row">
               <Stat
                 label="近 1 小时"
-                value={`${zg.stats.hourCount}`}
-                sub={`已确认完成${zg.stats.unverifiedHourCount > 0 ? ` · 待核 ${zg.stats.unverifiedHourCount}` : ""}`}
+                value={`${zg.stats.hourRingCount} 环`}
+                sub={`${zg.stats.hourCount} 只已确认${zg.stats.unverifiedHourCount > 0 ? ` · 待核 ${zg.stats.unverifiedHourCount}` : ""}`}
               />
               <Stat
                 label="一回合率"
@@ -516,7 +509,11 @@ export function ZhuaguiTool() {
                     : "进战自动统计"
                 }
               />
-              <Stat label="平均耗时" value={formatDuration(zg.stats.avgDurationSec)} sub="已确认均值" />
+              <Stat
+                label="均环耗时"
+                value={formatDuration(zg.stats.avgRingSec)}
+                sub={zg.stats.lastRingSec > 0 ? `上环 ${formatDuration(zg.stats.lastRingSec)}` : "接同类任务闭环"}
+              />
               <Stat
                 label="累计抓鬼"
                 value={`${zg.stats.confirmedCount}`}

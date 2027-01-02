@@ -6,7 +6,7 @@ import {
   DEFAULT_FLAG_MAPS,
   DEFAULT_MOON_MAPS,
   ZHUAGUI_MAPS,
-  rankGhostTasks,
+  orderGhostTasks,
   type GhostKind,
 } from "./zhuaguiData";
 import { ZhuaguiMapCanvas } from "./ZhuaguiMapCanvas";
@@ -63,21 +63,21 @@ export function ZhuaguiOverlay() {
     };
   }, []);
 
-  const ranked = useMemo(
-    () => rankGhostTasks(payload.smallGhost, payload.bigGhost, payload.moonMaps, payload.flagMaps),
-    [payload.smallGhost, payload.bigGhost, payload.moonMaps, payload.flagMaps],
+  const tasks = useMemo(
+    () => orderGhostTasks(payload.smallGhost, payload.bigGhost),
+    [payload.smallGhost, payload.bigGhost],
   );
 
   const combatStats = payload.combatStats;
   const hasDamageDock = Boolean(combatStats?.enabled);
-  const hasTasks = ranked.length > 0;
+  const hasTasks = tasks.length > 0;
   const isExpanded = hasTasks || hasDamageDock;
   isExpandedRef.current = isExpanded;
   const isActive = payload.sharing;
   const showToggleBtn = isActive || payload.canToggleCapture;
-  const showFoot =
-    hasTasks &&
-    (Boolean(payload.lastCycleSec) || Boolean(payload.avgCycleSec));
+  const lastRingSec = payload.lastRingSec ?? 0;
+  const avgRingSec = payload.avgRingSec ?? 0;
+  const showFoot = hasTasks && (lastRingSec > 0 || avgRingSec > 0);
   const anchorElapsedSec = payload.timerAnchor
     ? Math.max(0, Math.floor((nowMs - payload.timerAnchor.acceptedAt) / 1000))
     : null;
@@ -129,19 +129,19 @@ export function ZhuaguiOverlay() {
               height: dockCollapsed ? 90 : Math.max(126, Math.min(480, 52 + estimatedDockHeight)),
             };
           }
-          const baseMinH = ranked.length === 2 ? 440 : 320;
+          const baseMinH = tasks.length === 2 ? 440 : 320;
           const wantedH = baseMinH + (hasDamageDock ? estimatedDockHeight : 0);
           return {
             width: minW,
             height: Math.max(saved.height, Math.min(760, wantedH)),
           };
         })();
-    const key = `${hasTasks ? ranked.length : 0}:${hasDamageDock ? (dockCollapsed ? 1 : 2) : 0}:${target.width}x${target.height}`;
+    const key = `${hasTasks ? tasks.length : 0}:${hasDamageDock ? (dockCollapsed ? 1 : 2) : 0}:${target.width}x${target.height}`;
     if (key === lastSizeKeyRef.current) return;
     lastSizeKeyRef.current = key;
     suppressSaveUntilRef.current = Date.now() + 450;
     void zhuagui.resizeOverlay(target).catch(() => {});
-  }, [dockCollapsed, estimatedDockHeight, hasDamageDock, hasTasks, isExpanded, ranked.length, showToggleBtn]);
+  }, [dockCollapsed, estimatedDockHeight, hasDamageDock, hasTasks, isExpanded, tasks.length, showToggleBtn]);
 
   // 仅在展开态且非程序自动调尺寸期间，持久化用户手动调整的面板尺寸
   useEffect(() => {
@@ -169,12 +169,12 @@ export function ZhuaguiOverlay() {
     const bodyPad = 14;
     const footH = showFoot ? 20 : 0;
     const dockReserve = hasDamageDock ? estimatedDockHeight + 6 : 0;
-    const panesChrome = ranked.length * 32 + (ranked.length === 2 ? 8 : 0);
+    const panesChrome = tasks.length * 32 + (tasks.length === 2 ? 8 : 0);
     const usable = Math.max(128, viewportH - headH - bodyPad - footH - dockReserve - panesChrome);
-    const perMap = ranked.length === 2 ? Math.floor(usable / 2) : usable;
+    const perMap = tasks.length === 2 ? Math.floor(usable / 2) : usable;
     // 固定合理上下界，保持地图在浮窗中视觉大小统一稳定
     return Math.min(260, Math.max(128, perMap));
-  }, [estimatedDockHeight, hasDamageDock, hasTasks, ranked.length, showFoot, viewportH]);
+  }, [estimatedDockHeight, hasDamageDock, hasTasks, tasks.length, showFoot, viewportH]);
 
   function handleMarkDone(kind: GhostKind) {
     if (zhuagui.available) {
@@ -237,18 +237,18 @@ export function ZhuaguiOverlay() {
             data-tauri-drag-region="false"
             title={
               anchorElapsedSec !== null
-                ? "距上次接同类任务已用时"
-                : payload.lastCycleSec
-                  ? "上一轮接取间隔"
+                ? "距本环首接任务已用时"
+                : lastRingSec > 0
+                  ? "上一环耗时"
                   : "等待接取任务开始计时"
             }
           >
             <span>
               {anchorElapsedSec !== null
-                ? `耗时 ${formatDuration(anchorElapsedSec)}`
-                : payload.lastCycleSec
-                  ? `上轮 ${formatDuration(payload.lastCycleSec)}`
-                  : "耗时 --"}
+                ? `本环 ${formatDuration(anchorElapsedSec)}`
+                : lastRingSec > 0
+                  ? `上环 ${formatDuration(lastRingSec)}`
+                  : "本环 --"}
             </span>
           </span>
           <button
@@ -270,17 +270,13 @@ export function ZhuaguiOverlay() {
 
         {hasTasks && (
           <main className="zg-pad-body" data-tauri-drag-region="false">
-            {ranked.map((item) => {
-              const { task, rank } = item;
+            {tasks.map((task) => {
               const map = ZHUAGUI_MAPS[task.mapId];
               return (
-                <section
-                  key={task.kind}
-                  className={`zg-pad-map-pane ${rank === 1 && ranked.length === 2 ? "is-top" : ""}`}
-                >
+                <section key={task.kind} className="zg-pad-map-pane">
                   <div className="zg-pad-pane-bar">
                     <span className="zg-pad-pane-title">
-                      {ranked.length === 2 ? (rank === 1 ? "① " : "② ") : ""}
+                      {task.kind === "small" ? "小鬼 · " : "大鬼 · "}
                       <b>{map.name}</b> ({task.x},{task.y})
                       {task.ghostTitle && (
                         <b className="zg-pad-ghost-title" title={task.ghostTitle}>
@@ -316,11 +312,9 @@ export function ZhuaguiOverlay() {
 
         {showFoot && (
           <footer className="zg-pad-foot" data-tauri-drag-region="false">
-            {payload.lastCycleSec && payload.lastCycleSec > 0 ? (
-              <>上轮：{formatDuration(payload.lastCycleSec)}</>
-            ) : null}
-            {payload.avgCycleSec && payload.avgCycleSec > 0 ? (
-              <>{payload.lastCycleSec ? " · " : ""}均 {formatDuration(payload.avgCycleSec)}</>
+            {lastRingSec > 0 ? <>上环：{formatDuration(lastRingSec)}</> : null}
+            {avgRingSec > 0 ? (
+              <>{lastRingSec > 0 ? " · " : ""}均环 {formatDuration(avgRingSec)}</>
             ) : null}
           </footer>
         )}
