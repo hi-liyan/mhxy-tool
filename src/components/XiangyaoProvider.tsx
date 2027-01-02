@@ -27,6 +27,7 @@ import {
 import {
   XiangyaoTracker,
   isXiangyaoPanelVisible,
+  isXiangyaoTaskComplete,
   mergeXiangyaoPasses,
   xiangyaoTaskKey,
 } from "./xiangyaoPipeline";
@@ -140,6 +141,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
   const profileLoadFailedRef = useRef(false);
   const profileReadyRef = useRef(false);
   const lastFrameDimsRef = useRef<{ w: number; h: number } | null>(null);
+  const mediumVerifiedRef = useRef<boolean | null>(null);
   const lastSigRef = useRef("");
   const timerRef = useRef<number | null>(null);
   const captureModeRef = useRef<"window" | "obs">("window");
@@ -275,6 +277,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
   }, [activeTask, sharing, statusText, stats, prefs.showSpawnCountdown, broadcastOverlay]);
 
   const updatePrefs = useCallback((patch: Partial<XiangyaoPrefs>) => {
+    if ("ocrModelId" in patch) mediumVerifiedRef.current = null;
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
       saveXiangyaoPrefs(next);
@@ -351,9 +354,11 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
         if (mem?.rect) rect = mem.rect;
       }
 
-      // 预处理 1：自适应对比度
+      // 根据实际裁剪像素宽度自适应放大倍率：足够清晰时用 1x，减少检测像素 4 倍以大幅提速
+      const cropPxW = Math.round(frameW * rect.w);
+      const ocrScale: 1 | 2 = cropPxW >= 240 ? 1 : 2;
       const pass1 = preprocessCropForOcr(canvas, rect, {
-        scale: 2,
+        scale: ocrScale,
         mode: "contrast",
         threshold: 165,
         contrast: 1.35,
@@ -365,29 +370,32 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
         !skipDiffCheck &&
         !mustConfirm &&
         lastSigRef.current &&
-        signatureDiffRatio(lastSigRef.current, pass1.signature) < 0.012
+        signatureDiffRatio(lastSigRef.current, pass1.signature) < 0.008
       ) {
         return;
       }
       lastSigRef.current = pass1.signature;
 
-      // 若用户选中了 ocr-medium 但该模型已被卸载，安全回退到内置 ocr-small 并更新偏好
+      // 缓存 ocr-medium 安装校验结果，避免每帧重复调用 listInstalledModels IPC
       let targetModelId = prefsRef.current.ocrModelId || "ocr-small";
       if (targetModelId === "ocr-medium" && zhuagui.available) {
-        try {
-          const installed = await zhuagui.listInstalledModels();
-          const m = installed.find((item) => item.modelId === "ocr-medium");
-          if (!m?.installed || !m?.valid) {
-            targetModelId = "ocr-small";
-            setPrefs((prev) => {
-              const next = { ...prev, ocrModelId: "ocr-small" };
-              saveXiangyaoPrefs(next);
-              return next;
-            });
-            toast("检测到 PP-OCRv6 Medium 未安装，已自动回退至 Small", "err");
+        if (mediumVerifiedRef.current === null) {
+          try {
+            const installed = await zhuagui.listInstalledModels();
+            const m = installed.find((item) => item.modelId === "ocr-medium");
+            mediumVerifiedRef.current = Boolean(m?.installed && m?.valid);
+          } catch {
+            mediumVerifiedRef.current = false;
           }
-        } catch {
+        }
+        if (!mediumVerifiedRef.current) {
           targetModelId = "ocr-small";
+          setPrefs((prev) => {
+            const next = { ...prev, ocrModelId: "ocr-small" };
+            saveXiangyaoPrefs(next);
+            return next;
+          });
+          toast("检测到 PP-OCRv6 Medium 未安装，已自动回退至 Small", "err");
         }
       }
       if (isStale()) return;
@@ -411,9 +419,10 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
       let finalParsed = parsed1;
       let highConfText = text1;
       let previewDataUrl = pass1Url;
-      if (!parsed1 || parsed1.confidence < 0.85) {
+      // 仅当第一通未解析出完整有效任务时才补跑第二通黄字增强，避免常规/悬停帧耗时翻倍
+      if (!isXiangyaoTaskComplete(parsed1)) {
         const pass2 = preprocessCropForOcr(canvas, rect, {
-          scale: 2,
+          scale: ocrScale,
           mode: "yellow_text",
           threshold: 155,
           contrast: 1.4,
@@ -645,9 +654,10 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
       setStatusText("识别中…");
       if (timerRef.current !== null) window.clearInterval(timerRef.current);
       void runTick();
+      // 提高轮询采样频率以瞬时捕捉鼠标悬停怪名弹出的坐标浮层；静态帧由 diff 节流跳过，不额外占用算力
       timerRef.current = window.setInterval(() => {
         void runTick();
-      }, 1500);
+      }, 450);
     },
     [runTick],
   );
