@@ -792,7 +792,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
   const getOcrOpts = useCallback((): ModelInferenceOpts => {
     const p = prefsRef.current;
     return {
-      modelId: "ocr-small",
+      modelId: p.ocrModelId === "ocr-medium" ? "ocr-medium" : "ocr-small",
       useGpu: p.gpuEnabled,
       gpuAdapterIndex: p.gpuAdapterIndex ?? hardwareRef.current?.preferredGpuIndex ?? null,
     };
@@ -2653,12 +2653,12 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
           return;
         }
         const original = getOriginal();
-        const selectedModelMeta = MODEL_CATALOG.find((m) => m.id === "ocr-small");
+        const ocrOpts = getOcrOpts();
+        const selectedModelMeta = MODEL_CATALOG.find((m) => m.id === ocrOpts.modelId);
         let engine = selectedModelMeta?.name ?? "PP-OCRv6 Small（内置默认）";
         let usedLocalOcr = true;
         let hasBoxes = false;
         let lastRegions: OcrRegion[] = [];
-        const ocrOpts = getOcrOpts();
         const pass = async (png: string) => {
           const payload = png.slice(png.indexOf(",") + 1);
           try {
