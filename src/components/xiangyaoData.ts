@@ -58,7 +58,7 @@ export const XIANGYAO_MONSTERS: Record<XiangyaoMonsterId, XiangyaoMonsterMeta> =
     name: "梦魇魔",
     short: "梦魇魔",
     trait: "招魂贴 / 直战",
-    strategy: "招魂贴分支到坐标右键使用并点对话框切入。战斗主怪抗法，后排有高命中封系建议优先击杀。",
+    strategy: "招魂帖分支到坐标右键使用并点对话框切入。战斗主怪抗法，后排有高命中封系建议优先击杀。",
     typos: ["梦魔魔", "梦厌魔", "梦雁魔", "梦魇莫", "梦靥魔"],
     tone: "warn",
   },
@@ -102,8 +102,8 @@ export const XIANGYAO_ACTIONS: Record<XiangyaoActionKind, XiangyaoActionMeta> = 
   },
   use_zhaohuntie: {
     kind: "use_zhaohuntie",
-    badge: "右键招魂贴",
-    tip: "到达坐标后右键背包「招魂贴」，点对话框切入。",
+    badge: "右键招魂帖",
+    tip: "到达坐标后右键背包「招魂帖」，点对话框切入。",
     tone: "accent",
   },
   use_guchong: {

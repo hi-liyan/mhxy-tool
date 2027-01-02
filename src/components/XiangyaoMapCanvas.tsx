@@ -225,9 +225,13 @@ export function XiangyaoMapCanvas({ map, x, y, compact = true, maxHeight }: Xian
       ctx.strokeRect(0.5, 0.5, innerW - 1, innerH - 1);
     };
 
+    const onError = () => {
+      if (imgSrc) imgCache.delete(imgSrc);
+      draw();
+    };
     if (img && !img.complete) {
       img.addEventListener("load", draw, { once: true });
-      img.addEventListener("error", draw, { once: true });
+      img.addEventListener("error", onError, { once: true });
     }
     draw();
 
@@ -237,14 +241,14 @@ export function XiangyaoMapCanvas({ map, x, y, compact = true, maxHeight }: Xian
       ro.disconnect();
       if (img) {
         img.removeEventListener("load", draw);
-        img.removeEventListener("error", draw);
+        img.removeEventListener("error", onError);
       }
     };
   }, [map, x, y, compact, maxHeight]);
 
   return (
-    <div ref={wrapRef} className="zg-map-canvas-wrap" data-tauri-drag-region="false">
-      <canvas ref={canvasRef} className="zg-map-canvas" />
+    <div ref={wrapRef} className={`zhuagui-map-wrap ${compact ? "is-compact" : ""}`} data-tauri-drag-region="false">
+      <canvas ref={canvasRef} />
     </div>
   );
 }

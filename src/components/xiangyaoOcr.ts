@@ -86,11 +86,13 @@ export interface ParsedXiangyaoResult {
 
 const CHAT_NOISE_RE = /世界频道|当前频道|队伍频道|帮派频道|系统消息|[【\[](?:当前|队伍|帮派|传闻|世界|好友|私聊)[】\]]/;
 const XIANGYAO_ANCHOR_RE = /降妖伏魔|降妖|镇妖|鬼谷道士|鬼谷道人|巧智魔|迷幻妖|怯弱妖|梦魇魔|招魂贴|招魂帖|逐妖蛊虫|蛊虫/;
-const OTHER_TASK_HEADER_RE = /^(?:捉鬼|抓鬼|鬼王任务|钟馗|黑无常|师门|副本|神器|秘境|宝图|帮派任务|运镖|主线|支线|慈心渡鬼)/;
+const OTHER_TASK_HEADER_RE =
+  /^(?:[【\[·•\-—\s]*(?:捉鬼|抓鬼|鬼王任务|钟馗|黑无常|师门|副本|神器|秘境|宝图|帮派任务|运镖|押镖|主线|支线|慈心渡鬼|皇宫飞贼|乌鸡国|水陆大会|石猴授徒|车迟斗法|齐天大圣|通天河|无底洞|红孩儿))/;
 const STAGE2_HINT_RE = /再次|追击|逃往|第二场|遁逃/;
 const ZHAOHUNTIE_RE = /招魂贴|招魂帖|招魂/;
 const GUCHONG_RE = /逐妖蛊虫|蛊虫|逐妖/;
-const COORD_PAIR_RE = /(?<![0-9])[(（[【]?\s*([0-9OoIlSsB]{1,3})\s*[,，.·:：]\s*([0-9OoIlSsB]{1,3})(?![0-9])\s*[)）\]】]?/;
+/** 仅匹配真正的坐标分隔符（逗号/顿号/括号内空格或点），排除 15:30 等时间冒号 */
+const COORD_PAIR_RE = /(?<![0-9:])[(（[【]?\s*([0-9OoIlSsB]{1,3})\s*[,，.·]\s*([0-9OoIlSsB]{1,3})(?![0-9:])\s*[)）\]】]?/;
 
 const EXTRA_MAP_TYPOS: Record<string, XiangyaoMapId> = {
   西粱女国: "xl",
@@ -225,18 +227,24 @@ function detectMap(
   }
 
   const byLen = [...XIANGYAO_MAP_LIST].sort((a, b) => b.name.length - a.name.length);
-  // 2. 精确标准名
+  // 2. 精确标准名：按在文本中最早出现的位置优先，同位置取更长名称（避免块尾混入其他任务长地图名）
+  let bestExact: { mapId: XiangyaoMapId; rawMapName: string; idx: number; len: number } | null = null;
   for (const m of byLen) {
-    if (compactText.includes(m.name)) return { mapId: m.id, rawMapName: m.name, score: 0.98 };
+    const idx = compactText.indexOf(m.name);
+    if (idx === -1) continue;
+    if (!bestExact || idx < bestExact.idx || (idx === bestExact.idx && m.name.length > bestExact.len)) {
+      bestExact = { mapId: m.id, rawMapName: m.name, idx, len: m.name.length };
+    }
   }
+  if (bestExact) return { mapId: bestExact.mapId, rawMapName: bestExact.rawMapName, score: 0.98 };
   // 3. 内置错字表
   const typos = Object.entries(ALL_MAP_TYPOS).sort((a, b) => b[0].length - a[0].length);
   for (const [typo, id] of typos) {
     if (compactText.includes(typo)) return { mapId: id, rawMapName: typo, score: 0.88 };
   }
-  // 4. 紧邻坐标前的 2~6 字汉字编辑距离 / 同音拼音
+  // 4. 紧邻坐标前的 2~6 字汉字编辑距离 / 同音拼音（排除 15:30 冒号时间）
   const prefixMatch = compactText.match(
-    /([\u4e00-\u9fa5]{2,6})\s*[(（[【,，]?\s*[0-9OoIlSsB]{1,3}\s*[,，.·:：]\s*[0-9OoIlSsB]{1,3}/,
+    /([\u4e00-\u9fa5]{2,6})\s*[(（[【,，]?\s*[0-9OoIlSsB]{1,3}\s*[,，.·]\s*[0-9OoIlSsB]{1,3}/,
   );
   if (prefixMatch) {
     const token = prefixMatch[1];

@@ -172,6 +172,60 @@ test("可见性门禁：聊天频道文字不得触发可见，连续 3 帧空�
   assert.equal(tracker.observe({ current: act.task, parsed: null, panelVisible: true, now: 5000 }).type, "vanished");
 });
 
+test("回归：时间冒号 15:30 不得被误识为坐标，带前缀其他任务须隔离", () => {
+  const timeText = "降妖伏魔\n剩余时间15:30 在傲来国寻找巧智魔";
+  const t = parseXiangyaoOcrText(timeText);
+  assert.ok(t);
+  assert.equal(t.x, null);
+  assert.equal(t.y, null);
+  assert.equal(isXiangyaoTaskComplete(t), false);
+
+  const prefixed = [
+    "降妖伏魔",
+    "在朱紫国(57, 63)使用招魂帖梦魇魔",
+    "【捉鬼】大唐境外(320, 40)僵尸",
+    "· 皇宫飞贼 长安城(100, 100)",
+  ].join("\n");
+  const p = parseXiangyaoOcrText(prefixed);
+  assert.ok(p);
+  assert.equal(p.mapId, "zz");
+  assert.equal(p.x, 57);
+  assert.equal(p.y, 63);
+  assert.equal(p.actionKind, "use_zhaohuntie");
+});
+
+test("回归：hasPendingState 在待确认与待消失期间为 true，low_conf 重置待确认计数", () => {
+  const tracker = new XiangyaoTracker();
+  const qz = parseXiangyaoOcrText("降妖伏魔\n傲来国(100,50)巧智魔");
+  const low = parseXiangyaoOcrText("降妖伏魔\n傲来国(999,999)巧智魔");
+
+  assert.equal(tracker.hasPendingState, false);
+  assert.equal(tracker.observe({ current: null, parsed: qz, panelVisible: true, now: 1000 }).reason, "awaiting_confirm");
+  assert.equal(tracker.hasPendingState, true);
+
+  // 中间插入一帧 low_conf，必须清空待确认计数（严格要求连续 2 帧）
+  assert.equal(tracker.observe({ current: null, parsed: low, panelVisible: true, now: 2000 }).reason, "low_conf");
+  assert.equal(tracker.hasPendingState, false);
+  assert.equal(tracker.observe({ current: null, parsed: qz, panelVisible: true, now: 3000 }).reason, "awaiting_confirm");
+  const act = tracker.observe({ current: null, parsed: qz, panelVisible: true, now: 4000 });
+  assert.equal(act.type, "activated");
+  assert.equal(tracker.hasPendingState, false);
+
+  // 待消失期间 hasPendingState 也必须为 true（防止静止帧卡死）
+  assert.equal(tracker.observe({ current: act.task, parsed: null, panelVisible: true, now: 5000 }).reason, "vanish_pending");
+  assert.equal(tracker.hasPendingState, true);
+});
+
+test("回归：双通交叉验证保留显著更高置信度的有效结果", () => {
+  const clean = parseXiangyaoOcrText("降妖伏魔\n傲来国(120,88)巧智魔");
+  const noisy = { ...clean, mapId: "cs", x: 12, y: 88, confidence: 0.72 };
+  const merged = mergeXiangyaoPasses(clean, noisy);
+  assert.ok(merged);
+  assert.equal(merged.mapId, "al");
+  assert.equal(merged.x, 120);
+  assert.equal(isXiangyaoTaskComplete(merged), true);
+});
+
 test("周六倒计时辅助：活动时段返回下一档刷新", () => {
   // 2027-01-02 是周六
   const sat = new Date(2027, 0, 2, 15, 25, 0);

@@ -29,7 +29,7 @@ type TabKey = "live" | "guide" | "log";
 const SIM_SAMPLES = [
   { label: "巧智魔 1/2", text: "降妖伏魔\n在傲来国(120, 88)找到巧智魔并击败" },
   { label: "巧智魔 2/2", text: "降妖伏魔\n在傲来国(186, 114)追击巧智魔" },
-  { label: "梦魇魔·招魂贴", text: "降妖伏魔\n前往朱紫国(57,63)使用招魂贴诱出梦魇魔" },
+  { label: "梦魇魔·招魂帖", text: "降妖伏魔\n前往朱紫国(57,63)使用招魂帖诱出梦魇魔" },
   { label: "迷幻妖·蛊虫", text: "降妖伏魔\n在长寿郊外(102, 44)使用逐妖蛊虫锁定迷幻妖" },
   { label: "怯弱妖·逃跑", text: "降妖伏魔\n在西梁女国(80, 50)击败怯弱妖" },
 ] as const;
@@ -57,6 +57,7 @@ export function XiangyaoTool() {
   } = xy;
 
   const [tab, setTab] = useState<TabKey>("live");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [simInput, setSimInput] = useState<string>(SIM_SAMPLES[0].text);
   const [simResult, setSimResult] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -211,120 +212,87 @@ export function XiangyaoTool() {
   const activeMonster = activeTask ? XIANGYAO_MONSTERS[activeTask.monsterId] : null;
   const activeAction = activeTask ? XIANGYAO_ACTIONS[activeTask.actionKind] : null;
 
+  const ocrBadgeText = !zhuagui.available
+    ? "OCR · 浏览器"
+    : prefs.ocrModelId === "ocr-medium" && mediumInstalled
+      ? "Medium"
+      : "Small";
+
   return (
-    <div className="xy-tool">
-      <div className="xy-tool-bar">
+    <div className="zg-root" data-tauri-drag-region="false">
+      {/* 与抓鬼工具对齐的顶部单行主工具栏 */}
+      <div className="zg-toolbar">
         <SegmentedControl
           layoutId="xiangyao-tool-tabs"
           value={tab}
           onChange={setTab}
           options={[
-            { key: "live", label: "实时识别" },
+            { key: "live", label: "实时降妖" },
             { key: "guide", label: "速查攻略" },
             { key: "log", label: `环数日志 (${logEntries.length})` },
           ]}
         />
-        <div className="xy-tool-status">
-          <span className={sharing ? "cixin-watch-dot on" : "cixin-watch-dot"} />
-          <span>{statusText}</span>
-          {countdown && (
-            <span className="xy-countdown-chip">
-              {countdown.label} · {formatCountdown(countdown.secLeft)}
-            </span>
-          )}
-        </div>
+        <button
+          type="button"
+          className={`btn ${overlayOpen ? "primary" : ""}`}
+          onClick={() => void toggleOverlay()}
+        >
+          {overlayOpen ? "关闭悬浮窗" : "开启悬浮窗"}
+        </button>
+        <button
+          type="button"
+          className={`btn ${sharing ? "primary" : ""}`}
+          onClick={() => void handleOpenSharePicker()}
+        >
+          {sharing ? "停止实时共享" : "实时共享"}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          onClick={openBoxSelector}
+          title={
+            xy.hasLastFullFrame
+              ? "拖拽框选降妖伏魔任务追踪栏（保存后严格锁定该区域）"
+              : "请先开启实时共享或 Ctrl+V 粘贴一帧游戏画面后再框选"
+          }
+        >
+          框选区域{xy.panelLocked ? " · 已锁定" : ""}
+        </button>
+        <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>
+          识别设置
+        </button>
+        <span className="zg-badge" title="当前使用的本地离线 OCR 模型" role="status">
+          {ocrBadgeText}
+        </span>
+        {countdown && (
+          <span className="xy-countdown-chip">
+            {countdown.label} · {formatCountdown(countdown.secLeft)}
+          </span>
+        )}
+        <span className="zg-status-line">{statusText}</span>
       </div>
 
       {tab === "live" && (
         <div className="xy-live-grid">
           <section className="card xy-card">
-            <h3 className="xy-section-title">捕获与悬浮窗</h3>
-            <div className="xy-row">
-              <button
-                type="button"
-                className={`btn ${sharing ? "primary" : ""}`}
-                onClick={() => void handleOpenSharePicker()}
-              >
-                {sharing ? "停止实时共享" : "实时共享"}
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={openBoxSelector}
-                title={
-                  xy.hasLastFullFrame
-                    ? "拖拽框选降妖伏魔任务追踪栏（保存后严格锁定该区域）"
-                    : "请先开启实时共享或 Ctrl+V 粘贴一帧游戏画面后再框选"
-                }
-              >
-                框选区域{xy.panelLocked ? " · 已锁定" : ""}
-              </button>
-              <button type="button" className="btn" onClick={() => void toggleOverlay()}>
-                {overlayOpen ? "关闭悬浮窗" : "开启悬浮窗"}
-              </button>
-            </div>
-            {captureSourceLabel && (
-              <div className="muted small">当前源：{captureSourceLabel}</div>
-            )}
-            {activeTask && (
+            <div className="xy-row" style={{ justifyContent: "space-between" }}>
+              <h3 className="xy-section-title">当前任务</h3>
               <div className="xy-row">
-                <button type="button" className="btn" onClick={markCurrentDone}>
-                  标记完成 ✓
-                </button>
-                <button type="button" className="btn" onClick={clearActiveTask}>
-                  清空当前任务
-                </button>
+                {captureSourceLabel && (
+                  <span className="muted small">源：{captureSourceLabel}</span>
+                )}
+                {activeTask && (
+                  <>
+                    <button type="button" className="btn sm primary" onClick={markCurrentDone}>
+                      标记完成 ✓
+                    </button>
+                    <button type="button" className="btn sm" onClick={clearActiveTask}>
+                      清空
+                    </button>
+                  </>
+                )}
               </div>
-            )}
-            <div className="xy-row">
-              <span className="muted small">识别模型</span>
-              <select
-                value={prefs.ocrModelId === "ocr-medium" && mediumInstalled ? "ocr-medium" : "ocr-small"}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  updatePrefs({ ocrModelId: nextId });
-                  toast(nextId === "ocr-medium" ? "已切换至 PP-OCRv6 Medium" : "已切换至 PP-OCRv6 Small");
-                }}
-              >
-                <option value="ocr-small">PP-OCRv6 Small（内置默认）</option>
-                <option value="ocr-medium" disabled={!mediumInstalled}>
-                  PP-OCRv6 Medium{mediumInstalled ? "（已安装）" : "（未安装 · 可在抓鬼设置下载）"}
-                </option>
-              </select>
             </div>
-            <div className="xy-switches">
-              <label className="xy-check">
-                <input
-                  type="checkbox"
-                  checked={prefs.autoSettle}
-                  onChange={(e) => updatePrefs({ autoSettle: e.target.checked })}
-                />
-                <span>切换新环时自动结算上一环</span>
-              </label>
-              <label className="xy-check">
-                <input
-                  type="checkbox"
-                  checked={prefs.showSpawnCountdown}
-                  onChange={(e) => updatePrefs({ showSpawnCountdown: e.target.checked })}
-                />
-                <span>周六 14:55–17:00 显示整点刷怪倒计时</span>
-              </label>
-              <label className="xy-check">
-                <input
-                  type="checkbox"
-                  checked={prefs.gpuEnabled}
-                  onChange={(e) => updatePrefs({ gpuEnabled: e.target.checked })}
-                />
-                <span>优先使用显卡加速（不可用自动回退 CPU）</span>
-              </label>
-            </div>
-            <div className="muted small">
-              支持 <b>游戏窗口</b> 与 <b>OBS 直连</b>；也可直接按 <b>Ctrl+V</b> 粘贴游戏截图后框选识别区域。
-            </div>
-          </section>
-
-          <section className="card xy-card">
-            <h3 className="xy-section-title">当前任务预览</h3>
             {activeTask && activeMonster && activeAction ? (
               <div className="xy-preview">
                 <div className="xy-preview-head">
@@ -343,26 +311,36 @@ export function XiangyaoTool() {
                   {activeTask.relocateCount > 0 && ` · 已移位 ${activeTask.relocateCount} 次`}
                 </div>
                 {activeMapDef && activeTask.x !== null && activeTask.y !== null && (
-                  <div style={{ marginTop: 8, maxWidth: 360 }}>
-                    <XiangyaoMapCanvas map={activeMapDef} x={activeTask.x} y={activeTask.y} compact={false} maxHeight={240} />
+                  <div style={{ marginTop: 8, maxWidth: 420 }}>
+                    <XiangyaoMapCanvas map={activeMapDef} x={activeTask.x} y={activeTask.y} compact={false} maxHeight={280} />
                   </div>
                 )}
               </div>
             ) : (
               <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-                等待识别任务栏中的「降妖伏魔」任务。你也可以用下方模拟区快速测试全部怪型与悬浮窗效果。
+                等待识别任务栏中的「降妖伏魔」任务。点击顶部「实时共享」选择游戏窗口或 OBS 直连，也可按 <b>Ctrl+V</b> 粘贴截图后框选区域。
               </p>
             )}
           </section>
 
           <section className="card xy-card">
+            <h3 className="xy-section-title">本场概览</h3>
+            <div className="stats-row" style={{ marginBottom: 0 }}>
+              <Stat label="近 3 小时环数" value={`${stats.sessionCount}`} />
+              <Stat label="今日总环数" value={`${stats.todayCount}`} />
+              <Stat
+                label="平均单环耗时"
+                value={stats.avgDurationSec > 0 ? formatXiangyaoSec(stats.avgDurationSec) : "—"}
+              />
+            </div>
+            <div className="xy-divider" />
             <h3 className="xy-section-title">解析模拟与校准</h3>
             <div className="xy-row" style={{ flexWrap: "wrap" }}>
               {SIM_SAMPLES.map((s) => (
                 <button
                   key={s.label}
                   type="button"
-                  className="btn"
+                  className="btn sm"
                   onClick={() => {
                     setSimInput(s.text);
                     const msg = simulateText(s.text);
@@ -390,18 +368,6 @@ export function XiangyaoTool() {
                 运行解析
               </button>
               {simResult && <span className="muted" style={{ fontSize: 12 }}>{simResult}</span>}
-            </div>
-          </section>
-
-          <section className="card xy-card">
-            <h3 className="xy-section-title">本场概览</h3>
-            <div className="stats-row" style={{ marginBottom: 0 }}>
-              <Stat label="近 3 小时环数" value={`${stats.sessionCount}`} />
-              <Stat label="今日总环数" value={`${stats.todayCount}`} />
-              <Stat
-                label="平均单环耗时"
-                value={stats.avgDurationSec > 0 ? formatXiangyaoSec(stats.avgDurationSec) : "—"}
-              />
             </div>
           </section>
         </div>
@@ -517,6 +483,60 @@ export function XiangyaoTool() {
             </div>
           )}
         </section>
+      )}
+
+      {/* 识别设置弹窗（与抓鬼对齐） */}
+      {settingsOpen && (
+        <Modal title="识别设置" onClose={() => setSettingsOpen(false)} width={440}>
+          <div className="zg-diag-body">
+            <div className="xy-row">
+              <span className="muted small" style={{ minWidth: 64 }}>识别模型</span>
+              <select
+                style={{ flex: 1 }}
+                value={prefs.ocrModelId === "ocr-medium" && mediumInstalled ? "ocr-medium" : "ocr-small"}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  updatePrefs({ ocrModelId: nextId });
+                  toast(nextId === "ocr-medium" ? "已切换至 PP-OCRv6 Medium" : "已切换至 PP-OCRv6 Small");
+                }}
+              >
+                <option value="ocr-small">PP-OCRv6 Small（内置默认）</option>
+                <option value="ocr-medium" disabled={!mediumInstalled}>
+                  PP-OCRv6 Medium{mediumInstalled ? "（已安装）" : "（未安装 · 可在抓鬼设置下载）"}
+                </option>
+              </select>
+            </div>
+            <div className="xy-switches">
+              <label className="xy-check">
+                <input
+                  type="checkbox"
+                  checked={prefs.gpuEnabled}
+                  onChange={(e) => updatePrefs({ gpuEnabled: e.target.checked })}
+                />
+                <span>优先使用显卡加速（不可用自动回退 CPU）</span>
+              </label>
+              <label className="xy-check">
+                <input
+                  type="checkbox"
+                  checked={prefs.autoSettle}
+                  onChange={(e) => updatePrefs({ autoSettle: e.target.checked })}
+                />
+                <span>切换新环时自动结算上一环</span>
+              </label>
+              <label className="xy-check">
+                <input
+                  type="checkbox"
+                  checked={prefs.showSpawnCountdown}
+                  onChange={(e) => updatePrefs({ showSpawnCountdown: e.target.checked })}
+                />
+                <span>周六 14:55–17:00 显示整点刷怪倒计时</span>
+              </label>
+            </div>
+            <div className="muted small">
+              当前区域：{xy.panelLocked ? "已通过框选锁定" : "默认右侧任务栏区域"}（可通过顶部「框选区域」调整）
+            </div>
+          </div>
+        </Modal>
       )}
 
       {/* 拖拽框选任务栏弹窗（与抓鬼对齐：虚线回显 + 裁剪预览 + 试识） */}

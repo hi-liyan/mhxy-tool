@@ -122,7 +122,11 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
   const profileRef = useRef(ocrProfile);
   const logRef = useRef<XiangyaoLogEntry[]>(logEntries);
   const sharingRef = useRef(false);
+  const overlayOpenRef = useRef(false);
   const busyRef = useRef(false);
+  const runEpochRef = useRef(0);
+  const logLoadFailedRef = useRef(false);
+  const logReadyRef = useRef(false);
   const lastSigRef = useRef("");
   const timerRef = useRef<number | null>(null);
   const captureModeRef = useRef<"window" | "obs">("window");
@@ -136,6 +140,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
   profileRef.current = ocrProfile;
   logRef.current = logEntries;
   sharingRef.current = sharing;
+  overlayOpenRef.current = overlayOpen;
 
   // 订阅共享 OBS 连接状态（与抓鬼/慈心共用同一 WebSocket 客户端）
   useEffect(() => {
@@ -155,8 +160,16 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
           const parsed = JSON.parse(rawLog) as Partial<XiangyaoLogFile>;
           setLogEntries(sanitizeXiangyaoLogEntries(parsed.entries));
         }
+        if (!cancelled) {
+          logReadyRef.current = true;
+          logLoadFailedRef.current = false;
+        }
       } catch (e) {
-        if (!cancelled) toast(`读取降妖伏魔日志失败：${String(e)}`, "err");
+        if (!cancelled) {
+          logLoadFailedRef.current = true;
+          logReadyRef.current = false;
+          toast(`读取降妖伏魔日志失败，已暂停自动写入以免覆盖原文件：${String(e)}`, "err");
+        }
       }
       try {
         const rawProfile = await xiangyao.loadOcrProfile();
@@ -174,6 +187,10 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
 
   const persistLog = useCallback(
     (entries: XiangyaoLogEntry[]) => {
+      if (logLoadFailedRef.current || !logReadyRef.current) {
+        toast("原日志读取失败或未就绪，已跳过写盘以保护原文件", "err");
+        return;
+      }
       setLogEntries(entries);
       logRef.current = entries;
       const payload: XiangyaoLogFile = { version: 1, entries };
@@ -218,7 +235,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
     captureMode === "obs" ? Boolean(obsTargetRef.current && obsConnected) : Boolean(selectedSourceId);
 
   const broadcastOverlay = useCallback(() => {
-    if (!xiangyao.available) return;
+    if (!xiangyao.available || !overlayOpenRef.current) return;
     const payload: XiangyaoOverlayPayload = {
       activeTask: activeTaskRef.current,
       sharing: sharingRef.current,
@@ -264,11 +281,15 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
   }, [selectedSourceId, toast]);
 
   const processDataUrl = useCallback(
-    async (dataUrl: string, skipDiffCheck = false, sourceHint?: string) => {
+    async (dataUrl: string, skipDiffCheck = false, sourceHint?: string, epoch?: number) => {
+      const isStale = () => epoch !== undefined && epoch !== runEpochRef.current;
+      if (isStale()) return;
+
       lastFullFrameRef.current = dataUrl;
       setHasLastFullFrame(true);
 
       const canvas = await decodeFrame(dataUrl);
+      if (isStale()) return;
       const rect = prefsRef.current.cropRect;
 
       // 预处理 1：自适应对比度
@@ -279,17 +300,46 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
         contrast: 1.35,
       });
 
-      if (!skipDiffCheck && lastSigRef.current && signatureDiffRatio(lastSigRef.current, pass1.signature) < 0.012) {
+      // 当状态机处于待确认（1/2 帧）或待消失（1~2/3 帧）时，禁止跳过静态帧以免永久卡死
+      const mustConfirm = trackerRef.current.hasPendingState;
+      if (
+        !skipDiffCheck &&
+        !mustConfirm &&
+        lastSigRef.current &&
+        signatureDiffRatio(lastSigRef.current, pass1.signature) < 0.012
+      ) {
         return;
       }
       lastSigRef.current = pass1.signature;
 
+      // 若用户选中了 ocr-medium 但该模型已被卸载，安全回退到内置 ocr-small 并更新偏好
+      let targetModelId = prefsRef.current.ocrModelId || "ocr-small";
+      if (targetModelId === "ocr-medium" && zhuagui.available) {
+        try {
+          const installed = await zhuagui.listInstalledModels();
+          const m = installed.find((item) => item.modelId === "ocr-medium");
+          if (!m?.installed || !m?.valid) {
+            targetModelId = "ocr-small";
+            setPrefs((prev) => {
+              const next = { ...prev, ocrModelId: "ocr-small" };
+              saveXiangyaoPrefs(next);
+              return next;
+            });
+            toast("检测到 PP-OCRv6 Medium 未安装，已自动回退至 Small", "err");
+          }
+        } catch {
+          targetModelId = "ocr-small";
+        }
+      }
+      if (isStale()) return;
+
       const ocrOpts = {
-        modelId: prefsRef.current.ocrModelId,
+        modelId: targetModelId,
         useGpu: prefsRef.current.gpuEnabled,
         gpuAdapterIndex: null,
       };
       const r1 = await zhuagui.recognize(pass1.getOriginal(), ocrOpts);
+      if (isStale()) return;
       const text1 = readRows(r1);
       const parsed1 = parseXiangyaoOcrText(text1, profileRef.current);
 
@@ -303,10 +353,12 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
           contrast: 1.4,
         });
         const r2 = await zhuagui.recognize(pass2.buildEnhancedPreview(), ocrOpts);
+        if (isStale()) return;
         const text2 = readRows(r2);
         const parsed2 = parseXiangyaoOcrText(text2, profileRef.current);
         finalParsed = mergeXiangyaoPasses(parsed1, parsed2);
-        if (text2.length > text1.length) highConfText = text2;
+        // 仅当第一通为空且第二通有效时替换高置信文本，避免黄字增强乱码污染可见性判定
+        if (!highConfText.trim() && text2.trim()) highConfText = text2;
       }
 
       const panelVisible = isXiangyaoPanelVisible({
@@ -441,6 +493,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const stopCapture = useCallback(() => {
+    runEpochRef.current += 1;
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
@@ -452,6 +505,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
 
   const runTick = useCallback(async () => {
     if (!sharingRef.current || busyRef.current) return;
+    const epoch = runEpochRef.current;
     busyRef.current = true;
     try {
       let dataUrl: string | null = null;
@@ -459,7 +513,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
         const client = obsClientRef.current ?? getSharedObsClient();
         const target = obsTargetRef.current;
         if (!client?.isOpen || !target) {
-          setStatusText("OBS 连接已断开");
+          if (epoch === runEpochRef.current) setStatusText("OBS 连接已断开");
           return;
         }
         dataUrl = await client.getSourceScreenshot(target);
@@ -469,10 +523,17 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
         const frame = await cixin.captureFrame(winId);
         dataUrl = `data:${frame.mime};base64,${frame.dataBase64}`;
       }
-      if (!dataUrl) return;
-      await processDataUrl(dataUrl, false);
-    } catch {
-      setStatusText(captureModeRef.current === "obs" ? "OBS 截图暂不可用" : "捕获暂不可用");
+      if (!dataUrl || epoch !== runEpochRef.current) return;
+      await processDataUrl(dataUrl, false, undefined, epoch);
+    } catch (e) {
+      if (epoch === runEpochRef.current) {
+        const msg = e instanceof Error ? e.message : String(e);
+        setStatusText(
+          captureModeRef.current === "obs"
+            ? `OBS 截图失败：${msg.slice(0, 28)}`
+            : `捕获失败：${msg.slice(0, 28)}`,
+        );
+      }
     } finally {
       busyRef.current = false;
     }
@@ -480,6 +541,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
 
   const beginLoop = useCallback(
     (label: string) => {
+      runEpochRef.current += 1;
       lastSigRef.current = "";
       sharingRef.current = true;
       setSharing(true);
@@ -558,26 +620,31 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
     try {
       if (overlayOpen) {
         await xiangyao.closeOverlay();
+        overlayOpenRef.current = false;
         setOverlayOpen(false);
       } else {
         const size = activeTaskRef.current ? loadSavedXiangyaoOverlaySize() : undefined;
         await xiangyao.showOverlay(size);
+        overlayOpenRef.current = true;
         setOverlayOpen(true);
+        broadcastOverlay();
       }
     } catch (e) {
       toast(`切换降妖悬浮窗失败：${String(e)}`, "err");
     }
-  }, [overlayOpen, toast]);
+  }, [broadcastOverlay, overlayOpen, toast]);
 
   // 监听来自 xiangyao-pad 的跨窗指令
   useEffect(() => {
     if (!xiangyao.available) return;
     const unlisteners = [
       listen(XIANGYAO_EV.overlayReady, () => {
+        overlayOpenRef.current = true;
         setOverlayOpen(true);
         broadcastOverlay();
       }),
       listen(XIANGYAO_EV.overlayClosed, () => {
+        overlayOpenRef.current = false;
         setOverlayOpen(false);
       }),
       listen(XIANGYAO_EV.markDone, () => {

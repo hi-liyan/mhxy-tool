@@ -26,8 +26,18 @@ fn atomic_write(path: &Path, content: &str, label: &str) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|e| format!("创建数据目录失败: {e}"))?;
     }
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, content.as_bytes()).map_err(|e| format!("写入{label}临时文件失败: {e}"))?;
-    fs::rename(&tmp, path).map_err(|e| format!("替换{label}失败: {e}"))?;
+    {
+        use std::io::Write;
+        let mut f = fs::File::create(&tmp).map_err(|e| format!("写入{label}临时文件失败: {e}"))?;
+        f.write_all(content.as_bytes())
+            .map_err(|e| format!("写入{label}临时文件失败: {e}"))?;
+        f.sync_all()
+            .map_err(|e| format!("刷盘{label}临时文件失败: {e}"))?;
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("替换{label}失败: {e}"));
+    }
     Ok(())
 }
 

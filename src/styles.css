@@ -10010,3 +10010,8 @@ html.is-zg-glass #root {
   color: #f6dc9b;
   font-variant-numeric: tabular-nums;
 }
+
+.xy-divider {
+  border-top: 1px dashed var(--line);
+  margin: 4px 0;
+}

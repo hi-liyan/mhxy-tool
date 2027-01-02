@@ -31,6 +31,13 @@ export function mergeXiangyaoPasses(
   const secondOk = isXiangyaoTaskComplete(second);
   if (firstOk && secondOk) {
     if (first.mapId !== second.mapId || first.x !== second.x || first.y !== second.y) {
+      // 若两通均高置信度且地点冲突则丢弃；若仅有一通较高置信则保留，避免黄字增强噪点一票否决
+      if (first.confidence >= 0.85 && second.confidence >= 0.85) {
+        return { ...first, confidence: 0 };
+      }
+      if (Math.abs(first.confidence - second.confidence) >= 0.1) {
+        return first.confidence > second.confidence ? first : second;
+      }
       return { ...first, confidence: 0 };
     }
     return first.confidence >= second.confidence ? first : second;
@@ -114,6 +121,11 @@ export class XiangyaoTracker {
     return true;
   }
 
+  /** 存在待确认（第 1/2 帧）或待消失（第 1~2/3 帧）状态时，调用方必须跳过静态帧 diff 节流 */
+  get hasPendingState(): boolean {
+    return this.pendingCount > 0 || this.vanishCount > 0;
+  }
+
   reset() {
     this.pendingKey = null;
     this.pendingCount = 0;
@@ -152,6 +164,8 @@ export class XiangyaoTracker {
     this.vanishCount = 0;
 
     if (!isXiangyaoTaskComplete(parsed)) {
+      this.pendingKey = null;
+      this.pendingCount = 0;
       return { type: "noop", reason: "low_conf" };
     }
 

@@ -72,10 +72,11 @@ export function loadXiangyaoPrefs(): XiangyaoPrefs {
       [r.x, r.y, r.w, r.h].every(Number.isFinite) &&
       r.x >= 0 &&
       r.y >= 0 &&
-      r.w >= 0.08 &&
-      r.w <= 1 &&
-      r.h >= 0.08 &&
-      r.h <= 1 &&
+      r.w >= 0.04 &&
+      r.w <= 0.65 &&
+      r.h >= 0.04 &&
+      r.h <= 0.85 &&
+      r.w * r.h <= 0.45 &&
       r.x + r.w <= 1.001 &&
       r.y + r.h <= 1.001;
     return {
