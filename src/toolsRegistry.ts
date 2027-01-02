@@ -8,6 +8,7 @@ export type ToolKey =
   | "sectRush"
   | "cixin"
   | "zhuagui"
+  | "xiangyao"
   | "price";
 
 export interface ToolMeta {
@@ -89,6 +90,14 @@ export const TOOLS: ToolMeta[] = [
     title: "抓鬼攻略",
     shortTitle: "抓鬼攻略",
     desc: "独立悬浮窗单页纵向展示大小鬼地图与 ±50 范围/天眼精确定位、先抓推荐、抗性打法与独立日志统计。",
+    tag: "攻略",
+    ready: true,
+  },
+  {
+    key: "xiangyao",
+    title: "降妖伏魔",
+    shortTitle: "降妖伏魔",
+    desc: "周六铃铛活动 OCR 任务栏识别与独立悬浮窗：覆盖巧智魔双场、招魂贴、逐妖蛊虫、逃跑移位与整点刷怪提醒。",
     tag: "攻略",
     ready: true,
   },

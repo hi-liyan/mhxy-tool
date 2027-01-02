@@ -13,6 +13,7 @@ use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 pub const MAIN: &str = "main";
 pub const QUICK_PAD: &str = "quick-pad";
 pub const ZHUAGUI_PAD: &str = "zhuagui-pad";
+pub const XIANGYAO_PAD: &str = "xiangyao-pad";
 const TRAY_ID: &str = "main-tray";
 
 type Res<T> = Result<T, String>;
@@ -243,6 +244,73 @@ pub async fn zhuagui_overlay_hide(app: AppHandle) -> Res<()> {
     Ok(())
 }
 
+const XIANGYAO_PAD_DEFAULT_W: f64 = 256.0;
+const XIANGYAO_PAD_DEFAULT_H: f64 = 44.0;
+const XIANGYAO_PAD_MIN_W: f64 = 220.0;
+const XIANGYAO_PAD_MIN_H: f64 = 40.0;
+
+/// 打开独立的降妖伏魔悬浮小窗（纯透明窗壳，待命胶囊按需展开地图卡片）
+#[tauri::command]
+pub async fn xiangyao_overlay_show(
+    app: AppHandle,
+    width: Option<f64>,
+    height: Option<f64>,
+) -> Res<()> {
+    if let Some(win) = app.get_webview_window(XIANGYAO_PAD) {
+        win.show().map_err(err)?;
+        return Ok(());
+    }
+    let w = width
+        .filter(|v| v.is_finite())
+        .unwrap_or(XIANGYAO_PAD_DEFAULT_W)
+        .clamp(XIANGYAO_PAD_MIN_W, 1200.0);
+    let h = height
+        .filter(|v| v.is_finite())
+        .unwrap_or(XIANGYAO_PAD_DEFAULT_H)
+        .clamp(XIANGYAO_PAD_MIN_H, 1200.0);
+    WebviewWindowBuilder::new(
+        &app,
+        XIANGYAO_PAD,
+        WebviewUrl::App("index.html?window=xiangyao-pad".into()),
+    )
+    .title("降妖便签")
+    .inner_size(w, h)
+    .min_inner_size(XIANGYAO_PAD_MIN_W, XIANGYAO_PAD_MIN_H)
+    .resizable(true)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(false)
+    .initialization_script("window.__XIANGYAO_PAD__ = true;")
+    .build()
+    .map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn xiangyao_overlay_resize(app: AppHandle, width: f64, height: f64) -> Res<()> {
+    if !width.is_finite() || !height.is_finite() {
+        return Err("无效的悬浮窗尺寸".into());
+    }
+    let Some(win) = app.get_webview_window(XIANGYAO_PAD) else {
+        return Ok(());
+    };
+    let w = width.clamp(XIANGYAO_PAD_MIN_W, 1200.0);
+    let h = height.clamp(XIANGYAO_PAD_MIN_H, 1200.0);
+    win.set_size(tauri::LogicalSize::new(w, h)).map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn xiangyao_overlay_hide(app: AppHandle) -> Res<()> {
+    if let Some(win) = app.get_webview_window(XIANGYAO_PAD) {
+        win.close().map_err(err)?;
+    }
+    Ok(())
+}
+
 /// 窗口关闭按钮只隐藏窗口：主窗口隐藏后托盘和快捷键继续工作
 pub fn on_close_requested(window: &tauri::Window) -> bool {
     if window.label() == MAIN {
@@ -255,6 +323,11 @@ pub fn on_close_requested(window: &tauri::Window) -> bool {
         let _ = window
             .app_handle()
             .emit_to(MAIN, "zhuagui-overlay-closed", ());
+        false
+    } else if window.label() == XIANGYAO_PAD {
+        let _ = window
+            .app_handle()
+            .emit_to(MAIN, "xiangyao-overlay-closed", ());
         false
     } else {
         false

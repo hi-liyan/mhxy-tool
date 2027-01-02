@@ -19,6 +19,7 @@ mod ocr;
 mod updater;
 mod vault;
 mod vision;
+mod xiangyao;
 mod zhuagui;
 
 const DATA_FILE: &str = "data.json";
@@ -309,6 +310,9 @@ pub fn run() {
             desktop::zhuagui_overlay_show,
             desktop::zhuagui_overlay_hide,
             desktop::zhuagui_overlay_resize,
+            desktop::xiangyao_overlay_show,
+            desktop::xiangyao_overlay_hide,
+            desktop::xiangyao_overlay_resize,
             ocr::zhuagui_ocr,
             vision::zhuagui_embed,
             vision::zhuagui_unload_models,
@@ -341,6 +345,10 @@ pub fn run() {
             zhuagui::zhuagui_clear_samples,
             zhuagui::zhuagui_open_samples_dir,
             zhuagui::zhuagui_ai_calibrate,
+            xiangyao::xiangyao_load_log,
+            xiangyao::xiangyao_save_log,
+            xiangyao::xiangyao_load_ocr_profile,
+            xiangyao::xiangyao_save_ocr_profile,
             cixin_watcher::cixin_ocr_hud,
             cixin_capture::cixin_list_capture_sources,
             cixin_capture::cixin_capture_frame,

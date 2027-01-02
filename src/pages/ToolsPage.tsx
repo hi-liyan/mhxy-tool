@@ -7,6 +7,8 @@ import { CixinTool } from "../components/CixinTool";
 import { getCixinBackgroundState, subscribeCixinBackgroundState } from "../components/cixinSync";
 import { ZhuaguiTool } from "../components/ZhuaguiTool";
 import { useZhuagui } from "../components/ZhuaguiProvider";
+import { XiangyaoTool } from "../components/XiangyaoTool";
+import { useXiangyao } from "../components/XiangyaoProvider";
 import { CharacterXiulianTool } from "../components/CharacterXiulianTool";
 import { PetXiulianTool } from "../components/PetXiulianTool";
 import { GangSkillTool } from "../components/GangSkillTool";
@@ -30,6 +32,7 @@ export default function ToolsPage({
 }) {
   const { toast } = useUi();
   const { backgroundActive: zhuaguiRunning } = useZhuagui();
+  const { backgroundActive: xiangyaoRunning } = useXiangyao();
   const [cixinBg, setCixinBg] = useState(() => getCixinBackgroundState());
   const [tool, setTool] = useState<ToolKey | null>(null);
   const [cixinMounted, setCixinMounted] = useState(false);
@@ -115,6 +118,7 @@ export default function ToolsPage({
                 {current.key === "petXiulian" && <PetXiulianTool />}
                 {current.key === "gangSkill" && <GangSkillTool />}
                 {current.key === "zhuagui" && <ZhuaguiTool />}
+                {current.key === "xiangyao" && <XiangyaoTool />}
                 {current.key === "guide" && <FixedDamageGuide onOpenCalculator={() => setTool("damage")} />}
               </div>
             </div>
@@ -129,7 +133,9 @@ export default function ToolsPage({
             {TOOLS.map((t) => {
               const isPinned = pinned.includes(t.key);
               const isBgRunning =
-                (t.key === "zhuagui" && zhuaguiRunning) || (t.key === "cixin" && cixinBg.active);
+                (t.key === "zhuagui" && zhuaguiRunning) ||
+                (t.key === "xiangyao" && xiangyaoRunning) ||
+                (t.key === "cixin" && cixinBg.active);
               return (
                 <div
                   key={t.key}

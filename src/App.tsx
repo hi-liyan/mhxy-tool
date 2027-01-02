@@ -24,6 +24,7 @@ import { desktop } from "./storage";
 import { FirstLoginMergeModal, formatSyncStatusLabel } from "./components/CloudSyncCard";
 import { UpdateModal, useAppUpdater } from "./components/UpdateModal";
 import { useZhuagui } from "./components/ZhuaguiProvider";
+import { useXiangyao } from "./components/XiangyaoProvider";
 import { getCixinBackgroundState, subscribeCixinBackgroundState } from "./components/cixinSync";
 
 const NAV_GROUPS = [
@@ -86,9 +87,11 @@ export default function App() {
   const [activeTool, setActiveTool] = useState<ToolKey | null>(null);
   const [focusSettingsTab, setFocusSettingsTab] = useState<SettingsTab | null>(null);
   const { backgroundActive: zhuaguiRunning } = useZhuagui();
+  const { backgroundActive: xiangyaoRunning } = useXiangyao();
   const [cixinBg, setCixinBg] = useState(() => getCixinBackgroundState());
   useEffect(() => subscribeCixinBackgroundState(setCixinBg), []);
   const showZhuaguiDock = zhuaguiRunning && !(page === "tools" && activeTool === "zhuagui");
+  const showXiangyaoDock = xiangyaoRunning && !(page === "tools" && activeTool === "xiangyao");
   const showCixinDock = cixinBg.active && !(page === "tools" && activeTool === "cixin");
   // 进入程序时提醒今日及 2 天内临近的未完成待办
   const remindedRef = useRef(false);
@@ -170,7 +173,7 @@ export default function App() {
           </nav>
         </LayoutGroup>
         <div className="side-foot">
-          {(showZhuaguiDock || showCixinDock) && (
+          {(showZhuaguiDock || showXiangyaoDock || showCixinDock) && (
             <div className="bg-dock-list" aria-label="后台托管运行中的工具">
               {showZhuaguiDock && (
                 <button
@@ -184,6 +187,20 @@ export default function App() {
                 >
                   <span className="bg-dock-dot" />
                   <span>抓鬼后台运行中</span>
+                </button>
+              )}
+              {showXiangyaoDock && (
+                <button
+                  type="button"
+                  className="bg-dock-pill"
+                  onClick={() => {
+                    setFocusTool("xiangyao");
+                    navigate("tools");
+                  }}
+                  title="降妖伏魔正在后台识别，点击返回"
+                >
+                  <span className="bg-dock-dot" />
+                  <span>降妖后台运行中</span>
                 </button>
               )}
               {showCixinDock && (

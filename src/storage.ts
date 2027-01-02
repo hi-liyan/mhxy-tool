@@ -1106,3 +1106,48 @@ export const zhuagui = {
     });
   },
 };
+
+const XIANGYAO_LOG_LS_KEY = "xuanzhi-xiangyao-log-v1";
+const XIANGYAO_OCR_PROFILE_LS_KEY = "xuanzhi-xiangyao-ocr-profile-v1";
+
+export const xiangyao = {
+  available: inTauri,
+  showOverlay: async (size?: { width?: number; height?: number }): Promise<void> => {
+    requireTauri("降妖伏魔悬浮窗");
+    return invoke<void>("xiangyao_overlay_show", size ?? {});
+  },
+  resizeOverlay: async (size: { width: number; height: number }): Promise<void> => {
+    if (!inTauri) return;
+    return invoke<void>("xiangyao_overlay_resize", size);
+  },
+  closeOverlay: async (): Promise<void> => {
+    if (!inTauri) return;
+    return invoke<void>("xiangyao_overlay_hide");
+  },
+  showMainFromOverlay: async (): Promise<void> => {
+    if (!inTauri) return;
+    return invoke<void>("main_show");
+  },
+  loadLog: async (): Promise<string | null> => {
+    if (!inTauri) return localStorage.getItem(XIANGYAO_LOG_LS_KEY);
+    return invoke<string | null>("xiangyao_load_log");
+  },
+  saveLog: async (content: string): Promise<void> => {
+    if (!inTauri) {
+      localStorage.setItem(XIANGYAO_LOG_LS_KEY, content);
+      return;
+    }
+    return invoke<void>("xiangyao_save_log", { content });
+  },
+  loadOcrProfile: async (): Promise<string | null> => {
+    if (!inTauri) return localStorage.getItem(XIANGYAO_OCR_PROFILE_LS_KEY);
+    return invoke<string | null>("xiangyao_load_ocr_profile");
+  },
+  saveOcrProfile: async (content: string): Promise<void> => {
+    if (!inTauri) {
+      localStorage.setItem(XIANGYAO_OCR_PROFILE_LS_KEY, content);
+      return;
+    }
+    return invoke<void>("xiangyao_save_ocr_profile", { content });
+  },
+};

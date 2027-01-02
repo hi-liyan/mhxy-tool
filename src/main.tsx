@@ -3,6 +3,8 @@ import ReactDOM from "react-dom/client";
 import { MotionConfig } from "motion/react";
 import App from "./App";
 import { CixinOverlay } from "./components/CixinOverlay";
+import { XiangyaoOverlay } from "./components/XiangyaoOverlay";
+import { XiangyaoProvider } from "./components/XiangyaoProvider";
 import { ZhuaguiOverlay } from "./components/ZhuaguiOverlay";
 import { StoreProvider } from "./store";
 import { UiProvider } from "./components/ui";
@@ -33,7 +35,10 @@ const isQuickPad =
 const isZhuaguiPad =
   Boolean((window as { __ZHUAGUI_PAD__?: boolean }).__ZHUAGUI_PAD__) ||
   new URLSearchParams(window.location.search).get("window") === "zhuagui-pad";
-if (isZhuaguiPad) document.documentElement.classList.add("is-zg-glass");
+const isXiangyaoPad =
+  Boolean((window as { __XIANGYAO_PAD__?: boolean }).__XIANGYAO_PAD__) ||
+  new URLSearchParams(window.location.search).get("window") === "xiangyao-pad";
+if (isZhuaguiPad || isXiangyaoPad) document.documentElement.classList.add("is-zg-glass");
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
@@ -42,11 +47,15 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <CixinOverlay />
       ) : isZhuaguiPad ? (
         <ZhuaguiOverlay />
+      ) : isXiangyaoPad ? (
+        <XiangyaoOverlay />
       ) : (
         <StoreProvider>
           <UiProvider>
             <ZhuaguiProvider>
-              <App />
+              <XiangyaoProvider>
+                <App />
+              </XiangyaoProvider>
             </ZhuaguiProvider>
           </UiProvider>
         </StoreProvider>

@@ -9714,3 +9714,299 @@ html.is-zg-glass #root {
   color: var(--zg-amber);
   font-weight: 600;
 }
+
+/* ==================== 降妖伏魔（铃铛） ==================== */
+.xy-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.xy-tool-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.xy-tool-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.xy-countdown-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--gold-soft, rgba(184, 135, 58, 0.14));
+  color: var(--gold, #8f6218);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.xy-live-grid,
+.xy-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 12px;
+}
+
+.xy-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.xy-section-title {
+  margin: 0;
+  font-size: 15px;
+  font-family: var(--font-title);
+  color: var(--ink);
+}
+
+.xy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.xy-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.xy-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.xy-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.xy-preview-loc {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.xy-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  color: var(--ink-2);
+}
+
+.xy-badge.tone-warn {
+  border-color: rgba(184, 50, 42, 0.35);
+  background: rgba(184, 50, 42, 0.1);
+  color: var(--accent, #b8322a);
+}
+
+.xy-badge.tone-accent {
+  border-color: rgba(184, 135, 58, 0.45);
+  background: rgba(184, 135, 58, 0.14);
+  color: var(--gold, #8f6218);
+}
+
+.xy-badge.tone-info {
+  border-color: rgba(61, 107, 153, 0.35);
+  background: rgba(61, 107, 153, 0.1);
+  color: #2f5c87;
+}
+
+.xy-sim-textarea {
+  width: 100%;
+  resize: vertical;
+  font-family: inherit;
+  font-size: 13px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.xy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.xy-list-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.xy-list-item:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.xy-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.xy-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.xy-log-row {
+  display: grid;
+  grid-template-columns: 74px 72px 1fr 68px 54px auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--line);
+  font-size: 13px;
+}
+
+.xy-log-row:last-child {
+  border-bottom: none;
+}
+
+/* 降妖伏魔独立悬浮窗 */
+.xy-ov-root {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.xy-ov-monster {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff6e6;
+}
+
+.xy-ov-monster.tone-warn {
+  color: #ffcfbd;
+}
+
+.xy-ov-monster.tone-accent {
+  color: #f6dc9b;
+}
+
+.xy-ov-monster.tone-info {
+  color: #b7daf7;
+}
+
+.xy-ov-timer {
+  font-size: 11px;
+  color: rgba(255, 246, 230, 0.72);
+  font-variant-numeric: tabular-nums;
+}
+
+.xy-ov-action {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 248, 232, 0.08);
+  border: 1px solid rgba(255, 232, 190, 0.16);
+  font-size: 11px;
+  color: rgba(255, 246, 230, 0.88);
+}
+
+.xy-ov-action strong {
+  font-size: 12px;
+  color: #fff6e6;
+}
+
+.xy-ov-action.tone-warn {
+  background: rgba(184, 50, 42, 0.24);
+  border-color: rgba(244, 132, 118, 0.38);
+}
+
+.xy-ov-action.tone-accent {
+  background: rgba(184, 135, 58, 0.26);
+  border-color: rgba(242, 204, 126, 0.45);
+}
+
+.xy-ov-action.tone-info {
+  background: rgba(61, 107, 153, 0.24);
+  border-color: rgba(132, 184, 232, 0.38);
+}
+
+.xy-ov-loc {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 2px;
+  color: #fff6e6;
+}
+
+.xy-ov-map-name {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.xy-ov-coord {
+  font-size: 13px;
+  font-family: ui-monospace, monospace;
+  color: #f6dc9b;
+}
+
+.xy-ov-reloc {
+  margin-left: auto;
+  font-size: 11px;
+  color: #ffcfbd;
+}
+
+.xy-ov-map {
+  flex: 1;
+  min-height: 110px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.xy-ov-map-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 16px 10px;
+  font-size: 12px;
+  color: rgba(255, 246, 230, 0.8);
+  text-align: center;
+}
+
+.xy-ov-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: rgba(255, 246, 230, 0.72);
+  padding-top: 2px;
+}
+
+.xy-ov-countdown {
+  color: #f6dc9b;
+  font-variant-numeric: tabular-nums;
+}
