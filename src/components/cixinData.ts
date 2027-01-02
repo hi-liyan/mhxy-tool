@@ -650,7 +650,7 @@ export const BOARD_CELL_DATA: Record<string, BoardCellData> = {
   E2: { scene: "长寿郊外", mapId: "csjw", x: 93, y: 122, task: "seed" },
   F2: { scene: "长寿郊外", mapId: "csjw", x: 136, y: 111, task: "rps" },
   G2: { scene: "长寿郊外", mapId: "csjw", x: 154, y: 104, task: "rps" },
-  H2: { scene: "长寿郊外", mapId: "csjw", x: 19, y: 88, task: "battle", note: "对照图标记为 (179, 88) 难度战斗。" },
+  H2: { scene: "长寿郊外", mapId: "csjw", x: 179, y: 88, task: "battle", note: "17173 原图误印 19, 88；经对照图与外部坐标库（mhxyzs.com）交叉核实为 (179, 88)。" },
 
   // 第 3 行
   A3: { scene: "花果山", mapId: "hgs", x: 39, y: 105, task: "seed" },

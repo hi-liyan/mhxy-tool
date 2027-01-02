@@ -194,8 +194,10 @@ export function CixinOverlay() {
             {payload.board.map((owner, idx) => {
               const rank = recMap.get(idx);
               const isLegal = owner === 0 && legalSet.has(idx);
+              const isStart = idx === 27 || idx === 28 || idx === 35 || idx === 36;
               const cls = [
                 "quick-pad-cell",
+                isStart ? "pos-start" : "",
                 isLegal ? "legal" : "",
                 rank === 1 ? "rec-1" : rank === 2 ? "rec-2" : rank === 3 ? "rec-3" : "",
               ]
