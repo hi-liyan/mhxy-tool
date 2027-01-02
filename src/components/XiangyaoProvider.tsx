@@ -343,20 +343,25 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
       }
       if (isStale()) return;
 
+      const stripDataPrefix = (s: string) => {
+        const i = s.indexOf(",");
+        return i >= 0 ? s.slice(i + 1) : s;
+      };
+      const pass1Url = pass1.getOriginal();
       const ocrOpts = {
         modelId: targetModelId,
         useGpu: prefsRef.current.gpuEnabled,
         gpuAdapterIndex: null,
       };
       const tStart = performance.now();
-      const r1 = await zhuagui.recognize(pass1.getOriginal(), ocrOpts);
+      const r1 = await zhuagui.recognize(stripDataPrefix(pass1Url), ocrOpts);
       if (isStale()) return;
       const text1 = readRows(r1);
       const parsed1 = parseXiangyaoOcrText(text1, profileRef.current);
 
       let finalParsed = parsed1;
       let highConfText = text1;
-      let previewDataUrl = pass1.getOriginal();
+      let previewDataUrl = pass1Url;
       if (!parsed1 || parsed1.confidence < 0.85) {
         const pass2 = preprocessCropForOcr(canvas, rect, {
           scale: 2,
@@ -364,7 +369,8 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
           threshold: 155,
           contrast: 1.4,
         });
-        const r2 = await zhuagui.recognize(pass2.buildEnhancedPreview(), ocrOpts);
+        const pass2Url = pass2.buildEnhancedPreview();
+        const r2 = await zhuagui.recognize(stripDataPrefix(pass2Url), ocrOpts);
         if (isStale()) return;
         const text2 = readRows(r2);
         const parsed2 = parseXiangyaoOcrText(text2, profileRef.current);
@@ -372,7 +378,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
         // 仅当第一通为空且第二通有效时替换高置信文本，避免黄字增强乱码污染可见性判定
         if (!highConfText.trim() && text2.trim()) {
           highConfText = text2;
-          previewDataUrl = pass2.buildEnhancedPreview();
+          previewDataUrl = pass2Url;
         }
       }
 
@@ -474,7 +480,9 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
           threshold: 165,
           contrast: 1.35,
         });
-        const regions = await zhuagui.recognize(prep.getOriginal(), {
+        const prepUrl = prep.getOriginal();
+        const commaIdx = prepUrl.indexOf(",");
+        const regions = await zhuagui.recognize(commaIdx >= 0 ? prepUrl.slice(commaIdx + 1) : prepUrl, {
           modelId: prefsRef.current.ocrModelId,
           useGpu: prefsRef.current.gpuEnabled,
           gpuAdapterIndex: null,
