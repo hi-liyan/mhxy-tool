@@ -1061,3 +1061,27 @@ test("本次优化：女娲神迹容错、鬼名漏字匹配/残缺隐藏、海�
     [{ kind: "small", confirmed: true }],
   );
 });
+
+test("共享地图（大唐境外/花果山）缺标题或抓鬼王漏字时仅精确名号兜底反推大小鬼", () => {
+  // 1) 缺标题 + 精确大鬼王名号 -> big
+  const [jwBig] = parse("前往大唐境外(120,80)降服毒鬼王");
+  assert.equal(jwBig.mapId, "jw");
+  assert.equal(jwBig.kind, "big");
+
+  // 2) 缺标题 + 精确小鬼名号 -> small
+  const [hgsSmall] = parse("前往花果山(55,66)降服浇虚鬼");
+  assert.equal(hgsSmall.mapId, "hgs");
+  assert.equal(hgsSmall.kind, "small");
+
+  // 3) 共享地图上“抓鬼王”漏字成“抓鬼”，但精确命中大鬼王名号且无钟馗/小鬼强标题 -> 纠偏为 big
+  const [jwMissingWang] = parse("抓鬼 前往大唐境外(200,90)降服胎卵鬼王");
+  assert.equal(jwMissingWang.kind, "big");
+
+  // 4) 共享地图上无标题也无精确名号 -> 绝不瞎猜，保持 null
+  const [jwUnknown] = parse("前往大唐境外(120,80)");
+  assert.equal(jwUnknown.kind, null);
+
+  // 5) 含强小鬼标题（钟馗/小鬼）时绝不被鬼王名号反向覆盖
+  const [strongSmall] = parse("钟馗捉鬼 前往花果山(55,66)毒鬼王");
+  assert.equal(strongSmall.kind, "small");
+});

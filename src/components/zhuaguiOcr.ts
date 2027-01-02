@@ -492,6 +492,34 @@ const SMALL_GHOST_TITLE_RE = /钟馗|捉鬼|抓鬼|小鬼/;
 const STRONG_SMALL_TITLE_RE = /钟馗|小鬼/;
 const COORD_PAIR_RE = /(?<![0-9])[(（[【]?\s*([0-9OoIlSsB]{1,3})\s*[,，.·]\s*([0-9OoIlSsB]{1,3})(?![0-9])\s*[)）\]】]?/;
 
+const BIG_LORE_NAMES = Object.values(GHOST_LORE_CATALOG)
+  .filter((g) => g.kind === "big")
+  .map((g) => g.name);
+const SMALL_LORE_NAMES = Object.values(GHOST_LORE_CATALOG)
+  .filter((g) => g.kind === "small")
+  .map((g) => g.name);
+
+/** 仅在标题与专属地图无法判定时，用完全互斥的规范名号精确匹配兜底（不做模糊猜测） */
+function inferKindByExactLoreName(text: string): GhostKind | null {
+  let hitBig = false;
+  let hitSmall = false;
+  for (const name of BIG_LORE_NAMES) {
+    if (text.includes(name)) {
+      hitBig = true;
+      break;
+    }
+  }
+  for (const name of SMALL_LORE_NAMES) {
+    if (text.includes(name)) {
+      hitSmall = true;
+      break;
+    }
+  }
+  if (hitBig && !hitSmall) return "big";
+  if (hitSmall && !hitBig) return "small";
+  return null;
+}
+
 function detectKind(text: string, mapId: ZhuaguiMapId | null): GhostKind | null {
   if (mapId) {
     const m = ZHUAGUI_MAPS[mapId];
@@ -504,12 +532,18 @@ function detectKind(text: string, mapId: ZhuaguiMapId | null): GhostKind | null 
     }
   }
   if (BIG_GHOST_TITLE_RE.test(text)) return "big";
-  if (SMALL_GHOST_TITLE_RE.test(text)) return "small";
+  if (SMALL_GHOST_TITLE_RE.test(text)) {
+    // 共享地图上若“抓鬼王”漏识成“抓鬼”，仅在不含强小鬼标题且精确命中大鬼王名号时纠偏为 big
+    if (!STRONG_SMALL_TITLE_RE.test(text) && inferKindByExactLoreName(text) === "big") {
+      return "big";
+    }
+    return "small";
+  }
   if (mapId) {
     const m = ZHUAGUI_MAPS[mapId];
     if (m.ghostKinds.length === 1) return m.ghostKinds[0];
   }
-  return null;
+  return inferKindByExactLoreName(text);
 }
 
 const INVALID_GHOST_NAMES = new Set(["捉鬼", "抓鬼", "抓鬼王", "捉鬼王", "鬼王任务", "小鬼", "大鬼", "鬼王", "千年厉鬼", "一对鬼"]);
