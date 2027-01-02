@@ -292,7 +292,7 @@ export function loadZhuaguiPrefs(): ZhuaguiPrefs {
       autoSaveSamples: typeof p.autoSaveSamples === "boolean" ? p.autoSaveSamples : true,
       cropRect,
       chatRect,
-      ocrModelId: "ocr-small",
+      ocrModelId: p.ocrModelId === "ocr-medium" ? "ocr-medium" : "ocr-small",
       visionModelId: "embed-mnv3s",
       gpuEnabled: typeof p.gpuEnabled === "boolean" ? p.gpuEnabled : true,
       gpuAdapterIndex:

@@ -921,7 +921,7 @@ export function ZhuaguiProvider({ children }: { children: ReactNode }) {
     try {
       const p = prefsRef.current;
       const res = await zhuagui.benchmarkVision({
-        ocrModelId: "ocr-small",
+        ocrModelId: p.ocrModelId === "ocr-medium" ? "ocr-medium" : "ocr-small",
         visionModelId: "embed-mnv3s",
         useGpu: p.gpuEnabled,
         gpuAdapterIndex: p.gpuAdapterIndex ?? hardwareRef.current?.preferredGpuIndex ?? null,

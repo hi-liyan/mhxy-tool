@@ -216,6 +216,47 @@ export function ZhuaguiTool() {
 
   const formMapOptions = formKind === "small" ? SMALL_GHOST_MAPS : BIG_GHOST_MAPS;
 
+  const formatOcrModelLabel = (id?: string | null) =>
+    id === "ocr-medium" ? "PP-OCRv6 Medium" : id === "ocr-small" ? "PP-OCRv6 Small" : id || "未加载";
+
+  const formatOcrModelShort = (id?: string | null) =>
+    id === "ocr-medium" ? "Medium" : id === "ocr-small" ? "Small" : id || "未知";
+
+  const ocrRt = zg.runtimeStatus?.ocr;
+  const ocrIsLoaded = Boolean(ocrRt?.loaded);
+  const ocrBackendRaw = ocrRt?.backend ?? "";
+  const ocrIsGpu = ocrIsLoaded && (ocrBackendRaw.includes("CUDA") || ocrBackendRaw.includes("DirectML"));
+  const ocrBadgeText = !zhuagui.available
+    ? "OCR · 浏览器"
+    : ocrIsLoaded
+      ? `${formatOcrModelShort(ocrRt?.modelId)} · ${ocrIsGpu ? "GPU" : "CPU"}`
+      : `已选 ${formatOcrModelShort(zg.prefs.ocrModelId)} · 待加载`;
+  const ocrBadgeTitle = !zhuagui.available
+    ? "浏览器预览模式不支持本地 OCR"
+    : ocrIsLoaded
+      ? `实际加载模型：${formatOcrModelLabel(ocrRt?.modelId)}\n实际运行后端：${ocrBackendRaw}`
+      : `当前引擎尚未加载（首次识别后将按后端实际返回值显示 CPU 或 GPU）\n目标配置：${formatOcrModelLabel(zg.prefs.ocrModelId)} · ${zg.prefs.gpuEnabled ? "优先 GPU" : "仅 CPU"}`;
+
+  const mediumStatus = zg.installedModels.find((m) => m.modelId === "ocr-medium");
+  const mediumReady = Boolean(mediumStatus?.installed && mediumStatus?.valid);
+  const mediumDownloading = zg.downloadingModelId === "ocr-medium";
+  const mediumPct =
+    mediumDownloading && zg.downloadProgress && zg.downloadProgress.totalBytes > 0
+      ? Math.min(100, Math.round((zg.downloadProgress.downloadedBytes / zg.downloadProgress.totalBytes) * 100))
+      : 0;
+
+  const cudaRtStatus = zg.installedModels.find((m) => m.modelId === "gpu-cuda13-runtime");
+  const cudaRtReady = Boolean(cudaRtStatus?.installed && cudaRtStatus?.valid);
+  const cudaRtDownloading = zg.downloadingModelId === "gpu-cuda13-runtime";
+  const cudaRtPct =
+    cudaRtDownloading && zg.downloadProgress && zg.downloadProgress.totalBytes > 0
+      ? Math.min(100, Math.round((zg.downloadProgress.downloadedBytes / zg.downloadProgress.totalBytes) * 100))
+      : 0;
+  const cudaRtStageLabel =
+    cudaRtDownloading && zg.downloadProgress?.stage === "extracting"
+      ? `解压中 ${cudaRtPct}%`
+      : `下载中 ${cudaRtPct}%`;
+
   return (
     <div className="zg-root" data-tauri-drag-region="false">
       {/* 精简顶部主工具栏：模式切换 + 核心实时动作 */}
@@ -257,6 +298,9 @@ export function ZhuaguiTool() {
             抓拍现场
           </button>
         )}
+        <span className="zg-badge" title={ocrBadgeTitle} role="status">
+          {ocrBadgeText}
+        </span>
         <span className="zg-status-line">{zg.statusText}</span>
       </div>
 
@@ -1114,6 +1158,136 @@ export function ZhuaguiTool() {
           <div className="zg-diag-body">
             <section className="zg-diag-sec">
               <div className="zg-panel-head">
+                <h4>OCR 模型与加速</h4>
+                <span className="muted small" role="status" title={ocrBadgeTitle}>
+                  {ocrBadgeText}
+                </span>
+              </div>
+              <div className="small muted" style={{ marginBottom: 8 }}>
+                {ocrIsLoaded ? (
+                  <>
+                    当前实际运行：<b>{formatOcrModelLabel(ocrRt?.modelId)}</b> · <b>{ocrBackendRaw}</b>
+                  </>
+                ) : (
+                  <>
+                    引擎状态：<b>待加载</b>（首次识别后读取后端真实设备，不提前推测 CPU/GPU）
+                  </>
+                )}
+              </div>
+              {zhuagui.available && (
+                <>
+                  <div className="zg-inline-controls" style={{ marginBottom: 8 }}>
+                    <label className="zg-check">
+                      <input
+                        type="checkbox"
+                        checked={zg.prefs.gpuEnabled}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          zg.updatePrefs((p) => ({ ...p, gpuEnabled: checked }));
+                          void zg.unloadModelsNow();
+                        }}
+                      />
+                      优先启用 GPU 加速（CUDA / DirectML）
+                    </label>
+                  </div>
+                  <div className="small muted" style={{ marginBottom: 8 }}>
+                    GPU 运行库：
+                    {zg.hardwareInfo?.directmlRuntimeReady ? (
+                      <b>已就绪（{zg.hardwareInfo.directmlRuntimeSource}）</b>
+                    ) : (
+                      <span>
+                        未就绪（{zg.hardwareInfo?.directmlRuntimeSource ?? "当前仅内置 CPU 版 onnxruntime.dll"}）
+                      </span>
+                    )}
+                  </div>
+                  <div className="zg-chip-group" style={{ alignItems: "center", marginBottom: 10 }}>
+                    {cudaRtReady ? (
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => void zg.removeVisionModel("gpu-cuda13-runtime")}
+                      >
+                        卸载 CUDA 13 加速包
+                      </button>
+                    ) : cudaRtDownloading ? (
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => void zg.cancelDownloadModel("gpu-cuda13-runtime")}
+                      >
+                        {cudaRtStageLabel} · 取消
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn sm"
+                        disabled={Boolean(zg.downloadingModelId)}
+                        onClick={() => void zg.downloadVisionModel("gpu-cuda13-runtime")}
+                      >
+                        下载 NVIDIA GPU 加速包（CUDA 13 · 约 1.05 GB）
+                      </button>
+                    )}
+                    {cudaRtReady && !ocrIsGpu && (
+                      <span className="muted small">已就绪，重启应用后自动启用 CUDA</span>
+                    )}
+                  </div>
+                  <div className="zg-chip-group" style={{ alignItems: "center" }}>
+                    <button
+                      type="button"
+                      className={`btn sm ${zg.prefs.ocrModelId === "ocr-small" ? "primary" : ""}`}
+                      onClick={() => {
+                        zg.updatePrefs((p) => ({ ...p, ocrModelId: "ocr-small" }));
+                        void zg.unloadModelsNow();
+                        toast("已切换为 PP-OCRv6 Small（下次识别生效）");
+                      }}
+                    >
+                      PP-OCRv6 Small（内置默认）
+                    </button>
+                    {mediumReady ? (
+                      <>
+                        <button
+                          type="button"
+                          className={`btn sm ${zg.prefs.ocrModelId === "ocr-medium" ? "primary" : ""}`}
+                          onClick={() => {
+                            zg.updatePrefs((p) => ({ ...p, ocrModelId: "ocr-medium" }));
+                            void zg.unloadModelsNow();
+                            toast("已切换为 PP-OCRv6 Medium（下次识别生效）");
+                          }}
+                        >
+                          PP-OCRv6 Medium（132 MB）
+                        </button>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          onClick={() => void zg.removeVisionModel("ocr-medium")}
+                        >
+                          卸载 Medium
+                        </button>
+                      </>
+                    ) : mediumDownloading ? (
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => void zg.cancelDownloadModel("ocr-medium")}
+                      >
+                        下载中 {mediumPct}% · 取消
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => void zg.downloadVisionModel("ocr-medium")}
+                      >
+                        下载 PP-OCRv6 Medium（132 MB）
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+
+            <section className="zg-diag-sec">
+              <div className="zg-panel-head">
                 <h4>任务栏定位与 AI 辅助</h4>
                 <span className="muted small" role="status">
                   {zg.panelStatus}
@@ -1170,22 +1344,6 @@ export function ZhuaguiTool() {
 
             <section className="zg-diag-sec">
               <div className="zg-panel-head">
-                <h4>自动结算</h4>
-              </div>
-              <div className="zg-inline-controls">
-                <label className="zg-check">
-                  <input
-                    type="checkbox"
-                    checked={zg.prefs.autoSettle}
-                    onChange={(e) => zg.updatePrefs((p) => ({ ...p, autoSettle: e.target.checked }))}
-                  />
-                  任务完成或接新鬼时自动结算
-                </label>
-              </div>
-            </section>
-
-            <section className="zg-diag-sec">
-              <div className="zg-panel-head">
                 <h4>最近 OCR 预览</h4>
                 {zg.ocrDebug && (
                   <span className="muted small">
@@ -1215,8 +1373,21 @@ export function ZhuaguiTool() {
 
             {/* 开发者高级调试与未来 M4 基础设施 */}
             <details className="zg-dev-details">
-              <summary className="small muted">高级调试参数（预处理微调 / 样本库 / M4 阵容建档）</summary>
+              <summary className="small muted">高级调试参数（自动结算 / 预处理微调 / 样本库 / M4 阵容建档）</summary>
               <div className="zg-diag-body" style={{ marginTop: 10, maxHeight: "none", overflow: "visible" }}>
+                <div className="zg-diag-sec">
+                  <h4>结算与定位调试</h4>
+                  <div className="zg-inline-controls" style={{ marginBottom: 6 }}>
+                    <label className="zg-check">
+                      <input
+                        type="checkbox"
+                        checked={zg.prefs.autoSettle}
+                        onChange={(e) => zg.updatePrefs((p) => ({ ...p, autoSettle: e.target.checked }))}
+                      />
+                      任务完成或接新鬼时自动结算（默认开启，仅排错时关闭）
+                    </label>
+                  </div>
+                </div>
                 <div className="zg-diag-sec">
                   <h4>AI 自动定位扩展与预处理微调</h4>
                   <div className="zg-inline-controls">
