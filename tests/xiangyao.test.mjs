@@ -275,6 +275,23 @@ test("回归：鼠标悬停怪名显示坐标时原地补全红点，移开后�
   assert.equal(enriched.task.x, 102);
   assert.equal(enriched.task.y, 74);
 
+  // 真实悬停浮层盖住标题、坐标在任务行上方 3 行（带建议路线折行）
+  const multiLineHover = parseXiangyaoOcrText(
+    [
+      "在长寿村(99,49)处",
+      "建议路线：西梁女国→丝绸",
+      "之路→长寿郊外→长寿村",
+      "去长寿村找巧智魔。",
+      "剩余时间1小时59分钟",
+      "签到答题",
+    ].join("\n"),
+  );
+  assert.ok(multiLineHover);
+  assert.equal(multiLineHover.mapId, "cs");
+  assert.equal(multiLineHover.monsterId, "qiaozhi");
+  assert.equal(multiLineHover.x, 99);
+  assert.equal(multiLineHover.y, 49);
+
   // 鼠标移开，悬停提示消失，仍保留 (102, 74)
   const afterLeave = tracker.observe({ current: enriched.task, parsed: noCoord, panelVisible: true, now: 4000 });
   assert.equal(afterLeave.type, "noop");

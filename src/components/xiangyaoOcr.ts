@@ -327,8 +327,12 @@ export function parseXiangyaoOcrText(
     y = foundCoord.y;
     coordScore = 0.96;
   } else if (mapId) {
-    // 鼠标悬停怪名弹出的坐标浮层有时会渲染在「降妖伏魔」标题上方 1 行，
-    // 仅在块内无坐标且无聊天噪点时尝试回看原文紧邻的前 1~2 行（并严格校验地图边界）。
+    // 鼠标悬停怪名弹出的坐标浮层会盖住「降妖伏魔」标题，通常出现在任务行上方 1~5 行（如：
+    //   在长寿村(99,49)处
+    //   建议路线：西梁女国→丝绸
+    //   之路→长寿郊外→长寿村
+    //   去长寿村找巧智魔。
+    // ），优先匹配含当前地图名的悬停坐标行，再兜底纯坐标行，并严格校验地图边界。
     const normLines = rawText
       .normalize("NFKC")
       .replace(/\r\n?/g, "\n")
@@ -337,13 +341,34 @@ export function parseXiangyaoOcrText(
       .filter((l) => l.length > 0 && !CHAT_NOISE_RE.test(l));
     const anchorIdx = normLines.findIndex((l) => XIANGYAO_ANCHOR_RE.test(l));
     if (anchorIdx > 0) {
-      for (let i = Math.max(0, anchorIdx - 2); i < anchorIdx; i++) {
-        const hoverCoord = matchCoordPair(normLines[i].replace(/\s+/g, " "));
-        if (hoverCoord) {
-          x = hoverCoord.x;
-          y = hoverCoord.y;
-          coordScore = 0.92;
-          break;
+      const start = Math.max(0, anchorIdx - 6);
+      const mapName = XIANGYAO_MAPS[mapId]?.name ?? "";
+      // 第一轮：优先找明确写着「<当前地图名> ... (x,y)」的悬停提示行
+      let matched = false;
+      if (mapName) {
+        for (let i = anchorIdx - 1; i >= start; i--) {
+          const lineCompact = normLines[i].replace(/\s+/g, " ");
+          if (!lineCompact.includes(mapName)) continue;
+          const hoverCoord = matchCoordPair(lineCompact);
+          if (hoverCoord) {
+            x = hoverCoord.x;
+            y = hoverCoord.y;
+            coordScore = 0.96;
+            matched = true;
+            break;
+          }
+        }
+      }
+      // 第二轮：兜底紧邻上方的纯坐标行
+      if (!matched) {
+        for (let i = anchorIdx - 1; i >= start; i--) {
+          const hoverCoord = matchCoordPair(normLines[i].replace(/\s+/g, " "));
+          if (hoverCoord) {
+            x = hoverCoord.x;
+            y = hoverCoord.y;
+            coordScore = 0.92;
+            break;
+          }
         }
       }
     }
