@@ -137,6 +137,9 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
   const runEpochRef = useRef(0);
   const logLoadFailedRef = useRef(false);
   const logReadyRef = useRef(false);
+  const profileLoadFailedRef = useRef(false);
+  const profileReadyRef = useRef(false);
+  const lastFrameDimsRef = useRef<{ w: number; h: number } | null>(null);
   const lastSigRef = useRef("");
   const timerRef = useRef<number | null>(null);
   const captureModeRef = useRef<"window" | "obs">("window");
@@ -186,8 +189,16 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
         if (!cancelled && rawProfile) {
           setOcrProfile(normalizeXiangyaoOcrProfile(JSON.parse(rawProfile)));
         }
+        if (!cancelled) {
+          profileReadyRef.current = true;
+          profileLoadFailedRef.current = false;
+        }
       } catch {
-        // 识别档案损坏不影响记账与基础解析
+        // 识别档案损坏不影响记账与基础解析，但禁止覆盖写入原文件
+        if (!cancelled) {
+          profileLoadFailedRef.current = true;
+          profileReadyRef.current = false;
+        }
       }
     })();
     return () => {
@@ -290,6 +301,33 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
     }
   }, [selectedSourceId, toast]);
 
+  const computePanelKey = useCallback(async (w: number, h: number): Promise<string | null> => {
+    const srcTag =
+      captureModeRef.current === "obs"
+        ? `obs:${obsTargetRef.current}`
+        : `win:${windowSourceIdRef.current || "paste"}`;
+    if (!srcTag || w <= 0 || h <= 0) return null;
+    try {
+      const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(srcTag));
+      const hash = Array.from(new Uint8Array(bytes).slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join("");
+      return `${hash}:${w}x${h}`;
+    } catch {
+      return `${srcTag}:${w}x${h}`;
+    }
+  }, []);
+
+  const persistOcrProfile = useCallback(
+    (next: XiangyaoOcrProfile) => {
+      if (profileLoadFailedRef.current || !profileReadyRef.current) return;
+      profileRef.current = next;
+      setOcrProfile(next);
+      void xiangyao.saveOcrProfile(JSON.stringify(next)).catch((e) => {
+        toast(`保存降妖伏魔识别档案失败：${String(e)}`, "err");
+      });
+    },
+    [toast],
+  );
+
   const processDataUrl = useCallback(
     async (dataUrl: string, skipDiffCheck = false, sourceHint?: string, epoch?: number) => {
       const isStale = () => epoch !== undefined && epoch !== runEpochRef.current;
@@ -300,7 +338,18 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
 
       const canvas = await decodeFrame(dataUrl);
       if (isStale()) return;
-      const rect = prefsRef.current.cropRect;
+      const frameW = canvas.width;
+      const frameH = canvas.height;
+      lastFrameDimsRef.current = frameW > 0 && frameH > 0 ? { w: frameW, h: frameH } : null;
+
+      // 优先读取「捕获源 + 分辨率」对应的面板记忆（xiangyao_ocr_profile.json），回退到基础 prefs.cropRect
+      let rect = prefsRef.current.cropRect;
+      if (frameW > 0 && frameH > 0) {
+        const pKey = await computePanelKey(frameW, frameH);
+        if (isStale()) return;
+        const mem = pKey ? profileRef.current.panels[pKey] : undefined;
+        if (mem?.rect) rect = mem.rect;
+      }
 
       // 预处理 1：自适应对比度
       const pass1 = preprocessCropForOcr(canvas, rect, {
@@ -435,7 +484,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
         setStatusText(finalParsed ? `${sourceHint}：待再确认一帧` : `${sourceHint}：未识别到降妖任务`);
       }
     },
-    [settleTask],
+    [computePanelKey, settleTask, toast],
   );
 
   const runOcrOnDataUrl = useCallback(
@@ -461,10 +510,25 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
     (rect: PanelRect) => {
       lastSigRef.current = "";
       updatePrefs({ cropRect: { ...rect }, panelLocked: true });
+      const dims = lastFrameDimsRef.current;
+      if (dims) {
+        void computePanelKey(dims.w, dims.h).then((pKey) => {
+          if (!pKey) return;
+          const prev = profileRef.current;
+          persistOcrProfile({
+            ...prev,
+            panels: {
+              ...prev.panels,
+              [pKey]: { rect: { ...rect }, updatedAt: Date.now() },
+            },
+            updatedAt: Date.now(),
+          });
+        });
+      }
       setStatusText("已锁定框选区域");
-      toast("已保存并锁定降妖伏魔任务栏区域");
+      toast("已保存并锁定降妖伏魔任务栏区域（按当前源与分辨率记忆）");
     },
-    [toast, updatePrefs],
+    [computePanelKey, persistOcrProfile, toast, updatePrefs],
   );
 
   const previewCropOcr = useCallback(
@@ -734,7 +798,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
       }
       return `未触发更新（${outcome.type === "noop" ? outcome.reason : outcome.type}）`;
     },
-    [settleTask],
+    [computePanelKey, settleTask, toast],
   );
 
   const deleteLogEntry = useCallback(
