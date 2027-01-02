@@ -87,12 +87,14 @@ export interface ParsedXiangyaoResult {
 const CHAT_NOISE_RE = /世界频道|当前频道|队伍频道|帮派频道|系统消息|[【\[](?:当前|队伍|帮派|传闻|世界|好友|私聊)[】\]]/;
 const XIANGYAO_ANCHOR_RE = /降妖伏魔|降妖|镇妖|鬼谷道士|鬼谷道人|巧智魔|迷幻妖|怯弱妖|梦魇魔|招魂贴|招魂帖|逐妖蛊虫|蛊虫/;
 const OTHER_TASK_HEADER_RE =
-  /^(?:[【\[·•\-—\s]*(?:捉鬼|抓鬼|鬼王任务|钟馗|黑无常|师门|副本|神器|秘境|宝图|帮派任务|运镖|押镖|主线|支线|慈心渡鬼|皇宫飞贼|乌鸡国|水陆大会|石猴授徒|车迟斗法|齐天大圣|通天河|无底洞|红孩儿))/;
+  /^(?:[【\[·•\-—\s]*(?:捉鬼|抓鬼|鬼王任务|钟馗|黑无常|师门|副本|神器|秘境|宝图|帮派任务|运镖|押镖|主线|支线|慈心渡鬼|皇宫飞贼|乌鸡国|水陆大会|石猴授徒|车迟斗法|齐天大圣|通天河|无底洞|红孩儿|签到答题|活动日历))/;
 const STAGE2_HINT_RE = /再次|追击|逃往|第二场|遁逃/;
 const ZHAOHUNTIE_RE = /招魂贴|招魂帖|招魂/;
 const GUCHONG_RE = /逐妖蛊虫|蛊虫|逐妖/;
-/** 仅匹配真正的坐标分隔符（逗号/顿号/括号内空格或点），排除 15:30 等时间冒号 */
+/** 仅匹配真正的坐标分隔符（逗号/顿号/点/括号内空格），排除 15:30 等时间冒号 */
 const COORD_PAIR_RE = /(?<![0-9:])[(（[【]?\s*([0-9OoIlSsB]{1,3})\s*[,，.·]\s*([0-9OoIlSsB]{1,3})(?![0-9:])\s*[)）\]】]?/;
+const COORD_BRACKET_SPACE_RE = /[(（[【]\s*([0-9OoIlSsB]{1,3})\s+([0-9OoIlSsB]{1,3})\s*[)）\]】]/;
+const COORD_XY_RE = /[Xx]\s*[:=：]?\s*([0-9OoIlSsB]{1,3})\s*[,，\s]+\s*[Yy]\s*[:=：]?\s*([0-9OoIlSsB]{1,3})/;
 
 const EXTRA_MAP_TYPOS: Record<string, XiangyaoMapId> = {
   西粱女国: "xl",
@@ -307,18 +309,42 @@ export function parseXiangyaoOcrText(
   let y: number | null = null;
   let coordScore = 0;
 
-  // 优先取匹配到的地图名附近的坐标，避免误抓任务文本中的其他数字
-  const mapSearchStart = rawMapName ? Math.max(0, compact.indexOf(rawMapName)) : 0;
-  const coordSlice = compact.slice(mapSearchStart);
-  const cm = coordSlice.match(COORD_PAIR_RE) ?? compact.match(COORD_PAIR_RE);
-  if (cm) {
+  const matchCoordPair = (s: string): { x: number; y: number } | null => {
+    const cm = s.match(COORD_PAIR_RE) ?? s.match(COORD_BRACKET_SPACE_RE) ?? s.match(COORD_XY_RE);
+    if (!cm) return null;
     const px = fixCoordToken(cm[1]);
     const py = fixCoordToken(cm[2]);
-    if (px !== null && py !== null) {
-      if (!mapId || isCoordInMapBounds(mapId, px, py)) {
-        x = px;
-        y = py;
-        coordScore = 0.96;
+    if (px === null || py === null) return null;
+    if (mapId && !isCoordInMapBounds(mapId, px, py)) return null;
+    return { x: px, y: py };
+  };
+
+  // 优先取匹配到的地图名附近的坐标，避免误抓任务文本中的其他数字
+  const mapSearchStart = rawMapName ? Math.max(0, compact.indexOf(rawMapName)) : 0;
+  const foundCoord = matchCoordPair(compact.slice(mapSearchStart)) ?? matchCoordPair(compact);
+  if (foundCoord) {
+    x = foundCoord.x;
+    y = foundCoord.y;
+    coordScore = 0.96;
+  } else if (mapId) {
+    // 鼠标悬停怪名弹出的坐标浮层有时会渲染在「降妖伏魔」标题上方 1 行，
+    // 仅在块内无坐标且无聊天噪点时尝试回看原文紧邻的前 1~2 行（并严格校验地图边界）。
+    const normLines = rawText
+      .normalize("NFKC")
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !CHAT_NOISE_RE.test(l));
+    const anchorIdx = normLines.findIndex((l) => XIANGYAO_ANCHOR_RE.test(l));
+    if (anchorIdx > 0) {
+      for (let i = Math.max(0, anchorIdx - 2); i < anchorIdx; i++) {
+        const hoverCoord = matchCoordPair(normLines[i].replace(/\s+/g, " "));
+        if (hoverCoord) {
+          x = hoverCoord.x;
+          y = hoverCoord.y;
+          coordScore = 0.92;
+          break;
+        }
       }
     }
   }
@@ -334,11 +360,16 @@ export function parseXiangyaoOcrText(
 
   const stageHint: 1 | 2 | null = monsterId === "qiaozhi" && STAGE2_HINT_RE.test(compact) ? 2 : null;
 
-  // 综合置信度：必须同时有地图和有效坐标才算高置信完整识别
+  // 综合置信度：
+  // - 有地图 + 有效坐标：最高置信
+  // - 降妖伏魔实际任务栏经常无坐标（例如「去朱紫国找迷幻妖。」），只要地图+怪型明确同样算高置信有效任务
   const hasFullLoc = Boolean(mapId && x !== null && y !== null);
+  const hasMapAndMonster = Boolean(mapId && monsterId !== "unknown");
   const confidence = hasFullLoc
-    ? Math.min(0.99, Number(((monsterScore * 0.3 + mapScore * 0.4 + coordScore * 0.3)).toFixed(2)))
-    : Number(((monsterScore * 0.25 + mapScore * 0.25 + coordScore * 0.15)).toFixed(2));
+    ? Math.min(0.99, Number((monsterScore * 0.3 + mapScore * 0.4 + coordScore * 0.3).toFixed(2)))
+    : hasMapAndMonster
+      ? Math.min(0.9, Number((monsterScore * 0.45 + mapScore * 0.55).toFixed(2)))
+      : Number((monsterScore * 0.25 + mapScore * 0.25 + coordScore * 0.15).toFixed(2));
 
   return {
     hasAnchor: true,

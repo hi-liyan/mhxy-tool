@@ -306,11 +306,13 @@ export function XiangyaoTool() {
                   {activeAction.tip}
                 </p>
                 <div className="xy-preview-loc">
-                  {activeMapDef?.name ?? (activeTask.rawMapName || "未知地图")} ({activeTask.x ?? "?"},{" "}
-                  {activeTask.y ?? "?"})
+                  {activeMapDef?.name ?? (activeTask.rawMapName || "未知地图")}
+                  {activeTask.x !== null && activeTask.y !== null
+                    ? ` (${activeTask.x}, ${activeTask.y})`
+                    : " · 场景内寻找（无坐标）"}
                   {activeTask.relocateCount > 0 && ` · 已移位 ${activeTask.relocateCount} 次`}
                 </div>
-                {activeMapDef && activeTask.x !== null && activeTask.y !== null && (
+                {activeMapDef && (
                   <div style={{ marginTop: 8, maxWidth: 420 }}>
                     <XiangyaoMapCanvas map={activeMapDef} x={activeTask.x} y={activeTask.y} compact={false} maxHeight={280} />
                   </div>
@@ -485,56 +487,83 @@ export function XiangyaoTool() {
         </section>
       )}
 
-      {/* 识别设置弹窗（与抓鬼对齐） */}
+      {/* 识别设置与排错弹窗（与抓鬼对齐：模型/加速/最近 OCR 画面与原文预览） */}
       {settingsOpen && (
-        <Modal title="识别设置" onClose={() => setSettingsOpen(false)} width={440}>
+        <Modal title="识别设置与排错" onClose={() => setSettingsOpen(false)}>
           <div className="zg-diag-body">
-            <div className="xy-row">
-              <span className="muted small" style={{ minWidth: 64 }}>识别模型</span>
-              <select
-                style={{ flex: 1 }}
-                value={prefs.ocrModelId === "ocr-medium" && mediumInstalled ? "ocr-medium" : "ocr-small"}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  updatePrefs({ ocrModelId: nextId });
-                  toast(nextId === "ocr-medium" ? "已切换至 PP-OCRv6 Medium" : "已切换至 PP-OCRv6 Small");
-                }}
-              >
-                <option value="ocr-small">PP-OCRv6 Small（内置默认）</option>
-                <option value="ocr-medium" disabled={!mediumInstalled}>
-                  PP-OCRv6 Medium{mediumInstalled ? "（已安装）" : "（未安装 · 可在抓鬼设置下载）"}
-                </option>
-              </select>
-            </div>
-            <div className="xy-switches">
-              <label className="xy-check">
-                <input
-                  type="checkbox"
-                  checked={prefs.gpuEnabled}
-                  onChange={(e) => updatePrefs({ gpuEnabled: e.target.checked })}
-                />
-                <span>优先使用显卡加速（不可用自动回退 CPU）</span>
-              </label>
-              <label className="xy-check">
-                <input
-                  type="checkbox"
-                  checked={prefs.autoSettle}
-                  onChange={(e) => updatePrefs({ autoSettle: e.target.checked })}
-                />
-                <span>切换新环时自动结算上一环</span>
-              </label>
-              <label className="xy-check">
-                <input
-                  type="checkbox"
-                  checked={prefs.showSpawnCountdown}
-                  onChange={(e) => updatePrefs({ showSpawnCountdown: e.target.checked })}
-                />
-                <span>周六 14:55–17:00 显示整点刷怪倒计时</span>
-              </label>
-            </div>
-            <div className="muted small">
-              当前区域：{xy.panelLocked ? "已通过框选锁定" : "默认右侧任务栏区域"}（可通过顶部「框选区域」调整）
-            </div>
+            <section className="zg-diag-sec">
+              <div className="zg-panel-head">
+                <h4>OCR 模型与偏好</h4>
+                <span className="muted small" role="status">
+                  {ocrBadgeText}
+                </span>
+              </div>
+              <div className="xy-row" style={{ marginBottom: 8 }}>
+                <span className="muted small" style={{ minWidth: 64 }}>识别模型</span>
+                <select
+                  style={{ flex: 1 }}
+                  value={prefs.ocrModelId === "ocr-medium" && mediumInstalled ? "ocr-medium" : "ocr-small"}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    updatePrefs({ ocrModelId: nextId });
+                    toast(nextId === "ocr-medium" ? "已切换至 PP-OCRv6 Medium" : "已切换至 PP-OCRv6 Small");
+                  }}
+                >
+                  <option value="ocr-small">PP-OCRv6 Small（内置默认）</option>
+                  <option value="ocr-medium" disabled={!mediumInstalled}>
+                    PP-OCRv6 Medium{mediumInstalled ? "（已安装）" : "（未安装 · 可在抓鬼设置下载）"}
+                  </option>
+                </select>
+              </div>
+              <div className="xy-switches">
+                <label className="xy-check">
+                  <input
+                    type="checkbox"
+                    checked={prefs.gpuEnabled}
+                    onChange={(e) => updatePrefs({ gpuEnabled: e.target.checked })}
+                  />
+                  <span>优先使用显卡加速（不可用自动回退 CPU）</span>
+                </label>
+                <label className="xy-check">
+                  <input
+                    type="checkbox"
+                    checked={prefs.autoSettle}
+                    onChange={(e) => updatePrefs({ autoSettle: e.target.checked })}
+                  />
+                  <span>切换新环时自动结算上一环</span>
+                </label>
+                <label className="xy-check">
+                  <input
+                    type="checkbox"
+                    checked={prefs.showSpawnCountdown}
+                    onChange={(e) => updatePrefs({ showSpawnCountdown: e.target.checked })}
+                  />
+                  <span>周六 14:55–17:00 显示整点刷怪倒计时</span>
+                </label>
+              </div>
+              <div className="muted small" style={{ marginTop: 6 }}>
+                当前区域：{xy.panelLocked ? "已通过框选锁定" : "默认右侧任务栏区域"}（可通过顶部「框选区域」调整）
+              </div>
+            </section>
+
+            <section className="zg-diag-sec">
+              <div className="zg-panel-head">
+                <h4>最近 OCR 预览</h4>
+                {xy.ocrDebug && (
+                  <span className="muted small">
+                    {xy.ocrDebug.engine} · {xy.ocrDebug.ms} ms · 评分 {Math.round(xy.ocrDebug.conf * 100)}%
+                  </span>
+                )}
+              </div>
+              {!xy.ocrDebug ? (
+                <div className="muted small">暂无识别记录。共享画面或粘贴截图后将在此显示裁剪图与原文。</div>
+              ) : (
+                <>
+                  <img src={xy.ocrDebug.preview} alt="任务栏裁剪预览" className="zg-debug-img" />
+                  <pre className="zg-debug-text">{xy.ocrDebug.raw || "未读到文字"}</pre>
+                </>
+              )}
+            </section>
           </div>
         </Modal>
       )}

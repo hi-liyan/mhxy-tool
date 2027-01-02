@@ -35,8 +35,8 @@ const imgCache = new Map<string, HTMLImageElement>();
 
 export interface XiangyaoMapCanvasProps {
   map: XiangyaoMapDef;
-  x: number;
-  y: number;
+  x: number | null;
+  y: number | null;
   compact?: boolean;
   maxHeight?: number;
 }
@@ -86,16 +86,17 @@ export function XiangyaoMapCanvas({ map, x, y, compact = true, maxHeight }: Xian
       const maxInnerW = Math.max(80, availW - pad * 2);
       const maxInnerH = maxHeight !== undefined ? Math.max(60, maxHeight - pad * 2) : Infinity;
 
+      const hasCoord = x !== null && y !== null;
       const isWide = compact && trueRatio < 0.52;
       const isTall = compact && trueRatio > 1.75;
-      const useCrop = hasReal && (isWide || isTall);
+      const useCrop = hasReal && hasCoord && (isWide || isTall);
 
       let minX = 0;
       let maxX = map.width;
       let minY = 0;
       let maxY = map.height;
 
-      if (useCrop) {
+      if (useCrop && hasCoord) {
         const targetRatio = isWide ? 0.65 : 1.1;
         if (isWide) {
           const viewW = Math.min(map.width, Math.max(110, map.height / targetRatio));
@@ -188,37 +189,39 @@ export function XiangyaoMapCanvas({ map, x, y, compact = true, maxHeight }: Xian
         }
       }
 
-      // 绘制目标坐标点 + 脉冲光环
-      const pt = toPx(x, y);
-      const clampedX = Math.max(6, Math.min(innerW - 6, pt.px));
-      const clampedY = Math.max(6, Math.min(innerH - 6, pt.py));
+      // 绘制目标坐标点 + 脉冲光环（仅当任务包含具体坐标时）
+      if (hasCoord) {
+        const pt = toPx(x, y);
+        const clampedX = Math.max(6, Math.min(innerW - 6, pt.px));
+        const clampedY = Math.max(6, Math.min(innerH - 6, pt.py));
 
-      ctx.beginPath();
-      ctx.arc(clampedX, clampedY, 12, 0, Math.PI * 2);
-      ctx.fillStyle = PALETTE.pinHalo;
-      ctx.fill();
+        ctx.beginPath();
+        ctx.arc(clampedX, clampedY, 12, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.pinHalo;
+        ctx.fill();
 
-      ctx.beginPath();
-      ctx.arc(clampedX, clampedY, 5.5, 0, Math.PI * 2);
-      ctx.fillStyle = PALETTE.pin;
-      ctx.fill();
-      ctx.lineWidth = 1.8;
-      ctx.strokeStyle = "#fffcf6";
-      ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(clampedX, clampedY, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.pin;
+        ctx.fill();
+        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = "#fffcf6";
+        ctx.stroke();
 
-      // 坐标标签
-      const coordLabel = `${Math.round(x)}, ${Math.round(y)}`;
-      ctx.font = "bold 11px ui-monospace, monospace";
-      const cw = ctx.measureText(coordLabel).width;
-      const cx = Math.max(3, Math.min(innerW - cw - 11, clampedX - cw / 2 - 4));
-      const cy = clampedY - 26 < 3 ? clampedY + 12 : clampedY - 26;
-      ctx.fillStyle = PALETTE.labelBg;
-      ctx.fillRect(cx, cy, cw + 8, 17);
-      ctx.strokeStyle = PALETTE.labelBorder;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(cx, cy, cw + 8, 17);
-      ctx.fillStyle = PALETTE.pinDark;
-      ctx.fillText(coordLabel, cx + 4, cy + 12.5);
+        // 坐标标签
+        const coordLabel = `${Math.round(x)}, ${Math.round(y)}`;
+        ctx.font = "bold 11px ui-monospace, monospace";
+        const cw = ctx.measureText(coordLabel).width;
+        const cx = Math.max(3, Math.min(innerW - cw - 11, clampedX - cw / 2 - 4));
+        const cy = clampedY - 26 < 3 ? clampedY + 12 : clampedY - 26;
+        ctx.fillStyle = PALETTE.labelBg;
+        ctx.fillRect(cx, cy, cw + 8, 17);
+        ctx.strokeStyle = PALETTE.labelBorder;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx, cy, cw + 8, 17);
+        ctx.fillStyle = PALETTE.pinDark;
+        ctx.fillText(coordLabel, cx + 4, cy + 12.5);
+      }
 
       ctx.strokeStyle = PALETTE.frame;
       ctx.lineWidth = 1;

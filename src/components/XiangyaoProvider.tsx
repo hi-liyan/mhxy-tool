@@ -53,6 +53,14 @@ export interface XiangyaoCropPreviewResult {
   error?: string;
 }
 
+export interface XiangyaoOcrDebug {
+  preview: string;
+  raw: string;
+  engine: string;
+  ms: number;
+  conf: number;
+}
+
 export interface XiangyaoContextValue {
   prefs: XiangyaoPrefs;
   updatePrefs: (patch: Partial<XiangyaoPrefs>) => void;
@@ -71,6 +79,7 @@ export interface XiangyaoContextValue {
   setObsConnected: (connected: boolean) => void;
   obsClientRef: MutableRefObject<ObsWsClient | null>;
   panelLocked: boolean;
+  ocrDebug: XiangyaoOcrDebug | null;
   hasLastFullFrame: boolean;
   getLastFullFrame: () => string | null;
   saveManualPanelRect: (rect: PanelRect) => void;
@@ -112,6 +121,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
   const [captureSourceLabel, setCaptureSourceLabel] = useState("");
   const [obsConnected, setObsConnected] = useState(() => Boolean(getSharedObsClient()?.isOpen));
   const [hasLastFullFrame, setHasLastFullFrame] = useState(false);
+  const [ocrDebug, setOcrDebug] = useState<XiangyaoOcrDebug | null>(null);
   const [ocrProfile, setOcrProfile] = useState<XiangyaoOcrProfile>(() => ({
     ...DEFAULT_XIANGYAO_OCR_PROFILE,
   }));
@@ -338,6 +348,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
         useGpu: prefsRef.current.gpuEnabled,
         gpuAdapterIndex: null,
       };
+      const tStart = performance.now();
       const r1 = await zhuagui.recognize(pass1.getOriginal(), ocrOpts);
       if (isStale()) return;
       const text1 = readRows(r1);
@@ -345,6 +356,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
 
       let finalParsed = parsed1;
       let highConfText = text1;
+      let previewDataUrl = pass1.getOriginal();
       if (!parsed1 || parsed1.confidence < 0.85) {
         const pass2 = preprocessCropForOcr(canvas, rect, {
           scale: 2,
@@ -358,8 +370,20 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
         const parsed2 = parseXiangyaoOcrText(text2, profileRef.current);
         finalParsed = mergeXiangyaoPasses(parsed1, parsed2);
         // 仅当第一通为空且第二通有效时替换高置信文本，避免黄字增强乱码污染可见性判定
-        if (!highConfText.trim() && text2.trim()) highConfText = text2;
+        if (!highConfText.trim() && text2.trim()) {
+          highConfText = text2;
+          previewDataUrl = pass2.buildEnhancedPreview();
+        }
       }
+
+      const elapsedMs = Math.round(performance.now() - tStart);
+      setOcrDebug({
+        preview: previewDataUrl.startsWith("data:") ? previewDataUrl : `data:image/png;base64,${previewDataUrl}`,
+        raw: highConfText,
+        engine: targetModelId === "ocr-medium" ? "PP-OCRv6 Medium" : "PP-OCRv6 Small",
+        ms: elapsedMs,
+        conf: finalParsed?.confidence ?? 0,
+      });
 
       const panelVisible = isXiangyaoPanelVisible({
         highConfText,
@@ -735,6 +759,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
       setObsConnected,
       obsClientRef,
       panelLocked: Boolean(prefs.panelLocked),
+      ocrDebug,
       hasLastFullFrame,
       getLastFullFrame,
       saveManualPanelRect,
@@ -766,6 +791,7 @@ export function XiangyaoProvider({ children }: { children: ReactNode }) {
       logEntries,
       markCurrentDone,
       obsConnected,
+      ocrDebug,
       overlayOpen,
       prefs,
       previewCropOcr,

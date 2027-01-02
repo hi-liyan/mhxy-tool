@@ -88,7 +88,8 @@ test("OCR 错字容错、数字字符修正与越界坐标丢弃", () => {
   assert.equal(outOfBounds.mapId, "dhw");
   assert.equal(outOfBounds.x, null);
   assert.equal(outOfBounds.y, null);
-  assert.equal(isXiangyaoTaskComplete(outOfBounds), false);
+  // 越界坐标已丢弃，但地图+怪型明确仍可展开无坐标场景地图
+  assert.equal(isXiangyaoTaskComplete(outOfBounds), true);
 });
 
 test("双通交叉验证：冲突地点置信度归零", () => {
@@ -178,7 +179,8 @@ test("回归：时间冒号 15:30 不得被误识为坐标，带前缀其他任�
   assert.ok(t);
   assert.equal(t.x, null);
   assert.equal(t.y, null);
-  assert.equal(isXiangyaoTaskComplete(t), false);
+  // 时间冒号不会误识为坐标，但地图+怪型明确仍可展开无坐标场景地图
+  assert.equal(isXiangyaoTaskComplete(t), true);
 
   const prefixed = [
     "降妖伏魔",
@@ -197,7 +199,7 @@ test("回归：时间冒号 15:30 不得被误识为坐标，带前缀其他任�
 test("回归：hasPendingState 在待确认与待消失期间为 true，low_conf 重置待确认计数", () => {
   const tracker = new XiangyaoTracker();
   const qz = parseXiangyaoOcrText("降妖伏魔\n傲来国(100,50)巧智魔");
-  const low = parseXiangyaoOcrText("降妖伏魔\n傲来国(999,999)巧智魔");
+  const low = parseXiangyaoOcrText("降妖伏魔\n在未知之地(999,999)巧智魔");
 
   assert.equal(tracker.hasPendingState, false);
   assert.equal(tracker.observe({ current: null, parsed: qz, panelVisible: true, now: 1000 }).reason, "awaiting_confirm");
@@ -224,6 +226,59 @@ test("回归：双通交叉验证保留显著更高置信度的有效结果", ()
   assert.equal(merged.mapId, "al");
   assert.equal(merged.x, 120);
   assert.equal(isXiangyaoTaskComplete(merged), true);
+});
+
+test("回归：真实任务栏无坐标场景（去朱紫国找迷幻妖。）必须正常识别并隔离签到答题", () => {
+  const realShot = [
+    "降妖伏魔",
+    "去朱紫国找迷幻妖。",
+    "剩余时间1小时59分钟",
+    "。",
+    "签到答题",
+    "◆完成活动日历-签到",
+  ].join("\n");
+
+  const parsed = parseXiangyaoOcrText(realShot);
+  assert.ok(parsed);
+  assert.equal(parsed.mapId, "zz");
+  assert.equal(parsed.monsterId, "mihuan");
+  assert.equal(parsed.x, null);
+  assert.equal(parsed.y, null);
+  assert.equal(parsed.actionKind, "spam_click");
+  assert.equal(isXiangyaoTaskComplete(parsed), true);
+  assert.ok(!parsed.rawText.includes("签到答题"));
+
+  const tracker = new XiangyaoTracker();
+  tracker.observe({ current: null, parsed, panelVisible: true, now: 1000 });
+  const act = tracker.observe({ current: null, parsed, panelVisible: true, now: 2000 });
+  assert.equal(act.type, "activated");
+  assert.equal(act.task.mapId, "zz");
+  assert.equal(act.task.monsterId, "mihuan");
+});
+
+test("回归：鼠标悬停怪名显示坐标时原地补全红点，移开后保持坐标不丢失", () => {
+  const tracker = new XiangyaoTracker();
+  const noCoord = parseXiangyaoOcrText("降妖伏魔\n去朱紫国找迷幻妖。\n剩余时间1小时59分钟");
+  tracker.observe({ current: null, parsed: noCoord, panelVisible: true, now: 1000 });
+  const act = tracker.observe({ current: null, parsed: noCoord, panelVisible: true, now: 2000 });
+  assert.equal(act.type, "activated");
+  assert.equal(act.task.x, null);
+
+  // 鼠标悬停怪名弹出坐标提示（位于标题上方 1 行）
+  const hovered = parseXiangyaoOcrText("(102, 74)\n降妖伏魔\n去朱紫国找迷幻妖。\n剩余时间1小时59分钟");
+  assert.ok(hovered);
+  assert.equal(hovered.x, 102);
+  assert.equal(hovered.y, 74);
+
+  const enriched = tracker.observe({ current: act.task, parsed: hovered, panelVisible: true, now: 3000 });
+  assert.equal(enriched.type, "relocated");
+  assert.equal(enriched.task.x, 102);
+  assert.equal(enriched.task.y, 74);
+
+  // 鼠标移开，悬停提示消失，仍保留 (102, 74)
+  const afterLeave = tracker.observe({ current: enriched.task, parsed: noCoord, panelVisible: true, now: 4000 });
+  assert.equal(afterLeave.type, "noop");
+  assert.equal(afterLeave.reason, "unchanged");
 });
 
 test("周六倒计时辅助：活动时段返回下一档刷新", () => {

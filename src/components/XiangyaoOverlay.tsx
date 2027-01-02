@@ -203,7 +203,8 @@ export function XiangyaoOverlay() {
                   {monster.short}
                   {task.monsterId === "qiaozhi" ? ` ${task.stage}/2` : ""}
                   {" · "}
-                  <b>{mapDef?.name ?? (task.rawMapName || "未知地图")}</b> ({task.x ?? "?"},{task.y ?? "?"})
+                  <b>{mapDef?.name ?? (task.rawMapName || "未知地图")}</b>
+                  {task.x !== null && task.y !== null ? ` (${task.x},${task.y})` : " · 无坐标"}
                   {task.relocateCount > 0 ? ` 移×${task.relocateCount}` : ""}
                 </span>
                 <button
@@ -222,7 +223,7 @@ export function XiangyaoOverlay() {
               </div>
 
               <div className="zg-pad-map-frame">
-                {mapDef && task.x !== null && task.y !== null ? (
+                {mapDef ? (
                   <XiangyaoMapCanvas
                     map={mapDef}
                     x={task.x}
@@ -232,9 +233,10 @@ export function XiangyaoOverlay() {
                   />
                 ) : (
                   <div className="xy-ov-map-fallback">
-                    <span>暂未收录该场景底图，请按坐标前往</span>
+                    <span>暂未收录该场景底图，请按提示前往</span>
                     <strong>
-                      {task.rawMapName || "未知场景"} ({task.x ?? "?"}, {task.y ?? "?"})
+                      {task.rawMapName || "未知场景"}
+                      {task.x !== null && task.y !== null ? ` (${task.x}, ${task.y})` : ""}
                     </strong>
                   </div>
                 )}

@@ -10,7 +10,9 @@ const PANEL_ANCHOR_RE =
   /任务追踪|当前任务|降妖伏魔|降妖|镇妖|鬼谷道士|巧智魔|迷幻妖|怯弱妖|梦魇魔|捉鬼|抓鬼|鬼王|钟馗|师门|副本|神器|秘境|日常|活动|可接任务|任务列表/;
 
 export function isXiangyaoTaskComplete(t: ParsedXiangyaoResult | null): boolean {
-  return Boolean(t && t.hasAnchor && t.mapId && t.x !== null && t.y !== null && t.confidence >= 0.7);
+  if (!t || !t.hasAnchor || !t.mapId || t.confidence < 0.7) return false;
+  // 有完整坐标，或实际任务栏无坐标但已明确「地图 + 妖魔类型」（如「去朱紫国找迷幻妖。」）
+  return (t.x !== null && t.y !== null) || t.monsterId !== "unknown";
 }
 
 export function xiangyaoTaskKey(t: Pick<ParsedXiangyaoResult, "monsterId" | "mapId" | "x" | "y">): string {
@@ -30,6 +32,11 @@ export function mergeXiangyaoPasses(
   const firstOk = isXiangyaoTaskComplete(first);
   const secondOk = isXiangyaoTaskComplete(second);
   if (firstOk && secondOk) {
+    const firstHasCoord = first.x !== null && first.y !== null;
+    const secondHasCoord = second.x !== null && second.y !== null;
+    if (first.mapId === second.mapId && firstHasCoord !== secondHasCoord) {
+      return firstHasCoord ? first : second;
+    }
     if (first.mapId !== second.mapId || first.x !== second.x || first.y !== second.y) {
       // 若两通均高置信度且地点冲突则丢弃；若仅有一通较高置信则保留，避免黄字增强噪点一票否决
       if (first.confidence >= 0.85 && second.confidence >= 0.85) {
@@ -174,7 +181,7 @@ export class XiangyaoTracker {
       return { type: "noop", reason: "dismissed" };
     }
 
-    // 3. 与当前任务完全一致 → 无需变更（允许动作徽章/怪型从 unknown 补全）
+    // 3. 与当前任务完全一致 → 无需变更（允许动作徽章/怪型或坐标从缺失补全）
     if (current && current.mapId === parsed.mapId && current.x === parsed.x && current.y === parsed.y) {
       this.pendingKey = null;
       this.pendingCount = 0;
@@ -195,6 +202,47 @@ export class XiangyaoTracker {
           },
         };
       }
+      return { type: "noop", reason: "unchanged" };
+    }
+
+    // 同图同怪从「无坐标」补充到「有坐标」时原地更新，不误结算为新环
+    if (
+      current &&
+      current.mapId === parsed.mapId &&
+      current.monsterId === parsed.monsterId &&
+      current.monsterId !== "unknown" &&
+      (current.x === null || current.y === null) &&
+      parsed.x !== null &&
+      parsed.y !== null
+    ) {
+      this.pendingKey = null;
+      this.pendingCount = 0;
+      return {
+        type: "relocated",
+        task: {
+          ...current,
+          x: parsed.x,
+          y: parsed.y,
+          actionKind: parsed.actionKind !== "direct_battle" ? parsed.actionKind : current.actionKind,
+          updatedAt: now,
+          rawText: parsed.rawText,
+          confidence: parsed.confidence,
+        },
+      };
+    }
+
+    // 鼠标移开悬停提示后，若 OCR 退回「同图同怪无坐标」，保留已捕获到的悬停坐标不丢失红点
+    if (
+      current &&
+      current.mapId === parsed.mapId &&
+      current.monsterId === parsed.monsterId &&
+      current.monsterId !== "unknown" &&
+      current.x !== null &&
+      current.y !== null &&
+      (parsed.x === null || parsed.y === null)
+    ) {
+      this.pendingKey = null;
+      this.pendingCount = 0;
       return { type: "noop", reason: "unchanged" };
     }
 
