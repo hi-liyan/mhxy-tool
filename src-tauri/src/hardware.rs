@@ -215,9 +215,17 @@ pub(crate) fn pick_preferred_gpu(gpus: &[GpuAdapterInfo]) -> Option<u32> {
 
 pub(crate) fn check_directml_runtime(ocr_dir: &Path, runtime_dir: &Path) -> (bool, String) {
     let user_ort = runtime_dir.join("onnxruntime.dll");
+    let user_cuda = runtime_dir.join("onnxruntime_providers_cuda.dll");
     let user_dml = runtime_dir.join("DirectML.dll");
+    if user_ort.is_file() && user_cuda.is_file() {
+        return (true, "外置 CUDA 运行库（models/_runtime）".to_string());
+    }
     if user_ort.is_file() && user_dml.is_file() {
-        return (true, "外置 GPU 运行库（models/_runtime）".to_string());
+        return (true, "外置 DirectML 运行库（models/_runtime）".to_string());
+    }
+    let bundled_cuda = ocr_dir.join("onnxruntime_providers_cuda.dll");
+    if ocr_dir.join("onnxruntime.dll").is_file() && bundled_cuda.is_file() {
+        return (true, "随包 CUDA 运行库".to_string());
     }
     let bundled_dml = ocr_dir.join("DirectML.dll");
     if ocr_dir.join("onnxruntime.dll").is_file() && bundled_dml.is_file() {

@@ -12,6 +12,7 @@ pub struct Region {
 #[derive(Clone)]
 pub(crate) struct OrtEnvState {
     pub env: ort::environment::Environment,
+    pub has_cuda_api: bool,
     pub has_directml_api: bool,
 }
 
@@ -34,8 +35,16 @@ pub(crate) fn ensure_ort_initialized(
             let dll_path = match runtime_dir {
                 Some(rt)
                     if rt.join("onnxruntime.dll").is_file()
-                        && rt.join("DirectML.dll").is_file() =>
+                        && (rt.join("onnxruntime_providers_cuda.dll").is_file()
+                            || rt.join("DirectML.dll").is_file()) =>
                 {
+                    // 将外置运行库目录前置到进程 PATH，确保 onnxruntime_providers_cuda.dll 可加载同目录 CUDA/cuDNN DLL
+                    if let Ok(cur_path) = std::env::var("PATH") {
+                        let rt_str = rt.to_string_lossy();
+                        if !cur_path.contains(rt_str.as_ref()) {
+                            std::env::set_var("PATH", format!("{rt_str};{cur_path}"));
+                        }
+                    }
                     rt.join("onnxruntime.dll")
                 }
                 _ => ocr_dir.join("onnxruntime.dll"),
@@ -47,9 +56,16 @@ pub(crate) fn ensure_ort_initialized(
                 .map_err(|e| format!("初始化本地识别环境失败：{e}"))?;
             oar_ocr::core::inference::set_ort_environment(environment.clone())
                 .map_err(|e| format!("共享本地识别环境失败：{e}"))?;
-            let has_directml_api = ort::ep::directml::api().is_some();
+            let has_cuda_api = dll_path
+                .parent()
+                .is_some_and(|dir| dir.join("onnxruntime_providers_cuda.dll").is_file());
+            let dml_dll_present = dll_path
+                .parent()
+                .is_some_and(|dir| dir.join("DirectML.dll").is_file());
+            let has_directml_api = dml_dll_present && ort::ep::directml::api().is_some();
             Ok(OrtEnvState {
                 env: environment,
+                has_cuda_api,
                 has_directml_api,
             })
         })
@@ -179,6 +195,36 @@ mod paddle {
         }
 
         let threads = default_intra_threads();
+        let mut gpu_failed_reason: Option<&'static str> = None;
+        if key.use_gpu && env_state.has_cuda_api {
+            let cuda_cfg = OrtSessionConfig::default()
+                .with_execution_providers(vec![
+                    OrtExecutionProvider::CUDA {
+                        device_id: key.gpu_adapter_index.map(|i| i as i32),
+                        gpu_mem_limit: None,
+                        arena_extend_strategy: None,
+                        cudnn_conv_algo_search: None,
+                        cudnn_conv_use_max_workspace: None,
+                    },
+                    OrtExecutionProvider::CPU,
+                ])
+                .with_parallel_execution(false)
+                .with_memory_pattern(false)
+                .with_intra_threads(threads)
+                .with_inter_threads(1);
+            if let Ok(engine) = build_ocr(&det_path, &rec_path, &dict_path, cuda_cfg) {
+                let backend = match key.gpu_adapter_index {
+                    Some(idx) => format!("CUDA (GPU #{idx})"),
+                    None => "CUDA (自动显卡)".to_string(),
+                };
+                return Ok(Arc::new(LoadedOcrEngine {
+                    key: key.clone(),
+                    backend,
+                    engine,
+                }));
+            }
+            gpu_failed_reason = Some("CUDA 初始化失败已回退");
+        }
         if key.use_gpu && env_state.has_directml_api {
             let dml_cfg = OrtSessionConfig::default()
                 .with_execution_providers(vec![
@@ -202,6 +248,7 @@ mod paddle {
                     engine,
                 }));
             }
+            gpu_failed_reason = Some("DirectML 初始化失败已回退");
         }
 
         let cpu_cfg = OrtSessionConfig::default()
@@ -209,8 +256,10 @@ mod paddle {
             .with_intra_threads(threads)
             .with_inter_threads(1);
         let engine = build_ocr(&det_path, &rec_path, &dict_path, cpu_cfg)?;
-        let backend = if key.use_gpu && !env_state.has_directml_api {
-            "CPU（当前运行库未启用 DirectML）".to_string()
+        let backend = if let Some(reason) = gpu_failed_reason {
+            format!("CPU（{reason}）")
+        } else if key.use_gpu && !env_state.has_cuda_api && !env_state.has_directml_api {
+            "CPU（当前运行库未启用 CUDA/DirectML）".to_string()
         } else {
             "CPU".to_string()
         };

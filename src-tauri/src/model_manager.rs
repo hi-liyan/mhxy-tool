@@ -13,7 +13,41 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::sync::{watch, Mutex};
 
 const MODELS_DIR: &str = "models";
+const RUNTIME_DIR: &str = "_runtime";
+const RUNTIME_TMP_DIR: &str = "_runtime_tmp";
+pub const GPU_CUDA13_RUNTIME_ID: &str = "gpu-cuda13-runtime";
 pub const MODEL_DOWNLOAD_PROGRESS_EV: &str = "model-download-progress";
+
+#[derive(Clone, Copy)]
+struct RuntimeArchiveSpec {
+    file_name: &'static str,
+    url: &'static str,
+    approx_size: u64,
+}
+
+/// 官方 CUDA 13 + cuDNN 9 + ONNX Runtime 1.31.0 Windows x64 运行库归档（均为官方直链，无需登录）。
+static GPU_CUDA13_ARCHIVES: &[RuntimeArchiveSpec] = &[
+    RuntimeArchiveSpec {
+        file_name: "onnxruntime-win-x64-gpu_cuda13-1.31.0.zip",
+        url: "https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-win-x64-gpu_cuda13-1.31.0.zip",
+        approx_size: 309_434_777,
+    },
+    RuntimeArchiveSpec {
+        file_name: "nvidia_cuda_runtime-13.5.76-py3-none-win_amd64.whl",
+        url: "https://files.pythonhosted.org/packages/37/8c/a1a67a5279c74ee8c81645b7525f20fe9a7470015d5af6c6a0146a9b6977/nvidia_cuda_runtime-13.5.76-py3-none-win_amd64.whl",
+        approx_size: 2_831_155,
+    },
+    RuntimeArchiveSpec {
+        file_name: "nvidia_cublas-13.11.0.59-py3-none-win_amd64.whl",
+        url: "https://files.pythonhosted.org/packages/a9/c8/1cffcc871945b15f841dc38b0667cc9c47581e355765f6a334e5718bdf5f/nvidia_cublas-13.11.0.59-py3-none-win_amd64.whl",
+        approx_size: 382_730_240,
+    },
+    RuntimeArchiveSpec {
+        file_name: "nvidia_cudnn_cu13-9.29.0.40-py3-none-win_amd64.whl",
+        url: "https://files.pythonhosted.org/packages/72/1f/be49a32a69014d8fb1d11542928deb9bb23c187c8164a3b4d091d33986a4/nvidia_cudnn_cu13-9.29.0.40-py3-none-win_amd64.whl",
+        approx_size: 408_420_352,
+    },
+];
 
 #[derive(Clone, Copy)]
 pub(crate) struct RemoteModelFile {
@@ -194,10 +228,17 @@ fn modelscope_file_url(file_name: &str) -> String {
     )
 }
 
+fn check_runtime_installed(runtime_dir: &Path) -> (bool, bool, u64) {
+    let has_ort = runtime_dir.join("onnxruntime.dll").is_file();
+    let has_cuda = runtime_dir.join("onnxruntime_providers_cuda.dll").is_file();
+    let ok = has_ort && has_cuda;
+    (ok, ok, dir_total_bytes(runtime_dir))
+}
+
 #[tauri::command]
 pub fn model_list_installed(app: AppHandle) -> Result<Vec<InstalledModelStatus>, String> {
     let root = models_root(&app)?;
-    let mut out = Vec::with_capacity(REMOTE_SPECS.len());
+    let mut out = Vec::with_capacity(REMOTE_SPECS.len() + 1);
     for spec in REMOTE_SPECS {
         let dir = root.join(spec.id);
         let (installed, valid, total_bytes) = check_spec_installed(&dir, spec);
@@ -209,6 +250,15 @@ pub fn model_list_installed(app: AppHandle) -> Result<Vec<InstalledModelStatus>,
             dir: dir.display().to_string(),
         });
     }
+    let runtime_dir = root.join(RUNTIME_DIR);
+    let (rt_installed, rt_valid, rt_bytes) = check_runtime_installed(&runtime_dir);
+    out.push(InstalledModelStatus {
+        model_id: GPU_CUDA13_RUNTIME_ID.to_string(),
+        installed: rt_installed,
+        valid: rt_valid,
+        total_bytes: rt_bytes,
+        dir: runtime_dir.display().to_string(),
+    });
     Ok(out)
 }
 
@@ -218,6 +268,37 @@ pub async fn model_download(
     state: State<'_, ModelManagerState>,
     model_id: String,
 ) -> Result<InstalledModelStatus, String> {
+    if model_id == GPU_CUDA13_RUNTIME_ID {
+        let root = models_root(&app)?;
+        let runtime_dir = root.join(RUNTIME_DIR);
+        let tmp_dir = root.join(RUNTIME_TMP_DIR);
+        fs::create_dir_all(&runtime_dir).map_err(|e| format!("创建运行库目录失败：{e}"))?;
+        fs::create_dir_all(&tmp_dir).map_err(|e| format!("创建临时下载目录失败：{e}"))?;
+
+        let (cancel_tx, mut cancel_rx) = watch::channel(false);
+        {
+            let mut guard = state.active_cancels.lock().await;
+            if guard.contains_key(&model_id) {
+                return Err("GPU 加速包正在下载中".into());
+            }
+            guard.insert(model_id.clone(), cancel_tx);
+        }
+
+        let result = download_cuda_runtime(&app, &tmp_dir, &runtime_dir, &mut cancel_rx).await;
+        let _ = fs::remove_dir_all(&tmp_dir);
+        state.active_cancels.lock().await.remove(&model_id);
+        result?;
+
+        let (installed, valid, total_bytes) = check_runtime_installed(&runtime_dir);
+        return Ok(InstalledModelStatus {
+            model_id,
+            installed,
+            valid,
+            total_bytes,
+            dir: runtime_dir.display().to_string(),
+        });
+    }
+
     let Some(spec) = find_remote_spec(&model_id) else {
         return Err(format!("暂不支持自动下载模型：{model_id}"));
     };
@@ -402,8 +483,167 @@ pub async fn model_cancel_download(
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+async fn extract_dlls_from_zip(zip_path: PathBuf, dest_dir: PathBuf) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let zip_str = zip_path.to_string_lossy().replace('\'', "''");
+        let dest_str = dest_dir.to_string_lossy().replace('\'', "''");
+        let script = format!(
+            "Add-Type -AssemblyName System.IO.Compression.FileSystem; \
+             $z = [System.IO.Compression.ZipFile]::OpenRead('{zip_str}'); \
+             try {{ \
+               foreach ($e in $z.Entries) {{ \
+                 if ($e.Name -and $e.Name.ToLowerInvariant().EndsWith('.dll')) {{ \
+                   $out = Join-Path '{dest_str}' $e.Name; \
+                   [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $out, $true); \
+                 }} \
+               }} \
+             }} finally {{ $z.Dispose() }}"
+        );
+        let status = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| format!("启动解压进程失败：{e}"))?;
+        if !status.success() {
+            return Err("解压 GPU 加速包失败（请确认压缩包完整且磁盘空间充足）".to_string());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("解压线程异常：{e}"))?
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn extract_dlls_from_zip(_zip_path: PathBuf, _dest_dir: PathBuf) -> Result<(), String> {
+    Err("CUDA GPU 加速包仅支持 Windows 平台".to_string())
+}
+
+async fn download_cuda_runtime(
+    app: &AppHandle,
+    tmp_dir: &Path,
+    runtime_dir: &Path,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .user_agent(concat!("mhxy-tools/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("创建下载客户端失败：{e}"))?;
+
+    let total_all: u64 = GPU_CUDA13_ARCHIVES.iter().map(|a| a.approx_size).sum();
+    let mut completed_before: u64 = 0;
+
+    for (idx, archive) in GPU_CUDA13_ARCHIVES.iter().enumerate() {
+        let zip_path = tmp_dir.join(archive.file_name);
+        let part_path = tmp_dir.join(format!("{}.part", archive.file_name));
+        let _ = fs::remove_file(&part_path);
+        let _ = fs::remove_file(&zip_path);
+
+        let mut resp = client
+            .get(archive.url)
+            .send()
+            .await
+            .map_err(|e| format!("请求 {} 失败：{e}", archive.file_name))?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "下载 {} 返回状态码 {}",
+                archive.file_name,
+                resp.status()
+            ));
+        }
+
+        let mut fp = fs::File::create(&part_path).map_err(|e| format!("创建临时文件失败：{e}"))?;
+        let mut file_bytes: u64 = 0;
+        let mut last_emit = std::time::Instant::now();
+
+        loop {
+            if *cancel_rx.borrow() {
+                drop(fp);
+                let _ = fs::remove_file(&part_path);
+                return Err("已取消 GPU 加速包下载".into());
+            }
+            let chunk = tokio::select! {
+                _ = cancel_rx.changed() => {
+                    if *cancel_rx.borrow() {
+                        drop(fp);
+                        let _ = fs::remove_file(&part_path);
+                        return Err("已取消 GPU 加速包下载".into());
+                    }
+                    continue;
+                }
+                res = resp.chunk() => {
+                    res.map_err(|e| format!("读取 {} 数据流失败：{e}", archive.file_name))?
+                }
+            };
+            let Some(bytes) = chunk else {
+                break;
+            };
+            fp.write_all(&bytes)
+                .map_err(|e| format!("写入 {} 失败：{e}", archive.file_name))?;
+            file_bytes += bytes.len() as u64;
+
+            if last_emit.elapsed().as_millis() >= 200 {
+                last_emit = std::time::Instant::now();
+                let _ = app.emit(
+                    MODEL_DOWNLOAD_PROGRESS_EV,
+                    ModelDownloadProgress {
+                        model_id: GPU_CUDA13_RUNTIME_ID.to_string(),
+                        file_name: archive.file_name.to_string(),
+                        file_index: idx + 1,
+                        file_count: GPU_CUDA13_ARCHIVES.len(),
+                        downloaded_bytes: (completed_before + file_bytes).min(total_all),
+                        total_bytes: total_all,
+                        stage: "downloading".to_string(),
+                    },
+                );
+            }
+        }
+        fp.flush().map_err(|e| format!("刷新临时文件失败：{e}"))?;
+        drop(fp);
+        fs::rename(&part_path, &zip_path).map_err(|e| format!("保存临时压缩包失败：{e}"))?;
+
+        let _ = app.emit(
+            MODEL_DOWNLOAD_PROGRESS_EV,
+            ModelDownloadProgress {
+                model_id: GPU_CUDA13_RUNTIME_ID.to_string(),
+                file_name: archive.file_name.to_string(),
+                file_index: idx + 1,
+                file_count: GPU_CUDA13_ARCHIVES.len(),
+                downloaded_bytes: (completed_before + file_bytes).min(total_all),
+                total_bytes: total_all,
+                stage: "extracting".to_string(),
+            },
+        );
+        extract_dlls_from_zip(zip_path.clone(), runtime_dir.to_path_buf()).await?;
+        let _ = fs::remove_file(&zip_path);
+        completed_before += file_bytes.max(archive.approx_size);
+    }
+
+    if !runtime_dir.join("onnxruntime.dll").is_file()
+        || !runtime_dir.join("onnxruntime_providers_cuda.dll").is_file()
+    {
+        return Err("解压完成但缺少 onnxruntime.dll 或 onnxruntime_providers_cuda.dll".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn model_remove(app: AppHandle, model_id: String) -> Result<(), String> {
+    if model_id == GPU_CUDA13_RUNTIME_ID {
+        let root = models_root(&app)?;
+        let runtime_dir = root.join(RUNTIME_DIR);
+        let tmp_dir = root.join(RUNTIME_TMP_DIR);
+        if tmp_dir.exists() {
+            let _ = fs::remove_dir_all(&tmp_dir);
+        }
+        if runtime_dir.exists() {
+            fs::remove_dir_all(&runtime_dir).map_err(|e| format!("删除 GPU 运行库失败：{e}"))?;
+        }
+        return Ok(());
+    }
     if !valid_model_id(&model_id) || model_id == "_runtime" {
         return Err("不支持移除该模型目录".into());
     }
